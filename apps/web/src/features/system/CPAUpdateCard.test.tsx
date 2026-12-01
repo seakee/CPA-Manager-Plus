@@ -715,4 +715,19 @@ describe('CPA update product controls', () => {
     await click(en.cpa_updates.forget_confirm);
     expect(flow.forget).toHaveBeenCalledExactlyOnceWith(record);
   });
+
+  it('does not show stale warning when CPA running version is unknown_version even if backend flags stale', async () => {
+    const flow = flowState({
+      status: updateStatus({
+        current_version: '8.3.4-custom',
+        state: 'unknown_version',
+        stale: true,
+        last_success_at: '0001-01-01T00:00:00Z',
+      }),
+    });
+    await render(flow);
+    const content = text(renderer!.root);
+    expect(content).toContain(en.cpa_updates.unknown_version);
+    expect(content).not.toContain(en.cpa_updates.stale);
+  });
 });

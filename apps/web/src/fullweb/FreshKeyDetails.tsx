@@ -116,6 +116,10 @@ function buildKeySummaryKpiCards(
     proven && estimatedCostUsd !== undefined && (calls ?? 0) > 0
       ? `${k('usageAvgPerCall')} ${usageCompactUsdText(estimatedCostUsd / (calls ?? 1), 'complete')} / ${k('callsUnit')}`
       : '—';
+  const avgCostMetaTitle =
+    proven && estimatedCostUsd !== undefined && (calls ?? 0) > 0
+      ? `${k('usageAvgPerCall')} ${usageExactUsdText(estimatedCostUsd / (calls ?? 1), 'complete')} / ${k('callsUnit')}`
+      : undefined;
 
   return [
     {
@@ -165,6 +169,7 @@ function buildKeySummaryKpiCards(
           ? usageExactUsdText(estimatedCostUsd, state)
           : undefined,
       meta: avgCostMeta,
+      metaTitle: avgCostMetaTitle,
       icon: 'cost' as const,
       accent: 'amber' as const,
     },
@@ -2953,7 +2958,9 @@ export function FreshKeyDetails({
                                           {m.estimatedCostUsd !== undefined && (
                                             <>
                                               <span className="key-usage-model-sep">·</span>
-                                              <strong>
+                                              <strong
+                                                title={usageExactUsdText(m.estimatedCostUsd, state)}
+                                              >
                                                 {usageCompactUsdText(m.estimatedCostUsd, state)}
                                               </strong>
                                             </>

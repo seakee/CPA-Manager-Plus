@@ -289,9 +289,18 @@ func TestEqualAheadUnknownAndPersistenceFailure(t *testing.T) {
 	}{{"v2.1.0", "up_to_date", 1}, {"v2.2.0", "ahead_of_channel", 0}, {"dev", "unknown_version", 0}} {
 		t.Run(tc.current, func(t *testing.T) {
 			s, d, _ := testService(t, tc.current, "v2.1.0", &memoryStore{})
+			if tc.state == "unknown_version" {
+				initial, err := s.Status(context.Background())
+				if err != nil || initial.State != "unknown_version" || initial.Stale {
+					t.Fatalf("initial Status() = %+v, err=%v; want unknown_version with Stale=false", initial, err)
+				}
+			}
 			st, err := s.Check(context.Background())
 			if err != nil || st.State != tc.state || d.Load() != tc.downloads {
 				t.Fatalf("%+v %v %d", st, err, d.Load())
+			}
+			if tc.state == "unknown_version" && st.Stale {
+				t.Fatalf("unknown_version Check() reported Stale=true: %+v", st)
 			}
 			info, _ := s.Claim(context.Background())
 			if info != nil {
@@ -1464,6 +1473,33 @@ func TestLastErrorCodeClassification(t *testing.T) {
 		}
 		if st.LastErrorCode != "unknown_version" {
 			t.Fatalf("LastErrorCode = %q, want unknown_version (LastError=%q)", st.LastErrorCode, st.LastError)
+		}
+		if st.Stale {
+			t.Fatalf("unknown_version Check() reported Stale=true: %+v", st)
+		}
+
+		// Switching from a dev/non-standard binary to a valid release binary on the same store
+		// must clear both the obsolete unknown_version error and its cooldown so the first
+		// release Check() immediately contacts the update source.
+		devStore := &memoryStore{}
+		devSvc := New(devStore, "dev", "test", false)
+		if _, err := devSvc.Check(ctx); err != nil {
+			t.Fatalf("dev Check() error = %v", err)
+		}
+		relSvc, relDownloads, _ := testService(t, "v2.0.0-beta.1", "v2.0.0-beta.2", devStore)
+		relStatus, err := relSvc.Status(ctx)
+		if err != nil {
+			t.Fatalf("release Status() error = %v", err)
+		}
+		if relStatus.State != "never_checked" || relStatus.LastError != "" || relStatus.LastErrorCode != "" {
+			t.Fatalf("release Status() leaked prior unknown_version error: %+v", relStatus)
+		}
+		checkedStatus, err := relSvc.Check(ctx)
+		if err != nil {
+			t.Fatalf("release Check() error = %v", err)
+		}
+		if relDownloads.Load() == 0 || checkedStatus.State != "update_available" || checkedStatus.LastError != "" {
+			t.Fatalf("release Check() did not bypass dev unknown_version cooldown: downloads=%d status=%+v", relDownloads.Load(), checkedStatus)
 		}
 
 		store := &memoryStore{fail: true}

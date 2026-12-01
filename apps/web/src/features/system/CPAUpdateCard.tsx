@@ -239,7 +239,9 @@ export function CPAUpdateCard({
   };
 
   const actionableCPAStale = Boolean(
-    status?.stale && (status.state !== 'never_checked' || Boolean(checkedTime))
+    status?.stale &&
+      status.state !== 'unknown_version' &&
+      (status.state !== 'never_checked' || Boolean(checkedTime))
   );
   const hasWarning = Boolean(
     !external &&
