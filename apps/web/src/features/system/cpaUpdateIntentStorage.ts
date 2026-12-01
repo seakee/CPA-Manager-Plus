@@ -292,6 +292,25 @@ export function persistCPAUpdateIntent(
   return withCPAUpdateIntentLock(key, () => persistLockedIntent(key, intent, previous), signal);
 }
 
+export function persistAndRunCPAUpdateIntent<T>(
+  key: string,
+  intent: CPAUpdateIntent,
+  previous: CPAUpdateIntent | null,
+  work: () => T & (T extends PromiseLike<unknown> ? never : unknown),
+  signal?: AbortSignal,
+  canProceed?: () => boolean
+): Promise<{ persisted: true; value: T } | { persisted: false }> {
+  return withCPAUpdateIntentLock(
+    key,
+    () => {
+      if (canProceed && !canProceed()) return { persisted: false as const };
+      persistLockedIntent(key, intent, previous);
+      return { persisted: true as const, value: work() };
+    },
+    signal
+  );
+}
+
 export function claimCPAUpdateIntent(
   key: string,
   create: () => CPAUpdateIntent,

@@ -57,6 +57,7 @@ export interface SelfUpdateStatus {
   active_attempt_id?: string;
   last_attempt_id?: string;
   cdn_presets: string[];
+  trial_deadline_at?: string;
 }
 
 export interface SlotActionAccepted {
@@ -64,6 +65,7 @@ export interface SlotActionAccepted {
   target_version: string;
   trial_timeout_seconds?: number;
   attempt_id?: string;
+  legacy_fallback?: boolean;
 }
 
 export interface SlotActivateAccepted extends SlotActionAccepted {
@@ -119,6 +121,7 @@ export interface UpdateStatus {
     | 'update_available'
     | 'ahead_of_channel'
     | 'no_candidate';
+  last_error_code?: string;
   stale: boolean;
   last_error?: string;
   last_success_at: string;
@@ -141,10 +144,16 @@ function parseSelfUpdateError(error: unknown): ManagerSelfUpdateError {
   if (error instanceof ManagerSelfUpdateError) return error;
   if (axios.isAxiosError(error)) {
     const status = error.response?.status;
-    const data = error.response?.data as { code?: unknown; message?: unknown } | undefined;
+    const data = error.response?.data as
+      | { code?: unknown; message?: unknown; error?: unknown }
+      | undefined;
     const code = typeof data?.code === 'string' && data.code.trim() ? data.code.trim() : '';
     const message =
-      typeof data?.message === 'string' && data.message.trim() ? data.message.trim() : '';
+      typeof data?.message === 'string' && data.message.trim()
+        ? data.message.trim()
+        : typeof data?.error === 'string' && data.error.trim()
+          ? data.error.trim()
+          : '';
     if (code) {
       return new ManagerSelfUpdateError(code, message || code, status);
     }
@@ -259,37 +268,120 @@ export async function uploadManagerSlot(
   }
 }
 
+export function createSlotAttemptId(): string {
+  const bytes = new Uint8Array(8);
+  if (typeof globalThis.crypto?.getRandomValues === 'function') {
+    globalThis.crypto.getRandomValues(bytes);
+  } else {
+    for (let i = 0; i < bytes.length; i += 1) {
+      bytes[i] = Math.floor(Math.random() * 256);
+    }
+  }
+  let hex = '';
+  for (let i = 0; i < bytes.length; i += 1) {
+    hex += bytes[i].toString(16).padStart(2, '0');
+  }
+  return `attempt-${hex}`;
+}
+
+function isLegacyUnknownFieldRejection(err: ManagerSelfUpdateError): boolean {
+  return (
+    err.httpStatus === 400 &&
+    err.code === 'invalid_request' &&
+    err.messageText.toLowerCase().includes('invalid json request body')
+  );
+}
+
+function requireAcceptedSlotTarget(
+  status: number,
+  data: Partial<SlotActionAccepted> | undefined,
+  operation: string
+): string {
+  const targetVersion =
+    typeof data?.target_version === 'string' ? data.target_version.trim() : '';
+  if (status !== 202 || data?.accepted !== true || !targetVersion) {
+    throw new ManagerSelfUpdateError(
+      'invalid_response',
+      `${operation} did not return a valid 202 acceptance response`,
+      status
+    );
+  }
+  return targetVersion;
+}
+
 export async function activateManagerSlot(
   base: string,
   key: string,
   version: string,
+  attemptId?: string,
   signal?: AbortSignal
 ): Promise<SlotActivateAccepted> {
   if (__PANEL_LITE__) throw new Error('Manager API is unavailable in Panel Lite');
+  const url = `${normalizeUsageServiceBase(base).replace(/\/+$/, '')}/usage-service/updates/slot/activate`;
   try {
     const response = await axios.request<SlotActivateAccepted>({
-      url: `${normalizeUsageServiceBase(base).replace(/\/+$/, '')}/usage-service/updates/slot/activate`,
+      url,
       method: 'POST',
-      data: { version },
+      data: attemptId ? { version, attempt_id: attemptId } : { version },
       timeout: 180_000,
       signal,
       headers: { Authorization: `Bearer ${key}` },
     });
     const data = response.data;
-    const attemptId = typeof data?.attempt_id === 'string' ? data.attempt_id.trim() : '';
-    if (!attemptId) {
+    const targetVersion = requireAcceptedSlotTarget(response.status, data, 'Slot activation');
+    const resolvedAttemptId = typeof data?.attempt_id === 'string' ? data.attempt_id.trim() : '';
+    if (!resolvedAttemptId || (attemptId && resolvedAttemptId !== attemptId)) {
       throw new ManagerSelfUpdateError(
         'invalid_response',
-        'Slot activation response is missing attempt_id',
+        !resolvedAttemptId
+          ? 'Slot activation response is missing attempt_id'
+          : 'Slot activation response attempt_id did not match submitted request',
         response.status
       );
     }
     return {
       ...data,
-      attempt_id: attemptId,
+      target_version: targetVersion,
+      attempt_id: resolvedAttemptId,
     };
   } catch (error) {
-    throw parseSelfUpdateError(error);
+    const parsed = parseSelfUpdateError(error);
+    if (attemptId && isLegacyUnknownFieldRejection(parsed)) {
+      try {
+        const retry = await axios.request<SlotActivateAccepted>({
+          url,
+          method: 'POST',
+          data: { version },
+          timeout: 180_000,
+          signal,
+          headers: { Authorization: `Bearer ${key}` },
+        });
+        const retryData = retry.data;
+        const retryTargetVersion = requireAcceptedSlotTarget(
+          retry.status,
+          retryData,
+          'Slot activation retry'
+        );
+        const retryAttemptId =
+          typeof retryData?.attempt_id === 'string' ? retryData.attempt_id.trim() : '';
+        if (!retryAttemptId) {
+          throw new ManagerSelfUpdateError(
+            'invalid_response',
+            'Slot activation response is missing attempt_id',
+            retry.status
+          );
+        }
+        return {
+          ...retryData,
+          target_version: retryTargetVersion,
+          attempt_id: retryAttemptId,
+          legacy_fallback: true,
+        };
+      } catch (retryError) {
+        throw parseSelfUpdateError(retryError);
+      }
+    }
+    throw parsed;
   }
 }
 
@@ -297,15 +389,85 @@ export async function rollbackManagerSlot(
   base: string,
   key: string,
   expectedActiveSlot: string,
+  attemptId?: string,
   signal?: AbortSignal
 ): Promise<SlotRollbackAccepted> {
   if (__PANEL_LITE__) throw new Error('Manager API is unavailable in Panel Lite');
+  const url = `${normalizeUsageServiceBase(base).replace(/\/+$/, '')}/usage-service/updates/slot/rollback`;
   try {
     const response = await axios.request<SlotRollbackAccepted>({
-      url: `${normalizeUsageServiceBase(base).replace(/\/+$/, '')}/usage-service/updates/slot/rollback`,
+      url,
       method: 'POST',
-      data: { expected_active_slot: expectedActiveSlot },
+      data: attemptId
+        ? { expected_active_slot: expectedActiveSlot, attempt_id: attemptId }
+        : { expected_active_slot: expectedActiveSlot },
       timeout: 180_000,
+      signal,
+      headers: { Authorization: `Bearer ${key}` },
+    });
+    const data = response.data;
+    const targetVersion = requireAcceptedSlotTarget(response.status, data, 'Slot rollback');
+    const resolvedAttemptId = typeof data?.attempt_id === 'string' ? data.attempt_id.trim() : '';
+    if (!resolvedAttemptId || (attemptId && resolvedAttemptId !== attemptId)) {
+      throw new ManagerSelfUpdateError(
+        'invalid_response',
+        !resolvedAttemptId
+          ? 'rollback accepted response missing attempt_id'
+          : 'rollback accepted response attempt_id did not match submitted request',
+        response.status
+      );
+    }
+    return {
+      ...data,
+      target_version: targetVersion,
+      attempt_id: resolvedAttemptId,
+    };
+  } catch (error) {
+    const parsed = parseSelfUpdateError(error);
+    if (attemptId && isLegacyUnknownFieldRejection(parsed)) {
+      try {
+        const retry = await axios.request<SlotRollbackAccepted>({
+          url,
+          method: 'POST',
+          data: { expected_active_slot: expectedActiveSlot },
+          timeout: 180_000,
+          signal,
+          headers: { Authorization: `Bearer ${key}` },
+        });
+        const retryData = retry.data;
+        const retryTargetVersion = requireAcceptedSlotTarget(
+          retry.status,
+          retryData,
+          'Slot rollback retry'
+        );
+        const retryAttemptId =
+          typeof retryData?.attempt_id === 'string' ? retryData.attempt_id.trim() : '';
+        return {
+          ...retryData,
+          target_version: retryTargetVersion,
+          attempt_id: retryAttemptId,
+          legacy_fallback: true,
+        };
+      } catch (retryError) {
+        throw parseSelfUpdateError(retryError);
+      }
+    }
+    throw parsed;
+  }
+}
+export async function deleteManagerStagedSlot(
+  base: string,
+  key: string,
+  version: string,
+  signal?: AbortSignal
+): Promise<SelfUpdateStatus> {
+  if (__PANEL_LITE__) throw new Error('Manager API is unavailable in Panel Lite');
+  try {
+    const response = await axios.request<SelfUpdateStatus>({
+      url: `${normalizeUsageServiceBase(base).replace(/\/+$/, '')}/usage-service/updates/slot/staged`,
+      method: 'DELETE',
+      params: { version },
+      timeout: 30_000,
       signal,
       headers: { Authorization: `Bearer ${key}` },
     });

@@ -79,8 +79,9 @@ function deferred<T>() {
   });
   return { resolve, reject, promise };
 }
+let activationBlocked = false;
 function Harness() {
-  const value = useCPAUpdateFlow();
+  const value = useCPAUpdateFlow({ isActivationBlocked: () => activationBlocked });
   useLayoutEffect(() => {
     flow = value;
     stages.push(value.stage);
@@ -111,6 +112,7 @@ beforeEach(() => {
   vi.useFakeTimers();
   mocks.auth = { isAuthenticated: true, managementKey: 'key-a' };
   mocks.base = 'https://manager.test';
+  activationBlocked = false;
   mocks.available = true;
   storage = memoryStorage();
   vi.stubGlobal('localStorage', storage);
@@ -1442,5 +1444,325 @@ describe('CPA recovery context boundaries', () => {
     expect(flow.baselineErrorCode).toBeNull();
     expect(flow.baselineAdoptedVersion).toBe('6.9.26');
     expect(flow.status?.active_artifact_id).toBe(replacementArtifact);
+  });
+});
+
+describe('CPA one-click autoActivate chaining', () => {
+  it('chains POST /prepare -> GET /status -> POST /activate -> succeeded and clears stored intent with autoActivate', async () => {
+    await mount();
+    const callsAfterMount = request.mock.calls.length;
+    mutate = async (phase, body) => {
+      const raw = storage.getItem(storageKey());
+      expect(raw).not.toBeNull();
+      expect(JSON.parse(raw!)).not.toHaveProperty('autoActivate');
+      if (phase === 'prepare') {
+        expect(readCPAUpdateIntent(storageKey())).toMatchObject({
+          ...body,
+          schema_version: 1,
+          phase: 'prepare',
+          client_stage: 'submitted',
+        });
+        return mutationResult('prepare', body);
+      }
+      expect(phase).toBe('activate');
+      expect(readCPAUpdateIntent(storageKey())).toMatchObject({
+        ...body,
+        schema_version: 1,
+        phase: 'activate',
+        client_stage: 'submitted',
+      });
+      status = updateStatus({
+        state: 'up_to_date',
+        current_version: body.target_version,
+        active_artifact_id: replacementArtifact,
+        actionable: false,
+      });
+      return mutationResult('activate', body);
+    };
+
+    await act(async () => {
+      await flow.prepare({ autoActivate: true });
+    });
+
+    expect(flow.stage).toBe('succeeded');
+    expect(flow.recoveredSession).toBe(false);
+    expect(readCPAUpdateIntent(storageKey())).toBeNull();
+    expect(uuid).toHaveBeenCalledTimes(1);
+    expect(calls('/prepare')).toHaveLength(1);
+    expect(calls('/activate')).toHaveLength(1);
+    expect(calls('/activate')[0][0].data).toEqual(calls('/prepare')[0][0].data);
+    expect(
+      request.mock.calls.slice(callsAfterMount).map(([config]) => {
+        const suffix = config.url!.split('/usage-service/runtime/updates')[1];
+        return `${config.method} ${suffix || '/status'}`;
+      })
+    ).toEqual([
+      'GET /status',
+      'POST /prepare',
+      'GET /status',
+      'POST /activate',
+      'GET /status',
+    ]);
+  });
+
+  it('chains POST /prepare-upload -> GET /status -> POST /activate -> succeeded with prepareUpload autoActivate', async () => {
+    await mount();
+    const callsAfterMount = request.mock.calls.length;
+    const archive = new Blob(['gz']);
+    uploadMutate = async (params) => {
+      const raw = storage.getItem(storageKey());
+      expect(raw).not.toBeNull();
+      expect(JSON.parse(raw!)).not.toHaveProperty('autoActivate');
+      expect(readCPAUpdateIntent(storageKey())).toMatchObject({
+        ...params,
+        schema_version: 1,
+        phase: 'prepare',
+        client_stage: 'submitted',
+        source_mode: 'upload',
+      });
+      return mutationResult('prepare', params);
+    };
+    mutate = async (phase, body) => {
+      expect(phase).toBe('activate');
+      expect(readCPAUpdateIntent(storageKey())).toMatchObject({
+        ...body,
+        schema_version: 1,
+        phase: 'activate',
+        client_stage: 'submitted',
+        source_mode: 'upload',
+      });
+      status = updateStatus({
+        state: 'up_to_date',
+        current_version: body.target_version,
+        active_artifact_id: replacementArtifact,
+        actionable: false,
+      });
+      return mutationResult('activate', body);
+    };
+
+    await act(async () => {
+      await flow.prepareUpload(archive, { autoActivate: true });
+    });
+
+    expect(flow.stage).toBe('succeeded');
+    expect(flow.recoveredSession).toBe(false);
+    expect(readCPAUpdateIntent(storageKey())).toBeNull();
+    expect(uuid).toHaveBeenCalledTimes(1);
+    expect(calls('/prepare-upload')).toHaveLength(1);
+    expect(calls('/prepare')).toHaveLength(0);
+    expect(calls('/activate')).toHaveLength(1);
+    expect(calls('/activate')[0][0].data).toEqual(calls('/prepare-upload')[0][0].params);
+    expect(
+      request.mock.calls.slice(callsAfterMount).map(([config]) => {
+        const suffix = config.url!.split('/usage-service/runtime/updates')[1];
+        return `${config.method} ${suffix || '/status'}`;
+      })
+    ).toEqual([
+      'GET /status',
+      'POST /prepare-upload',
+      'GET /status',
+      'POST /activate',
+      'GET /status',
+    ]);
+  });
+
+  it.each([{ active_artifact_id: replacementArtifact }, { target_version: '7.3.0' }])(
+    'halts at context_changed without POST /activate when status changes between prepare and activate: %o',
+    async (patch) => {
+      await mount();
+      mutate = async (phase, body) => {
+        expect(phase).toBe('prepare');
+        status = updateStatus(patch);
+        return mutationResult(phase, body);
+      };
+
+      await act(async () => {
+        await flow.prepare({ autoActivate: true });
+      });
+
+      expect(flow.stage).toBe('context_changed');
+      expect(calls('/prepare')).toHaveLength(1);
+      expect(calls('/activate')).toHaveLength(0);
+      expect(readCPAUpdateIntent(storageKey())).toMatchObject({
+        phase: 'prepare',
+        client_stage: 'prepared',
+        expected_active_artifact_id: originalArtifact,
+      });
+    }
+  );
+
+  it('halts at prepared with statusError when pre-activate status check fails during autoActivate', async () => {
+    await mount();
+    let statusReads = 0;
+    readStatus = async () => {
+      statusReads += 1;
+      if (statusReads === 2) throw new AxiosError('network error', 'ERR_NETWORK');
+      return status;
+    };
+
+    await act(async () => {
+      await flow.prepare({ autoActivate: true });
+    });
+
+    expect(statusReads).toBe(2);
+    expect(flow.stage).toBe('prepared');
+    expect(flow.statusError).toBe(true);
+    expect(calls('/prepare')).toHaveLength(1);
+    expect(calls('/activate')).toHaveLength(0);
+    expect(readCPAUpdateIntent(storageKey())).toMatchObject({
+      phase: 'prepare',
+      client_stage: 'prepared',
+    });
+  });
+
+  it('chains POST /activate after live-tab prepare timeout and polling observation of succeeded', async () => {
+    await mount();
+    let observedState: CPAUpdateObservation['state'] = 'running';
+    observe = async (phase, body) =>
+      observationResult(updateIntent({ ...body, phase }), observedState);
+    mutate = (phase, body, config) => {
+      if (phase === 'prepare') {
+        const d = deferred<CPAUpdateMutationResult>();
+        setTimeout(() => d.reject(new AxiosError('timeout', 'ECONNABORTED')), config.timeout);
+        return d.promise;
+      }
+      return Promise.resolve(mutationResult(phase, body));
+    };
+
+    await act(async () => {
+      void flow.prepare({ autoActivate: true });
+    });
+    await tick(30_000);
+
+    expect(flow.stage).toBe('running');
+    expect(flow.recoveredSession).toBe(false);
+    expect(calls('/prepare')).toHaveLength(1);
+    expect(calls('/activate')).toHaveLength(0);
+
+    observedState = 'succeeded';
+    await tick(3_000);
+
+    expect(flow.stage).toBe('succeeded');
+    expect(flow.recoveredSession).toBe(false);
+    expect(calls('/prepare')).toHaveLength(1);
+    expect(calls('/activate')).toHaveLength(1);
+    expect(calls('/activate')[0][0].data).toEqual(calls('/prepare')[0][0].data);
+    expect(readCPAUpdateIntent(storageKey())).toBeNull();
+    expect(uuid).toHaveBeenCalledTimes(1);
+  });
+
+  it('stops at prepared without POST /activate when unmounted and remounted mid-prepare', async () => {
+    await mount();
+    const reply = deferred<CPAUpdateMutationResult>();
+    mutate = () => reply.promise;
+
+    await act(async () => {
+      void flow.prepare({ autoActivate: true });
+    });
+    const intent = flow.intent!;
+    const signal = calls('/prepare')[0][0].signal;
+    expect(calls('/prepare')).toHaveLength(1);
+
+    await unmount();
+    expect(signal?.aborted).toBe(true);
+    expect(readCPAUpdateIntent(storageKey())).toEqual(intent);
+
+    await act(async () => {
+      reply.resolve(mutationResult('prepare', intent));
+    });
+
+    let observedState: CPAUpdateObservation['state'] = 'running';
+    observe = async () => observationResult(intent, observedState);
+    await mount();
+
+    expect(flow.stage).toBe('running');
+    expect(flow.recoveredSession).toBe(true);
+
+    observedState = 'succeeded';
+    await tick(3_000);
+
+    expect(flow.stage).toBe('prepared');
+    expect(flow.recoveredSession).toBe(true);
+    expect(flow.canActivate).toBe(true);
+    expect(calls('/activate')).toHaveLength(0);
+    expect(readCPAUpdateIntent(storageKey())).toMatchObject({
+      request_id: intent.request_id,
+      phase: 'prepare',
+      client_stage: 'prepared',
+    });
+  });
+
+  it('withholds POST /activate and stops cleanly at prepared when isActivationBlocked flips true mid-prepare', async () => {
+    await mount();
+    const reply = deferred<CPAUpdateMutationResult>();
+    mutate = () => reply.promise;
+
+    await act(async () => {
+      void flow.prepare({ autoActivate: true });
+    });
+    expect(calls('/prepare')).toHaveLength(1);
+    const intent = flow.intent!;
+
+    // Simulate CPAMP entering switchSubmitting / recovery_required while CPA prepare is still in flight.
+    activationBlocked = true;
+    await act(async () => {
+      reply.resolve(mutationResult('prepare', intent));
+    });
+
+    expect(flow.stage).toBe('prepared');
+    expect(calls('/activate')).toHaveLength(0);
+
+    // Direct activate(intent) is also blocked at dispatch while activationBlocked remains true.
+    await act(async () => {
+      await flow.activate(flow.intent!);
+    });
+    expect(calls('/activate')).toHaveLength(0);
+  });
+
+  it('withholds POST /activate and preserves prepared recovery record when isActivationBlocked flips true while persistence awaits cross-tab lock', async () => {
+    await mount();
+    await act(async () => {
+      await flow.prepare();
+    });
+    expect(flow.stage).toBe('prepared');
+    const preparedIntent = flow.intent!;
+    expect(readCPAUpdateIntent(storageKey())).toMatchObject({
+      request_id: preparedIntent.request_id,
+      phase: 'prepare',
+      client_stage: 'prepared',
+    });
+
+    // Hold the cross-tab lock so activate() passes /status checks and pauses at persistence coordination.
+    const lockEntered = deferred<void>();
+    const releaseLock = deferred<void>();
+    const heldLock = navigator.locks.request(storageKey(), { mode: 'exclusive' }, async () => {
+      lockEntered.resolve();
+      await releaseLock.promise;
+    });
+    await lockEntered.promise;
+
+    let activatePromise!: Promise<void>;
+    await act(async () => {
+      activatePromise = flow.activate(preparedIntent);
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    // CPAMP switch starts while CPA persistence is waiting for the exclusive lock.
+    activationBlocked = true;
+    releaseLock.resolve();
+    await act(async () => {
+      await heldLock;
+      await activatePromise;
+    });
+
+    expect(calls('/activate')).toHaveLength(0);
+    expect(flow.stage).toBe('prepared');
+    expect(readCPAUpdateIntent(storageKey())).toMatchObject({
+      request_id: preparedIntent.request_id,
+      phase: 'prepare',
+      client_stage: 'prepared',
+    });
   });
 });

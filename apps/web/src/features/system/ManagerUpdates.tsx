@@ -1,3 +1,4 @@
+import axios from 'axios';
 import {
   createContext,
   useCallback,
@@ -17,6 +18,7 @@ import { IconArrowUpFromLine, IconChevronRight, IconX } from '@/components/ui/ic
 import {
   managerUpdateRequest,
   type ReleaseInfo,
+  type SelfUpdateStatus,
   type UpdateChannel,
   type UpdateStatus,
 } from './managerUpdateApi';
@@ -27,21 +29,34 @@ export interface ManagerUpdateConnection {
   key: string;
 }
 
+export interface SelfUpdateObservationToken {
+  generation: number;
+  sequence: number;
+}
+
 interface Updates {
   status: UpdateStatus | null;
   available: boolean;
   busy: boolean;
   error: boolean;
+  errorCode: string | null;
   connection?: ManagerUpdateConnection | null;
   refresh: () => Promise<void>;
   check: () => Promise<void>;
   setChannel: (channel: UpdateChannel) => Promise<void>;
+  beginSelfUpdateObservation?: () => SelfUpdateObservationToken;
+  commitSelfUpdateObservation?: (
+    token: SelfUpdateObservationToken,
+    nextSelf: SelfUpdateStatus | undefined
+  ) => boolean;
+  getLatestVerifiedSelfUpdate?: () => SelfUpdateStatus | null;
 }
 const Context = createContext<Updates>({
   status: null,
   available: false,
   busy: false,
   error: false,
+  errorCode: null,
   connection: null,
   refresh: async () => {},
   check: async () => {},
@@ -65,13 +80,16 @@ export function ManagerUpdates({ children }: { children: ReactNode }) {
   const [notification, setNotification] = useState<ReleaseInfo | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(false);
+  const [errorCode, setErrorCode] = useState<string | null>(null);
   const generation = useRef(0);
   const requestSequence = useRef(0);
+  const observationSequence = useRef(0);
+  const publishedSelfUpdateSequence = useRef(0);
+  const latestVerifiedSelfUpdate = useRef<SelfUpdateStatus | null>(null);
   const channelGeneration = useRef(0);
   const latestStatus = useRef<UpdateStatus | null>(null);
   const claiming = useRef<object | null>(null);
   const mutation = useRef<object | null>(null);
-
   useLayoutEffect(() => {
     viewingUpdates.current = onUpdatesPage;
     if (onUpdatesPage) {
@@ -80,18 +98,65 @@ export function ManagerUpdates({ children }: { children: ReactNode }) {
     }
   }, [onUpdatesPage]);
 
+  const beginSelfUpdateObservation = useCallback(
+    (): SelfUpdateObservationToken => ({
+      generation: generation.current,
+      sequence: ++observationSequence.current,
+    }),
+    []
+  );
+
+  const commitSelfUpdateObservation = useCallback(
+    (token: SelfUpdateObservationToken, nextSelf: SelfUpdateStatus | undefined): boolean => {
+      if (
+        !nextSelf ||
+        nextSelf.supported !== true ||
+        token.generation !== generation.current ||
+        token.sequence <= publishedSelfUpdateSequence.current
+      ) {
+        return false;
+      }
+      publishedSelfUpdateSequence.current = token.sequence;
+      latestVerifiedSelfUpdate.current = nextSelf;
+      setStatus((prev) => {
+        const merged = prev ? { ...prev, self_update: nextSelf } : prev;
+        latestStatus.current = merged;
+        return merged;
+      });
+      return true;
+    },
+    []
+  );
+
+  const getLatestVerifiedSelfUpdate = useCallback(() => latestVerifiedSelfUpdate.current, []);
+
   const refresh = useCallback(
     async (suffix = '', method = 'GET', body?: unknown) => {
       if (!available || (method === 'GET' && mutation.current)) return;
       const current = generation.current;
       const request = ++requestSequence.current;
+      const obsSeq = ++observationSequence.current;
       const channel = channelGeneration.current;
       try {
-        const next = await managerUpdateRequest<UpdateStatus>(base, key, suffix, method, body);
+        const rawNext = await managerUpdateRequest<UpdateStatus>(base, key, suffix, method, body);
         if (current !== generation.current || request !== requestSequence.current) return;
+        let next = rawNext;
+        if (
+          rawNext.self_update?.supported === true &&
+          obsSeq > publishedSelfUpdateSequence.current
+        ) {
+          publishedSelfUpdateSequence.current = obsSeq;
+          latestVerifiedSelfUpdate.current = rawNext.self_update;
+        } else if (latestVerifiedSelfUpdate.current !== null) {
+          next = {
+            ...rawNext,
+            self_update: latestVerifiedSelfUpdate.current,
+          };
+        }
         latestStatus.current = next;
         setStatus(next);
         setError(false);
+        setErrorCode(null);
         const eligible = next.state === 'update_available' && !next.stale && !next.last_error;
         setNotification((old) =>
           eligible &&
@@ -131,11 +196,17 @@ export function ManagerUpdates({ children }: { children: ReactNode }) {
             if (claiming.current === claim) claiming.current = null;
           }
         }
-      } catch {
+      } catch (err) {
         if (current === generation.current && request === requestSequence.current) {
           latestStatus.current = null;
           setNotification(null);
           setError(true);
+          const responseCode =
+            axios.isAxiosError(err) &&
+            typeof (err.response?.data as { code?: unknown } | undefined)?.code === 'string'
+              ? (err.response?.data as { code: string }).code.trim() || null
+              : null;
+          setErrorCode(responseCode);
         }
       }
     },
@@ -144,12 +215,16 @@ export function ManagerUpdates({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     generation.current += 1;
+    observationSequence.current = 0;
+    publishedSelfUpdateSequence.current = 0;
+    latestVerifiedSelfUpdate.current = null;
     latestStatus.current = null;
     claiming.current = null;
     mutation.current = null;
     setStatus(null);
     setNotification(null);
     setError(false);
+    setErrorCode(null);
     setBusy(false);
     void refresh();
     const interval = window.setInterval(() => {
@@ -199,10 +274,14 @@ export function ManagerUpdates({ children }: { children: ReactNode }) {
         available,
         busy,
         error,
+        errorCode,
         connection: available ? { base, key } : null,
         refresh,
         check: () => mutate('/check', 'POST'),
         setChannel: (channel) => mutate('/channel', 'PUT', { channel_preference: channel }),
+        beginSelfUpdateObservation,
+        commitSelfUpdateObservation,
+        getLatestVerifiedSelfUpdate,
       }}
     >
       {children}

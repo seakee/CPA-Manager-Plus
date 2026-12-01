@@ -7,6 +7,7 @@ import zhCN from '@/i18n/locales/zh-CN.json';
 import zhTW from '@/i18n/locales/zh-TW.json';
 import ru from '@/i18n/locales/ru.json';
 import { CPAUpdateCard } from './CPAUpdateCard';
+import { formatDateTime } from '@/utils/format';
 import type { CPAUpdateFlow } from './useCPAUpdateFlow';
 import type { CPAUpdateState } from './cpaUpdateApi';
 import { originalArtifact, updateIntent, updateStatus } from './cpaUpdateTestFixtures';
@@ -352,11 +353,12 @@ describe('CPA update product controls', () => {
       })
     );
     const content = text(renderer!.root);
-    expect(content).toContain(en.cpa_updates.recovery_title_running);
+    expect(content).toContain(en.manager_updates.badge_updating);
+    expect(content).toContain('7.1.0 → 7.2.0');
     expect(content).toContain(en.cpa_updates.recovery_guide_running_activate);
   });
 
-  it('renders live prepare progress bar without alarming recovery UI during clean in-page download', async () => {
+  it('renders single-line live prepare progress without nested step boxes or duplicate strings during clean in-page download', async () => {
     await render(
       flowState({
         intent: updateIntent({ phase: 'prepare' }),
@@ -375,15 +377,16 @@ describe('CPA update product controls', () => {
     const content = text(renderer!.root);
     const progressBar = renderer!.root.findByProps({ role: 'progressbar' });
     expect(progressBar.props['aria-valuenow']).toBe(50);
-    expect(content).toContain(`${en.cpa_updates.progress_downloading} (50%)`);
-    expect(content).toContain('10.0 MB / 20.0 MB');
+    expect(content).toContain(en.cpa_updates.progress_downloading);
+    expect(content).toContain('10.0 MB / 20.0 MB · 50%');
+    expect(content).toContain(en.cpa_updates.auto_activate_progress_hint);
     expect(content).not.toContain(en.cpa_updates.flow.running);
     expect(content).not.toContain(en.cpa_updates.check_locked);
     expect(content).not.toContain(en.cpa_updates.recovery_advanced_toggle);
     expect(renderer!.root.findAllByType('button').map(text)).not.toContain(en.cpa_updates.requery);
   });
 
-  it('supports custom CDN prefix validation/submission and manual archive upload', async () => {
+  it('supports one-click Update Now with upfront confirmation, custom CDN prefix validation, and manual archive upload', async () => {
     const flow = flowState();
     await render(flow);
     await act(async () => {
@@ -394,14 +397,19 @@ describe('CPA update product controls', () => {
       cdnInput.props.onChange({ target: { value: 'http://bad.example.com/' } });
     });
     expect(text(renderer!.root)).toContain(en.cpa_updates.cdn_prefix_invalid);
-    expect(button(en.cpa_updates.prepare_action).props.disabled).toBe(true);
+    expect(button(en.cpa_updates.update_now_action).props.disabled).toBe(true);
     await act(async () => {
       cdnInput.props.onChange({ target: { value: 'https://cdn.example.com/' } });
     });
-    await click(en.cpa_updates.prepare_action);
+    await click(en.cpa_updates.update_now_action);
+    expect(flow.prepare).not.toHaveBeenCalled();
+    expect(renderer!.root.findByProps({ role: 'dialog' })).toBeTruthy();
+    expect(text(renderer!.root)).toContain(en.cpa_updates.update_now_warning);
+    await click(en.cpa_updates.update_now_confirm);
     expect(flow.prepare).toHaveBeenCalledWith({
       sourceMode: 'cdn',
       cdnPrefix: 'https://cdn.example.com/',
+      autoActivate: true,
     });
 
     await act(async () => {
@@ -415,8 +423,10 @@ describe('CPA update product controls', () => {
         .findByProps({ id: 'cpa-upload-archive' })
         .props.onChange({ target: { files: [file] } });
     });
-    await click(en.cpa_updates.upload_action);
-    expect(flow.prepareUpload).toHaveBeenCalledWith(file);
+    await click(en.cpa_updates.upload_update_now_action);
+    expect(flow.prepareUpload).not.toHaveBeenCalled();
+    await click(en.cpa_updates.update_now_confirm);
+    expect(flow.prepareUpload).toHaveBeenCalledWith(file, { autoActivate: true });
   });
 
   it('blocks empty/oversize upload files, requires new selection after upload, and rejects disallowed CDN prefixes', async () => {
@@ -438,7 +448,7 @@ describe('CPA update product controls', () => {
         cdnInput.props.onChange({ target: { value: badPrefix } });
       });
       expect(text(renderer!.root)).toContain(en.cpa_updates.cdn_prefix_invalid);
-      expect(button(en.cpa_updates.prepare_action).props.disabled).toBe(true);
+      expect(button(en.cpa_updates.update_now_action).props.disabled).toBe(true);
     }
 
     await act(async () => {
@@ -451,23 +461,23 @@ describe('CPA update product controls', () => {
       fileInput().props.onChange({ target: { files: [emptyFile] } });
     });
     expect(text(renderer!.root)).toContain(en.cpa_updates.upload_file_empty);
-    expect(button(en.cpa_updates.upload_action).props.disabled).toBe(true);
+    expect(button(en.cpa_updates.upload_update_now_action).props.disabled).toBe(true);
 
     const oversizeFile = { name: 'huge.tar.gz', size: CPA_UPDATE_MAX_UPLOAD_BYTES + 1 } as File;
     await act(async () => {
       fileInput().props.onChange({ target: { files: [oversizeFile] } });
     });
     expect(text(renderer!.root)).toContain(en.cpa_updates.upload_file_too_large);
-    expect(button(en.cpa_updates.upload_action).props.disabled).toBe(true);
+    expect(button(en.cpa_updates.upload_update_now_action).props.disabled).toBe(true);
 
     const validFile = new File(['archive'], 'valid.tar.gz', { type: 'application/gzip' });
     await act(async () => {
       fileInput().props.onChange({ target: { files: [validFile] } });
     });
-    expect(button(en.cpa_updates.upload_action).props.disabled).toBe(false);
-    await click(en.cpa_updates.upload_action);
-    expect(flow.prepareUpload).toHaveBeenCalledExactlyOnceWith(validFile);
-
+    expect(button(en.cpa_updates.upload_update_now_action).props.disabled).toBe(false);
+    await click(en.cpa_updates.upload_update_now_action);
+    await click(en.cpa_updates.update_now_confirm);
+    expect(flow.prepareUpload).toHaveBeenCalledExactlyOnceWith(validFile, { autoActivate: true });
     // After submission / confirmed failure, a new file selection is required.
     await render(
       flowState({
@@ -477,7 +487,7 @@ describe('CPA update product controls', () => {
       })
     );
     expect(text(renderer!.root)).toContain(en.cpa_updates.failures.archive_too_large);
-    expect(button(en.cpa_updates.upload_action).props.disabled).toBe(true);
+    expect(button(en.cpa_updates.upload_update_now_action).props.disabled).toBe(true);
   });
 
   it('shows upload navigation hint during active upload and hides retry_same for lost upload prepare', async () => {
@@ -553,5 +563,156 @@ describe('CPA update product controls', () => {
     expect(renderer!.root.findByProps({ role: 'dialog' })).toBeTruthy();
     await click(en.cpa_updates.adopt_baseline_confirm);
     expect(adoptBaseline).toHaveBeenCalledOnce();
+  });
+
+  it('renders Apple-style single-row calm plaque when up_to_date and progressive callout when update_available', async () => {
+    await render(flowState());
+    const content = text(renderer!.root);
+    expect(content).not.toContain(en.cpa_updates.description);
+    expect(content).toContain('7.1.0 → 7.2.0');
+    expect(content).toContain(en.manager_updates.available_badge);
+    expect(content).toContain(en.cpa_updates.embedded);
+    expect(content).toContain(en.manager_updates.stable);
+    expect(content).toContain(
+      en.cpa_updates.callout_available_title.replace('{{version}}', '7.2.0')
+    );
+    expect(content).toContain(en.cpa_updates.callout_available_hint);
+    expect(renderer!.root.findAllByType('dl')).toHaveLength(0);
+
+    // Calm up-to-date plaque omits inset progressive-disclosure region completely
+    await render(
+      flowState({
+        status: updateStatus({ state: 'up_to_date', target_version: '7.1.0' }),
+        canPrepare: false,
+      })
+    );
+    expect(text(renderer!.root)).toContain(en.manager_updates.badge_latest);
+    expect(text(renderer!.root)).toContain(en.cpa_updates.up_to_date);
+    expect(
+      renderer!.root.findAll(
+        (node) =>
+          typeof node.props?.className === 'string' && node.props.className.includes('plaqueInset')
+      )
+    ).toHaveLength(0);
+
+    await render(
+      flowState({
+        status: updateStatus({ state: 'ahead_of_stable' }),
+        canPrepare: false,
+      })
+    );
+    expect(text(renderer!.root)).toContain(en.manager_updates.badge_ahead);
+
+    await render(
+      flowState({
+        status: updateStatus({ state: 'never_checked', target_version: undefined }),
+        canPrepare: false,
+      })
+    );
+    expect(text(renderer!.root)).toContain(en.manager_updates.badge_pending);
+
+    await render(
+      flowState({
+        status: updateStatus({ stale: true }),
+        canPrepare: false,
+      })
+    );
+    expect(text(renderer!.root)).toContain(en.manager_updates.badge_attention);
+
+    await render(
+      flowState({
+        status: updateStatus({ mode: 'external', state: 'managed_externally' }),
+        canPrepare: false,
+        canCheck: false,
+      })
+    );
+    expect(text(renderer!.root)).toContain(en.cpa_updates.managed_externally);
+    expect(text(renderer!.root)).toContain(en.cpa_updates.external_hint);
+    expect(
+      renderer!.root.findAll(
+        (node) =>
+          typeof node.props?.className === 'string' && node.props.className.includes('plaqueInset')
+      )
+    ).toHaveLength(0);
+  });
+
+  it('displays formatted last_checked in standalone mode, omits it when hideHeaderCheck is set, and hides check in external mode', async () => {
+    const validTimestamp = '2026-09-18T12:00:00Z';
+    const expectedFormatted = formatDateTime(new Date(validTimestamp), 'en');
+    await render(flowState({ status: updateStatus({ last_success_at: validTimestamp }) }));
+    expect(text(renderer!.root)).toContain(
+      en.manager_updates.last_checked.replace('{{time}}', expectedFormatted)
+    );
+
+    await act(async () => {
+      renderer!.update(
+        <CPAUpdateCard
+          flow={flowState({ status: updateStatus({ last_success_at: validTimestamp }) })}
+          hideHeaderCheck
+        />
+      );
+    });
+    expect(text(renderer!.root)).not.toContain(expectedFormatted);
+    expect(renderer!.root.findAllByType('button').map(text)).not.toContain(en.cpa_updates.check);
+
+    await render(
+      flowState({ status: updateStatus({ last_success_at: '0001-01-01T00:00:00Z' }) })
+    );
+    expect(text(renderer!.root)).toContain(en.manager_updates.not_checked);
+    expect(text(renderer!.root)).not.toContain('Last checked:');
+
+    await render(flowState({ status: updateStatus({ last_success_at: '' }) }));
+    expect(text(renderer!.root)).toContain(en.manager_updates.not_checked);
+
+    await render(
+      flowState({
+        status: updateStatus({
+          mode: 'external',
+          state: 'managed_externally',
+          last_success_at: validTimestamp,
+        }),
+        canCheck: false,
+      })
+    );
+    expect(text(renderer!.root)).not.toContain(expectedFormatted);
+    expect(text(renderer!.root)).not.toContain(en.manager_updates.not_checked);
+
+    await render(flowState({ available: false, initialized: true }));
+    expect(text(renderer!.root)).not.toContain(en.manager_updates.not_checked);
+
+    const checkFlow = flowState();
+    await render(checkFlow);
+    await click(en.cpa_updates.check);
+    expect(checkFlow.check).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      renderer!.update(<CPAUpdateCard flow={checkFlow} disabledByRecovery />);
+    });
+    expect(button(en.cpa_updates.check).props.disabled).toBe(true);
+  });
+
+  it('collapses context_changed + stale into a single banner with inline forget action and calm subtitle', async () => {
+    const record = { raw: JSON.stringify(updateIntent({ phase: 'prepare' })) };
+    const flow = flowState({
+      status: updateStatus({ state: 'update_available', stale: true }),
+      intent: updateIntent({ phase: 'prepare' }),
+      recoveryRecord: record,
+      stage: 'context_changed',
+      unresolved: true,
+      canCheck: false,
+      canPrepare: false,
+    });
+    await render(flow);
+    const content = text(renderer!.root);
+    expect(content).toContain(en.cpa_updates.recovery_title_context_changed);
+    expect(content).not.toContain(en.cpa_updates.stale);
+    expect(content).not.toContain(en.cpa_updates.update_available);
+    expect(content).not.toContain(en.cpa_updates.recovery_advanced_toggle);
+    expect(button(en.cpa_updates.requery).props.className).toContain('btn-secondary');
+
+    await click(en.cpa_updates.forget);
+    expect(flow.forget).not.toHaveBeenCalled();
+    await click(en.cpa_updates.forget_confirm);
+    expect(flow.forget).toHaveBeenCalledExactlyOnceWith(record);
   });
 });
