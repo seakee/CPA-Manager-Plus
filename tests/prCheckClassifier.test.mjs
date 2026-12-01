@@ -477,6 +477,20 @@ describe('PR check classifier', () => {
     }
   });
 
+  it('runs Frontend checks for opt-in bind storage helper and Frontend+Docker checks for docker-compose.bind.yml', () => {
+    expect(classifyChangedFiles(['bin/cpamp-docker-storage.sh'])).toEqual({
+      ...noChecks,
+      frontend: true,
+    });
+    expect(classifyChangedFiles(['docker-compose.bind.yml'])).toEqual({
+      ...noChecks,
+      frontend: true,
+      runtime_lifecycle: true,
+      docker_all_images: true,
+      docker: true,
+    });
+  });
+
   it('runs the Runtime lifecycle smokes for the Fresh Manager runtime lane', () => {
     // The Fresh command files own the Manager half of the Runtime lifecycle:
     // the desired state, every submitted Start/Stop and the artifact an

@@ -133,6 +133,7 @@ type PrepareConfig struct {
 	BaseVersion             string
 	RunningSlot             string
 	BaseInstallRoot         string
+	ExpectedStorageID       string
 	TrialHold               bool
 	trustedSlotRoot         string
 }
@@ -173,6 +174,7 @@ type PreparedRuntime struct {
 	LauncherControlAddr     string
 	BaseVersion             string
 	BaseInstallRoot         string
+	ExpectedStorageID       string
 	RunningSlot             string
 	TrialHold               bool
 }
@@ -214,6 +216,7 @@ func PrepareConfigFromEnv() PrepareConfig {
 		CPAArtifactManifestPath: envOrDefault("CPAMP_CPA_ARTIFACT_MANIFEST", DefaultCPAArtifactManifestPath),
 		RuntimeCPAAddr:          envOrDefault("CPAMP_RUNTIME_CPA_ADDR", DefaultRuntimeCPAAddr),
 		manifestFromEnv:         os.Getenv("CPAMP_CPA_ARTIFACT_MANIFEST") != "",
+		ExpectedStorageID:       os.Getenv("CPAMP_STORAGE_ID"),
 		LauncherControlAddr:     envOrDefault("CPAMP_LAUNCHER_CONTROL_ADDR", DefaultLauncherControlAddr),
 	}
 }
@@ -296,7 +299,7 @@ func prepareContext(ctx context.Context, cfg PrepareConfig, sys System) (*Prepar
 		}
 	}
 
-	if err := checkPreparationState(layout, cfg.ExplicitRuntimeToken, sys); err != nil {
+	if err := checkPreparationState(layout, cfg.ExplicitRuntimeToken, cfg.ExpectedStorageID, sys); err != nil {
 		return nil, err
 	}
 
@@ -320,43 +323,31 @@ func prepareContext(ctx context.Context, cfg PrepareConfig, sys System) (*Prepar
 		}
 	}
 
-	if err := sys.Chown(layout.RuntimeRoot, RootUID, RootGID); err != nil {
-		return nil, fmt.Errorf("failed to chown runtime root %s: %w", layout.RuntimeRoot, err)
-	}
-	if err := sys.Chmod(layout.RuntimeRoot, RuntimeRootMode); err != nil {
-		return nil, fmt.Errorf("failed to chmod runtime root %s: %w", layout.RuntimeRoot, err)
+	if err := setAndVerifyDirOwnershipAndMode(layout.RuntimeRoot, "runtime root", RootUID, RootGID, RuntimeRootMode, sys); err != nil {
+		return nil, err
 	}
 	for _, slotRootDir := range []struct {
-		path string
-		mode fs.FileMode
+		path  string
+		label string
+		mode  fs.FileMode
 	}{
-		{layout.CPAMPRoot, CPAMPRootMode},
-		{layout.SlotsDir, SlotsDirMode},
+		{layout.CPAMPRoot, "cpamp root", CPAMPRootMode},
+		{layout.SlotsDir, "slots directory", SlotsDirMode},
 	} {
-		if err := sys.Chown(slotRootDir.path, RootUID, RootGID); err != nil {
-			return nil, fmt.Errorf("failed to chown %s: %w", slotRootDir.path, err)
-		}
-		if err := sys.Chmod(slotRootDir.path, slotRootDir.mode); err != nil {
-			return nil, fmt.Errorf("failed to chmod %s: %w", slotRootDir.path, err)
+		if err := setAndVerifyDirOwnershipAndMode(slotRootDir.path, slotRootDir.label, RootUID, RootGID, slotRootDir.mode, sys); err != nil {
+			return nil, err
 		}
 	}
 
-	if err := sys.Chown(layout.TokenDir, RootUID, ManagerGID); err != nil {
-		return nil, fmt.Errorf("failed to chown token directory %s: %w", layout.TokenDir, err)
-	}
-	if err := sys.Chmod(layout.TokenDir, TokenDirMode); err != nil {
-		return nil, fmt.Errorf("failed to chmod token directory %s: %w", layout.TokenDir, err)
+	if err := setAndVerifyDirOwnershipAndMode(layout.TokenDir, "token directory", RootUID, ManagerGID, TokenDirMode, sys); err != nil {
+		return nil, err
 	}
 
 	for _, supDir := range layout.SupervisorDirs() {
-		if err := sys.Chown(supDir, RootUID, cpaGID); err != nil {
-			return nil, fmt.Errorf("failed to chown supervisor directory %s: %w", supDir, err)
-		}
-		if err := sys.Chmod(supDir, SupervisorDirMode); err != nil {
-			return nil, fmt.Errorf("failed to chmod supervisor directory %s: %w", supDir, err)
+		if err := setAndVerifyDirOwnershipAndMode(supDir, "supervisor directory", RootUID, cpaGID, SupervisorDirMode, sys); err != nil {
+			return nil, err
 		}
 	}
-
 	runtimeToken, err := prepareRuntimeToken(layout.TokenFile, cfg.ExplicitRuntimeToken, sys)
 	if err != nil {
 		return nil, err
@@ -371,11 +362,8 @@ func prepareContext(ctx context.Context, cfg PrepareConfig, sys System) (*Prepar
 	}
 
 	if bootstrapState == v8BootstrapInitialize {
-		if err := sys.Chown(layout.GatewayDir, cpaUID, cpaGID); err != nil {
-			return nil, fmt.Errorf("failed to chown gateway directory %s: %w", layout.GatewayDir, err)
-		}
-		if err := sys.Chmod(layout.GatewayDir, GatewayDirMode); err != nil {
-			return nil, fmt.Errorf("failed to chmod gateway directory %s: %w", layout.GatewayDir, err)
+		if err := setAndVerifyDirOwnershipAndMode(layout.GatewayDir, "gateway directory", cpaUID, cpaGID, GatewayDirMode, sys); err != nil {
+			return nil, err
 		}
 		if err := initV8Bootstrap(layout, bootstrapIdentity, sys); err != nil {
 			return nil, err
@@ -425,6 +413,7 @@ func prepareContext(ctx context.Context, cfg PrepareConfig, sys System) (*Prepar
 		BaseVersion:             cfg.BaseVersion,
 		BaseInstallRoot:         cfg.BaseInstallRoot,
 		RunningSlot:             cfg.RunningSlot,
+		ExpectedStorageID:       cfg.ExpectedStorageID,
 		TrialHold:               cfg.TrialHold,
 	}, nil
 }
@@ -593,13 +582,7 @@ func ensureDataDir(dataDir string, sys System) error {
 			return err
 		}
 	}
-	if err := sys.Chown(dataDir, RootUID, ManagerGID); err != nil {
-		return fmt.Errorf("failed to chown data directory %s: %w", dataDir, err)
-	}
-	if err := sys.Chmod(dataDir, DataDirMode); err != nil {
-		return fmt.Errorf("failed to chmod data directory %s: %w", dataDir, err)
-	}
-	return nil
+	return setAndVerifyDirOwnershipAndMode(dataDir, "data directory", RootUID, ManagerGID, DataDirMode, sys)
 }
 
 func computeBootstrapIdentity(seedBytes []byte) string {
@@ -890,20 +873,25 @@ func checkV8Bootstrap(layout RuntimeLayout, identity, seedLineagePath string, sy
 
 // initV8Bootstrap atomically installs the trusted bootstrap identity marker
 // after the runtime root, gateway directory, and initial gateway config exist.
+func newStagingFilePath(targetPath string, sys System) (string, error) {
+	var suffix [8]byte
+	if err := sys.ReadRandom(suffix[:]); err != nil {
+		return "", fmt.Errorf("failed to generate staging suffix for %s: %w", targetPath, err)
+	}
+	return fmt.Sprintf("%s.tmp.%d.%s", targetPath, sys.Getpid(), hex.EncodeToString(suffix[:])), nil
+}
+
 func initV8Bootstrap(layout RuntimeLayout, identity string, sys System) error {
-	tmpFile := fmt.Sprintf("%s.tmp.%d", layout.BootstrapMarkerPath, os.Getpid())
-	_ = sys.Remove(tmpFile)
+	tmpFile, err := newStagingFilePath(layout.BootstrapMarkerPath, sys)
+	if err != nil {
+		return err
+	}
 	if err := sys.WriteFile(tmpFile, []byte(identity+"\n"), BootstrapFileMode); err != nil {
-		_ = sys.Remove(tmpFile)
 		return fmt.Errorf("failed to write bootstrap marker %s: %w", layout.BootstrapMarkerPath, err)
 	}
-	if err := sys.Chown(tmpFile, RootUID, RootGID); err != nil {
+	if err := setAndVerifyFileOwnershipAndMode(tmpFile, "bootstrap marker", RootUID, RootGID, BootstrapFileMode, sys); err != nil {
 		_ = sys.Remove(tmpFile)
-		return fmt.Errorf("failed to chown bootstrap marker %s: %w", layout.BootstrapMarkerPath, err)
-	}
-	if err := sys.Chmod(tmpFile, BootstrapFileMode); err != nil {
-		_ = sys.Remove(tmpFile)
-		return fmt.Errorf("failed to chmod bootstrap marker %s: %w", layout.BootstrapMarkerPath, err)
+		return err
 	}
 	if err := sys.Link(tmpFile, layout.BootstrapMarkerPath); err != nil {
 		_ = sys.Remove(tmpFile)
@@ -967,10 +955,11 @@ func prepareRuntimeToken(tokenFile, explicitToken string, sys System) (string, e
 			}
 			candidate = hex.EncodeToString(randomBytes[:])
 		}
-		tmpFile := fmt.Sprintf("%s.tmp.%d", tokenFile, os.Getpid())
-		_ = sys.Remove(tmpFile)
+		tmpFile, randErr := newStagingFilePath(tokenFile, sys)
+		if randErr != nil {
+			return "", fmt.Errorf("failed to stage Runtime transport secret: %w", randErr)
+		}
 		if writeErr := sys.WriteFile(tmpFile, []byte(candidate), TempSecretFileMode); writeErr != nil {
-			_ = sys.Remove(tmpFile)
 			return "", errors.New("failed to initialize Runtime transport secret")
 		}
 		if chmodErr := sys.Chmod(tmpFile, TempSecretFileMode); chmodErr != nil {
@@ -994,11 +983,8 @@ func prepareRuntimeToken(tokenFile, explicitToken string, sys System) (string, e
 	if runtimeToken == "" {
 		return "", errors.New("failed to initialize Runtime transport secret")
 	}
-	if err := sys.Chown(tokenFile, RootUID, ManagerGID); err != nil {
-		return "", fmt.Errorf("failed to chown token file %s: %w", tokenFile, err)
-	}
-	if err := sys.Chmod(tokenFile, TokenFileMode); err != nil {
-		return "", fmt.Errorf("failed to chmod token file %s: %w", tokenFile, err)
+	if err := setAndVerifyFileOwnershipAndMode(tokenFile, "token file", RootUID, ManagerGID, TokenFileMode, sys); err != nil {
+		return "", err
 	}
 	return runtimeToken, nil
 }
@@ -1014,10 +1000,11 @@ func prepareLauncherToken(tokenFile string, managerUID, managerGID int, sys Syst
 			return "", fmt.Errorf("failed to generate Launcher control secret: %w", randErr)
 		}
 		candidate := hex.EncodeToString(randomBytes[:])
-		tmpFile := fmt.Sprintf("%s.tmp.%d", tokenFile, os.Getpid())
-		_ = sys.Remove(tmpFile)
+		tmpFile, randErr := newStagingFilePath(tokenFile, sys)
+		if randErr != nil {
+			return "", fmt.Errorf("failed to stage Launcher control secret: %w", randErr)
+		}
 		if writeErr := sys.WriteFile(tmpFile, []byte(candidate), TempSecretFileMode); writeErr != nil {
-			_ = sys.Remove(tmpFile)
 			return "", errors.New("failed to initialize Launcher control secret")
 		}
 		if chmodErr := sys.Chmod(tmpFile, TempSecretFileMode); chmodErr != nil {
@@ -1048,11 +1035,8 @@ func prepareLauncherToken(tokenFile string, managerUID, managerGID int, sys Syst
 		targetGID = RootGID
 		targetMode = LauncherTokenFileModeNative
 	}
-	if err := sys.Chown(tokenFile, RootUID, targetGID); err != nil {
-		return "", fmt.Errorf("failed to chown launcher token file %s: %w", tokenFile, err)
-	}
-	if err := sys.Chmod(tokenFile, targetMode); err != nil {
-		return "", fmt.Errorf("failed to chmod launcher token file %s: %w", tokenFile, err)
+	if err := setAndVerifyFileOwnershipAndMode(tokenFile, "launcher token file", RootUID, targetGID, targetMode, sys); err != nil {
+		return "", err
 	}
 	return launcherToken, nil
 }
@@ -1066,21 +1050,18 @@ func ensureGatewayConfig(configPath string, seedBytes []byte, uid, gid int, sys 
 		return nil
 	}
 
-	tmpFile := fmt.Sprintf("%s.tmp.%d", configPath, os.Getpid())
-	_ = sys.Remove(tmpFile)
+	tmpFile, randErr := newStagingFilePath(configPath, sys)
+	if randErr != nil {
+		return fmt.Errorf("failed to stage Gateway configuration: %w", randErr)
+	}
 	if writeErr := sys.WriteFile(tmpFile, seedBytes, GatewayConfigMode); writeErr != nil {
-		_ = sys.Remove(tmpFile)
 		return errors.New("failed to initialize Gateway configuration")
 	}
 	// Publish the config with its final owner before installing the marker.
 	// The marker and config must both survive cancellation during the walk.
-	if chownErr := sys.Chown(tmpFile, uid, gid); chownErr != nil {
+	if err := setAndVerifyFileOwnershipAndMode(tmpFile, "Gateway configuration", uid, gid, GatewayConfigMode, sys); err != nil {
 		_ = sys.Remove(tmpFile)
-		return errors.New("failed to set Gateway configuration ownership")
-	}
-	if chmodErr := sys.Chmod(tmpFile, GatewayConfigMode); chmodErr != nil {
-		_ = sys.Remove(tmpFile)
-		return errors.New("failed to initialize Gateway configuration")
+		return err
 	}
 	linkErr := sys.Link(tmpFile, configPath)
 	_ = sys.Remove(tmpFile)
@@ -1103,8 +1084,8 @@ func repairGatewayTree(ctx context.Context, layout RuntimeLayout, cpaUID, cpaGID
 		if err := requireRealGatewayDirectory(gatewayDir, sys); err != nil {
 			return err
 		}
-		if err := sys.Chmod(gatewayDir, GatewayDirMode); err != nil {
-			return fmt.Errorf("failed to chmod gateway directory %s: %w", gatewayDir, err)
+		if err := setAndVerifyDirOwnershipAndMode(gatewayDir, "gateway directory", cpaUID, cpaGID, GatewayDirMode, sys); err != nil {
+			return err
 		}
 	}
 	return nil
@@ -1146,8 +1127,17 @@ func repairGatewayTreeNoFollowFDWithChown(
 	if err := walkGatewayDirFD(ctx, rootFD, layout.GatewayDir, rootDev, 0, cpaUID, cpaGID, chownFD); err != nil {
 		return err
 	}
-	if err := unix.Fchmod(rootFD, uint32(NormalizeUnixPerm(GatewayDirMode))); err != nil {
-		return fmt.Errorf("failed to chmod gateway directory %s: %w", layout.GatewayDir, err)
+	wantGatewayPerm := uint32(NormalizeUnixPerm(GatewayDirMode))
+	if err := unix.Fchmod(rootFD, wantGatewayPerm); err != nil {
+		return diagnoseStorageMutationError(layout.GatewayDir, "gateway directory", "chmod", cpaUID, cpaGID, GatewayDirMode, err, DefaultSystem())
+	}
+	var rootVerifySt unix.Stat_t
+	if err := unix.Fstat(rootFD, &rootVerifySt); err != nil {
+		return fmt.Errorf("failed to stat gateway directory %s after permission update: %w", layout.GatewayDir, err)
+	}
+	rootGot := fileStatFromUnix(rootVerifySt)
+	if rootGot.UID != cpaUID || rootGot.GID != cpaGID || rootGot.UnixPerm() != fs.FileMode(wantGatewayPerm) {
+		return diagnoseReadBackMismatch(layout.GatewayDir, "gateway directory", cpaUID, cpaGID, GatewayDirMode, rootGot, DefaultSystem())
 	}
 	for _, fullSubPath := range layout.GatewayDirs() {
 		if fullSubPath == layout.GatewayDir {
@@ -1163,13 +1153,24 @@ func repairGatewayTreeNoFollowFDWithChown(
 			return fmt.Errorf("Gateway state path crosses filesystem boundary: %s", fullSubPath)
 		}
 		chownErr := chownFD(subFD, cpaUID, cpaGID)
-		chmodErr := unix.Fchmod(subFD, uint32(NormalizeUnixPerm(GatewayDirMode)))
-		_ = unix.Close(subFD)
 		if chownErr != nil {
-			return fmt.Errorf("failed to chown gateway directory %s: %w", fullSubPath, chownErr)
+			_ = unix.Close(subFD)
+			return diagnoseStorageMutationError(fullSubPath, "gateway directory", "chown", cpaUID, cpaGID, GatewayDirMode, chownErr, DefaultSystem())
 		}
+		chmodErr := unix.Fchmod(subFD, wantGatewayPerm)
 		if chmodErr != nil {
-			return fmt.Errorf("failed to chmod gateway directory %s: %w", fullSubPath, chmodErr)
+			_ = unix.Close(subFD)
+			return diagnoseStorageMutationError(fullSubPath, "gateway directory", "chmod", cpaUID, cpaGID, GatewayDirMode, chmodErr, DefaultSystem())
+		}
+		var subVerifySt unix.Stat_t
+		fstatErr := unix.Fstat(subFD, &subVerifySt)
+		_ = unix.Close(subFD)
+		if fstatErr != nil {
+			return fmt.Errorf("failed to stat gateway directory %s after permission update: %w", fullSubPath, fstatErr)
+		}
+		subGot := fileStatFromUnix(subVerifySt)
+		if subGot.UID != cpaUID || subGot.GID != cpaGID || subGot.UnixPerm() != fs.FileMode(wantGatewayPerm) {
+			return diagnoseReadBackMismatch(fullSubPath, "gateway directory", cpaUID, cpaGID, GatewayDirMode, subGot, DefaultSystem())
 		}
 	}
 	return nil
@@ -1253,6 +1254,20 @@ func walkGatewayDirFD(
 		if err := chownFD(dirFD, uid, gid); err != nil {
 			return fmt.Errorf("failed to fchown %s: %w", dirPath, err)
 		}
+		var verifyRootSt unix.Stat_t
+		if statErr := unix.Fstat(dirFD, &verifyRootSt); statErr != nil {
+			return fmt.Errorf("failed to stat %s after fchown: %w", dirPath, statErr)
+		}
+		if int(verifyRootSt.Uid) != uid || int(verifyRootSt.Gid) != gid {
+			return fmt.Errorf(
+				"filesystem did not persist ownership on %s: got uid:gid=%d:%d, want uid:gid=%d:%d",
+				dirPath,
+				verifyRootSt.Uid,
+				verifyRootSt.Gid,
+				uid,
+				gid,
+			)
+		}
 	}
 	entries, err := readDirFromFD(dirFD, dirPath)
 	if err != nil {
@@ -1309,6 +1324,17 @@ func visitGatewayChildFD(
 			_ = unix.Close(childDirFD)
 			return fmt.Errorf("Gateway state path is not a real directory: %s", childPath)
 		}
+		if int(childDirSt.Uid) != uid || int(childDirSt.Gid) != gid {
+			_ = unix.Close(childDirFD)
+			return fmt.Errorf(
+				"filesystem did not persist ownership on %s: got uid:gid=%d:%d, want uid:gid=%d:%d",
+				childPath,
+				childDirSt.Uid,
+				childDirSt.Gid,
+				uid,
+				gid,
+			)
+		}
 		walkErr := walkGatewayDirFD(ctx, childDirFD, childPath, expectedDev, childDepth, uid, gid, chownFD)
 		_ = unix.Close(childDirFD)
 		return walkErr
@@ -1318,9 +1344,25 @@ func visitGatewayChildFD(
 			return fmt.Errorf("Gateway state regular file has multiple hard links: %s", childPath)
 		}
 		chownErr := chownFD(entryFD, uid, gid)
-		_ = unix.Close(entryFD)
 		if chownErr != nil {
+			_ = unix.Close(entryFD)
 			return fmt.Errorf("failed to fchown %s: %w", childPath, chownErr)
+		}
+		var verifyFileSt unix.Stat_t
+		statErr := unix.Fstat(entryFD, &verifyFileSt)
+		_ = unix.Close(entryFD)
+		if statErr != nil {
+			return fmt.Errorf("failed to stat %s after fchown: %w", childPath, statErr)
+		}
+		if int(verifyFileSt.Uid) != uid || int(verifyFileSt.Gid) != gid {
+			return fmt.Errorf(
+				"filesystem did not persist ownership on %s: got uid:gid=%d:%d, want uid:gid=%d:%d",
+				childPath,
+				verifyFileSt.Uid,
+				verifyFileSt.Gid,
+				uid,
+				gid,
+			)
 		}
 		return nil
 	default:
@@ -1368,6 +1410,20 @@ func lchownGatewayTreeNoFollow(ctx context.Context, rootDir, path string, uid, g
 	}
 	if err := sys.Lchown(path, uid, gid); err != nil {
 		return fmt.Errorf("failed to lchown %s: %w", path, err)
+	}
+	verifyStat, err := sys.Lstat(path)
+	if err != nil {
+		return fmt.Errorf("failed to stat %s after lchown: %w", path, err)
+	}
+	if verifyStat.UID != uid || verifyStat.GID != gid {
+		return fmt.Errorf(
+			"filesystem did not persist ownership on %s: got uid:gid=%d:%d, want uid:gid=%d:%d",
+			path,
+			verifyStat.UID,
+			verifyStat.GID,
+			uid,
+			gid,
+		)
 	}
 	if stat.Mode&fs.ModeSymlink != 0 || !stat.Mode.IsDir() {
 		return nil
@@ -1470,26 +1526,80 @@ func (osSystem) ReadFile(path string) ([]byte, error) {
 }
 
 func (osSystem) WriteFile(path string, data []byte, perm fs.FileMode) error {
-	return os.WriteFile(path, data, ToOSFileMode(perm))
+	fd, err := unix.Openat(
+		unix.AT_FDCWD,
+		path,
+		unix.O_WRONLY|unix.O_CREAT|unix.O_EXCL|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC,
+		uint32(NormalizeUnixPerm(perm)),
+	)
+	if err != nil {
+		return err
+	}
+	removeOnErr := true
+	defer func() {
+		if fd >= 0 {
+			_ = unix.Close(fd)
+		}
+		if removeOnErr {
+			_ = unix.Unlinkat(unix.AT_FDCWD, path, 0)
+		}
+	}()
+	var st unix.Stat_t
+	if err := unix.Fstat(fd, &st); err != nil {
+		return err
+	}
+	if (st.Mode&unix.S_IFMT) != unix.S_IFREG || uint64(st.Nlink) != 1 {
+		return fmt.Errorf("%s is not a single-link regular file", path)
+	}
+	if err := writeAllToFD(fd, data); err != nil {
+		return err
+	}
+	if err := unix.Fsync(fd); err != nil {
+		return err
+	}
+	if err := unix.Close(fd); err != nil {
+		fd = -1
+		return err
+	}
+	fd = -1
+	removeOnErr = false
+	return nil
 }
-
 func (osSystem) Mkdir(path string, perm fs.FileMode) error {
 	return os.Mkdir(path, ToOSFileMode(perm))
 }
 
 func (osSystem) Chmod(path string, perm fs.FileMode) error {
-	fd, err := unix.Openat(unix.AT_FDCWD, path, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	fd, err := unix.Openat(unix.AT_FDCWD, path, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
 	if err != nil {
 		return err
 	}
 	defer unix.Close(fd)
+	var st unix.Stat_t
+	if err := unix.Fstat(fd, &st); err != nil {
+		return err
+	}
+	switch st.Mode & unix.S_IFMT {
+	case unix.S_IFREG, unix.S_IFDIR:
+	default:
+		return fmt.Errorf("%s is not a regular file or directory", path)
+	}
 	return unix.Fchmod(fd, uint32(NormalizeUnixPerm(perm)))
 }
 
 func (osSystem) Chown(path string, uid, gid int) error {
-	return os.Chown(path, uid, gid)
+	fd, st, err := openGatewayEntryNoFollow(unix.AT_FDCWD, path, path)
+	if err != nil {
+		return err
+	}
+	defer unix.Close(fd)
+	switch st.Mode & unix.S_IFMT {
+	case unix.S_IFREG, unix.S_IFDIR:
+	default:
+		return fmt.Errorf("%s is not a regular file or directory", path)
+	}
+	return fchownGatewayEntryFD(fd, uid, gid)
 }
-
 func (osSystem) Lchown(path string, uid, gid int) error {
 	return os.Lchown(path, uid, gid)
 }

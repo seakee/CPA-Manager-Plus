@@ -300,6 +300,7 @@ func stripLauncherOnlyEnvVars(env map[string]string) {
 	delete(env, "CPAMP_BASE_INSTALL_ROOT")
 	delete(env, "CPAMP_BASE_VERSION")
 	delete(env, "CPAMP_RUNNING_SLOT")
+	delete(env, "CPAMP_STORAGE_ID")
 	delete(env, "CPAMP_INGRESS_PUBLIC_URL")
 }
 
@@ -410,6 +411,7 @@ func BuildManagerChildEnvWithPublicAddr(
 	delete(env, "CPAMP_RUNTIME_TOKEN")
 	delete(env, "CPAMP_LAUNCHER_TOKEN")
 	delete(env, "CPAMP_LAUNCHER_CONTROL_ADDR")
+	delete(env, "CPAMP_STORAGE_ID")
 	delete(env, "CPAMP_ACTIVE_SLOT")
 	return formatEnvMap(env)
 }
