@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strings"
 	"testing"
 )
 
@@ -388,4 +389,379 @@ func TestPreCommitBrowserNavigationRedirectsToBootstrapUI(t *testing.T) {
 
 func recContentTypeJSON(ct string) bool {
 	return ct == "application/json" || len(ct) > len("application/json;") && ct[:len("application/json;")] == "application/json;"
+}
+
+func TestPreCommitRootAndManagementNavigationRedirectsAndBoundaries(t *testing.T) {
+	var managerProxyHits, gatewayHits int
+	bootstrapUI := FixedBootstrapUIPath
+	uiAvailable := false
+	authorityStatus := http.StatusNotFound
+	authorityBody := ""
+	const customControl = "/custom-control"
+	const customInference = "/custom-inference"
+
+	manager := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case FreshRoutingAuthorityPath:
+			if authorityBody != "" {
+				w.Header().Set("Content-Type", "application/json")
+			}
+			w.WriteHeader(authorityStatus)
+			if authorityBody != "" {
+				_, _ = io.WriteString(w, authorityBody)
+			}
+		case bootstrapUI:
+			if !uiAvailable {
+				http.NotFound(w, r)
+				return
+			}
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			w.WriteHeader(http.StatusOK)
+			_, _ = io.WriteString(w, "<!doctype html><div id=\"root\"></div>")
+		case customControl:
+			managerProxyHits++
+			w.WriteHeader(http.StatusOK)
+			_, _ = io.WriteString(w, "canonical-control")
+		default:
+			managerProxyHits++
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer manager.Close()
+
+	gateway := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		gatewayHits++
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer gateway.Close()
+
+	m, _ := url.Parse(manager.URL)
+	g, _ := url.Parse(gateway.URL)
+	routes := &FreshRoutes{}
+	var posture PreFreshPosture
+	legacy := false
+	h := NewFreshHandler(routes, m, g, log.New(io.Discard, "", 0), func(context.Context) bool { return legacy })
+
+	do := func(method, target string, headers map[string]string) *httptest.ResponseRecorder {
+		t.Helper()
+		req := httptest.NewRequest(method, target, nil)
+		for k, v := range headers {
+			req.Header.Set(k, v)
+		}
+		if host, ok := headers["Host"]; ok {
+			req.Host = host
+		}
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		return rec
+	}
+
+	browserAccept := "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"
+
+	// 1. Default PreFreshPendingClosed (unavailable before EnablePreFreshPosture) keeps 503 for HTML navigations.
+	for _, method := range []string{http.MethodGet, http.MethodHead} {
+		for _, target := range []string{"/", "/management.html"} {
+			rec := do(method, target, map[string]string{"Accept": "text/html,application/xhtml+xml", "Sec-Fetch-Mode": "navigate"})
+			if rec.Code != http.StatusServiceUnavailable || rec.Header().Get("Location") != "" {
+				t.Fatalf("unavailable default %s %s = %d Location=%q, want 503 without redirect", method, target, rec.Code, rec.Header().Get("Location"))
+			}
+		}
+	}
+
+	h.EnablePreFreshPosture(func(context.Context) PreFreshPosture {
+		if legacy {
+			return PreFreshLegacyGateway
+		}
+		return posture
+	})
+
+	// 2. PreFreshPendingClosed (unavailable posture): canonical browser HTML navigations return 503 without redirecting,
+	// while non-HTML, cross-site fetch, POST, and encoded legacy-entry aliases fail closed directly with 404 + no-store.
+	posture = PreFreshPendingClosed
+	for _, method := range []string{http.MethodGet, http.MethodHead} {
+		for _, target := range []string{"/", "/management.html"} {
+			rec := do(method, target, map[string]string{"Accept": "text/html,application/xhtml+xml"})
+			if rec.Code != http.StatusServiceUnavailable || rec.Header().Get("Location") != "" || rec.Header().Get("Cache-Control") != "no-store" {
+				t.Fatalf("PreFreshPendingClosed %s %s = %d Location=%q Cache-Control=%q, want 503 no-store without redirect",
+					method, target, rec.Code, rec.Header().Get("Location"), rec.Header().Get("Cache-Control"))
+			}
+		}
+	}
+	for _, tc := range []struct {
+		name    string
+		method  string
+		target  string
+		headers map[string]string
+	}{
+		{name: "get-root-json", method: http.MethodGet, target: "/", headers: map[string]string{"Accept": "application/json"}},
+		{name: "get-management-wildcard", method: http.MethodGet, target: "/management.html", headers: map[string]string{"Accept": "*/*"}},
+		{name: "get-root-cross-site-cors", method: http.MethodGet, target: "/", headers: map[string]string{"Accept": "application/json", "Sec-Fetch-Site": "cross-site", "Sec-Fetch-Mode": "cors", "Sec-Fetch-Dest": "empty"}},
+		{name: "get-management-cross-site-html-cors", method: http.MethodGet, target: "/management.html", headers: map[string]string{"Accept": "text/html", "Sec-Fetch-Site": "cross-site", "Sec-Fetch-Mode": "cors", "Sec-Fetch-Dest": "empty"}},
+		{name: "encoded-management-html", method: http.MethodGet, target: "/%6danagement.html", headers: map[string]string{"Accept": "text/html", "Sec-Fetch-Mode": "navigate"}},
+	} {
+		rec := do(tc.method, tc.target, tc.headers)
+		if rec.Code != http.StatusNotFound || rec.Header().Get("Location") != "" || rec.Header().Get("Cache-Control") != "no-store" {
+			t.Fatalf("PreFreshPendingClosed non-nav %s = %d Location=%q Cache-Control=%q, want 404 no-store", tc.name, rec.Code, rec.Header().Get("Location"), rec.Header().Get("Cache-Control"))
+		}
+	}
+	if managerProxyHits != 0 || gatewayHits != 0 {
+		t.Fatalf("PreFreshPendingClosed leaked to upstreams: manager=%d gateway=%d", managerProxyHits, gatewayHits)
+	}
+
+	// 3. PreFreshBootstrap redirects HTML browser GET/HEAD navigations on / and /management.html to Bootstrap UI.
+	uiAvailable = true
+	authorityBody = `{"bootstrapUI":true}`
+	posture = PreFreshBootstrap
+	redirectCases := []struct {
+		name    string
+		method  string
+		target  string
+		headers map[string]string
+	}{
+		{name: "get-root-navigate", method: http.MethodGet, target: "/", headers: map[string]string{"Accept": "text/html,application/xhtml+xml", "Sec-Fetch-Mode": "navigate"}},
+		{name: "get-root-empty-fetch-mode", method: http.MethodGet, target: "/", headers: map[string]string{"Accept": browserAccept}},
+		{name: "head-root-navigate", method: http.MethodHead, target: "/", headers: map[string]string{"Accept": "text/html,application/xhtml+xml", "Sec-Fetch-Mode": "navigate"}},
+		{name: "get-root-xhtml-only", method: http.MethodGet, target: "/", headers: map[string]string{"Accept": "application/xhtml+xml", "Sec-Fetch-Mode": "navigate"}},
+		{name: "get-root-query-untrusted-host", method: http.MethodGet, target: "/?from=bookmark", headers: map[string]string{"Accept": "text/html", "Host": "evil.example:9999", "X-Forwarded-Host": "evil.example", "Forwarded": "host=evil.example"}},
+		{name: "get-management-navigate", method: http.MethodGet, target: "/management.html", headers: map[string]string{"Accept": "text/html,application/xhtml+xml", "Sec-Fetch-Mode": "navigate"}},
+		{name: "get-management-empty-fetch-mode", method: http.MethodGet, target: "/management.html", headers: map[string]string{"Accept": browserAccept}},
+		{name: "head-management-navigate", method: http.MethodHead, target: "/management.html", headers: map[string]string{"Accept": "text/html,application/xhtml+xml", "Sec-Fetch-Mode": "navigate"}},
+		{name: "get-management-xhtml-only", method: http.MethodGet, target: "/management.html?v=1", headers: map[string]string{"Accept": "application/xhtml+xml"}},
+		{name: "get-management-lower-app-wildcard", method: http.MethodGet, target: "/management.html", headers: map[string]string{"Accept": "text/html, application/*;q=0.9"}},
+		{name: "get-management-explicit-low-json-over-app-wildcard", method: http.MethodGet, target: "/management.html", headers: map[string]string{"Accept": "text/html, application/*, application/json;q=0.5"}},
+	}
+	for _, tc := range redirectCases {
+		t.Run("pre-commit-redirect/"+tc.name, func(t *testing.T) {
+			rec := do(tc.method, tc.target, tc.headers)
+			if rec.Code != http.StatusSeeOther {
+				t.Fatalf("status = %d, want 303", rec.Code)
+			}
+			if got := rec.Header().Get("Location"); got != bootstrapUI {
+				t.Fatalf("Location = %q, want %q", got, bootstrapUI)
+			}
+			if got := rec.Header().Get("Cache-Control"); got != "no-store" {
+				t.Fatalf("Cache-Control = %q, want no-store", got)
+			}
+			if tc.method == http.MethodHead && rec.Body.Len() != 0 {
+				t.Fatalf("HEAD body len = %d, want 0", rec.Body.Len())
+			}
+			landing := do(http.MethodGet, rec.Header().Get("Location"), map[string]string{"Accept": browserAccept})
+			if landing.Code != http.StatusOK || landing.Header().Get("X-CPAMP-Route-Owner") != "manager" {
+				t.Fatalf("landing %q status=%d owner=%q, want 200 manager", rec.Header().Get("Location"), landing.Code, landing.Header().Get("X-CPAMP-Route-Owner"))
+			}
+		})
+	}
+	if managerProxyHits != 0 || gatewayHits != 0 {
+		t.Fatalf("browser redirects leaked to upstreams: manager=%d gateway=%d", managerProxyHits, gatewayHits)
+	}
+
+	// 4. Pre-commit non-HTML probes and non-navigate requests stay 404 (never 303).
+	nonHTMLCases := []struct {
+		name    string
+		method  string
+		target  string
+		headers map[string]string
+	}{
+		{name: "get-root-no-accept", method: http.MethodGet, target: "/"},
+		{name: "get-management-no-accept", method: http.MethodGet, target: "/management.html"},
+		{name: "get-root-wildcard", method: http.MethodGet, target: "/", headers: map[string]string{"Accept": "*/*"}},
+		{name: "get-management-wildcard", method: http.MethodGet, target: "/management.html", headers: map[string]string{"Accept": "*/*"}},
+		{name: "get-root-json", method: http.MethodGet, target: "/", headers: map[string]string{"Accept": "application/json"}},
+		{name: "get-management-json", method: http.MethodGet, target: "/management.html", headers: map[string]string{"Accept": "application/json"}},
+		{name: "get-management-json-preferred", method: http.MethodGet, target: "/management.html", headers: map[string]string{"Accept": "application/json, text/html;q=0.9"}},
+		{name: "get-management-equal-json-html", method: http.MethodGet, target: "/management.html", headers: map[string]string{"Accept": "text/html;q=0.9, application/json;q=0.9"}},
+		{name: "get-management-equal-app-wildcard", method: http.MethodGet, target: "/management.html", headers: map[string]string{"Accept": "text/html, application/*"}},
+		{name: "get-management-equal-text-wildcard", method: http.MethodGet, target: "/management.html", headers: map[string]string{"Accept": "text/html, text/*"}},
+		{name: "get-root-equal-all-wildcard", method: http.MethodGet, target: "/", headers: map[string]string{"Accept": "text/html, */*"}},
+		{name: "get-root-cors", method: http.MethodGet, target: "/", headers: map[string]string{"Accept": "text/html,application/xhtml+xml", "Sec-Fetch-Mode": "cors"}},
+		{name: "get-root-cross-site-fetch-json", method: http.MethodGet, target: "/", headers: map[string]string{"Accept": "application/json", "Sec-Fetch-Site": "cross-site", "Sec-Fetch-Mode": "cors", "Sec-Fetch-Dest": "empty"}},
+		{name: "get-management-cross-site-fetch-wildcard", method: http.MethodGet, target: "/management.html", headers: map[string]string{"Accept": "*/*", "Sec-Fetch-Site": "cross-site", "Sec-Fetch-Mode": "cors", "Sec-Fetch-Dest": "empty"}},
+		{name: "get-management-cross-site-fetch-html-empty-dest", method: http.MethodGet, target: "/management.html", headers: map[string]string{"Accept": "text/html", "Sec-Fetch-Site": "cross-site", "Sec-Fetch-Dest": "empty"}},
+		{name: "get-management-same-origin", method: http.MethodGet, target: "/management.html", headers: map[string]string{"Accept": "text/html,application/xhtml+xml", "Sec-Fetch-Mode": "same-origin"}},
+		{name: "post-root-html", method: http.MethodPost, target: "/", headers: map[string]string{"Accept": "text/html,application/xhtml+xml"}},
+		{name: "post-management-html", method: http.MethodPost, target: "/management.html", headers: map[string]string{"Accept": "text/html,application/xhtml+xml"}},
+		{name: "encoded-management-html", method: http.MethodGet, target: "/%6danagement.html", headers: map[string]string{"Accept": "text/html", "Sec-Fetch-Mode": "navigate"}},
+		{name: "double-encoded-management-html", method: http.MethodGet, target: "/%256danagement.html", headers: map[string]string{"Accept": "text/html,application/xhtml+xml", "Sec-Fetch-Mode": "navigate"}},
+		{name: "dot-segment-management-html", method: http.MethodGet, target: "/./management.html", headers: map[string]string{"Accept": "text/html,application/xhtml+xml", "Sec-Fetch-Mode": "navigate"}},
+		{name: "double-slash-management-html", method: http.MethodGet, target: "http://example.com//management.html", headers: map[string]string{"Accept": "text/html,application/xhtml+xml", "Sec-Fetch-Mode": "navigate"}},
+		{name: "dot-segment-root", method: http.MethodGet, target: "/./", headers: map[string]string{"Accept": "text/html,application/xhtml+xml", "Sec-Fetch-Mode": "navigate"}},
+	}
+	for _, tc := range nonHTMLCases {
+		t.Run("pre-commit-non-html/"+tc.name, func(t *testing.T) {
+			rec := do(tc.method, tc.target, tc.headers)
+			if rec.Code != http.StatusNotFound || rec.Header().Get("Location") != "" || rec.Header().Get("Cache-Control") != "no-store" {
+				t.Fatalf("status=%d Location=%q Cache-Control=%q, want 404 no-store without redirect", rec.Code, rec.Header().Get("Location"), rec.Header().Get("Cache-Control"))
+			}
+		})
+	}
+	if managerProxyHits != 0 || gatewayHits != 0 {
+		t.Fatalf("pre-commit non-HTML probes leaked to upstreams: manager=%d gateway=%d", managerProxyHits, gatewayHits)
+	}
+	// 5. Uncommitted active Fresh projection enforces identical canonical-only / and /management.html boundaries:
+	// - canonical browser HTML -> 303 under PreFreshBootstrap, 503 under PreFreshPendingClosed
+	// - canonical non-HTML/CORS/POST -> 404 (via Manager) under PreFreshBootstrap, 503 under PreFreshPendingClosed
+	// - encoded /%6danagement.html -> 404 (never 303 or 503) under both postures
+	routes.state = FreshRouteState{InstallationID: "i", Generation: "g", OperationID: "op", Revision: 1, Target: customControl, Committed: false}
+	for _, method := range []string{http.MethodGet, http.MethodHead} {
+		for _, target := range []string{"/", "/management.html"} {
+			rec := do(method, target, map[string]string{"Accept": "text/html,application/xhtml+xml", "Sec-Fetch-Mode": "navigate"})
+			if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != bootstrapUI || rec.Header().Get("Cache-Control") != "no-store" {
+				t.Fatalf("uncommitted %s %s = %d Location=%q Cache-Control=%q, want 303 %q no-store",
+					method, target, rec.Code, rec.Header().Get("Location"), rec.Header().Get("Cache-Control"), bootstrapUI)
+			}
+		}
+	}
+	for _, tc := range nonHTMLCases {
+		t.Run("uncommitted-non-html/"+tc.name, func(t *testing.T) {
+			rec := do(tc.method, tc.target, tc.headers)
+			if rec.Code != http.StatusNotFound || rec.Header().Get("Location") != "" {
+				t.Fatalf("uncommitted non-HTML %s %s = %d Location=%q, want 404 without redirect", tc.method, tc.target, rec.Code, rec.Header().Get("Location"))
+			}
+			if got := rec.Header().Get("Cache-Control"); got != "no-store" {
+				t.Fatalf("uncommitted non-HTML %s %s Cache-Control=%q, want no-store", tc.method, tc.target, got)
+			}
+		})
+	}
+	posture = PreFreshPendingClosed
+	for _, target := range []string{"/", "/management.html"} {
+		rec := do(http.MethodGet, target, map[string]string{"Accept": "text/html,application/xhtml+xml", "Sec-Fetch-Mode": "navigate"})
+		if rec.Code != http.StatusServiceUnavailable || rec.Header().Get("Location") != "" || rec.Header().Get("Cache-Control") != "no-store" {
+			t.Fatalf("uncommitted unavailable %s = %d Location=%q Cache-Control=%q, want 503 no-store", target, rec.Code, rec.Header().Get("Location"), rec.Header().Get("Cache-Control"))
+		}
+	}
+	for _, tc := range nonHTMLCases {
+		t.Run("uncommitted-unavailable-non-html/"+tc.name, func(t *testing.T) {
+			rec := do(tc.method, tc.target, tc.headers)
+			if rec.Code != http.StatusNotFound || rec.Header().Get("Location") != "" || rec.Header().Get("Cache-Control") != "no-store" {
+				t.Fatalf("uncommitted unavailable non-HTML %s %s = %d Location=%q Cache-Control=%q, want 404 no-store", tc.method, tc.target, rec.Code, rec.Header().Get("Location"), rec.Header().Get("Cache-Control"))
+			}
+		})
+	}
+	if managerProxyHits != 0 || gatewayHits != 0 {
+		t.Fatalf("uncommitted non-HTML probes leaked to upstreams: manager=%d gateway=%d", managerProxyHits, gatewayHits)
+	}
+	// 6. Post-commit (External and Managed) closes /, /management.html, and encoded aliases with 404 + Cache-Control: no-store
+	// even for browser HTML navigations and leaks zero controlBasePath.
+	posture = PreFreshBootstrap // Even if stale, committed projection must stay closed.
+	for _, committedCase := range []struct {
+		name  string
+		state FreshRouteState
+	}{
+		{
+			name:  "external-committed",
+			state: FreshRouteState{InstallationID: "i", Generation: "g", OperationID: "op", Revision: 2, Target: customControl, Committed: true},
+		},
+		{
+			name:  "managed-committed",
+			state: FreshRouteState{InstallationID: "i", Generation: "g", OperationID: "op", Revision: 3, Target: customControl, InferenceTarget: customInference, Committed: true, InferenceCommitted: true},
+		},
+	} {
+		t.Run("post-commit/"+committedCase.name, func(t *testing.T) {
+			routes.state = committedCase.state
+			for _, method := range []string{http.MethodGet, http.MethodHead} {
+				for _, target := range []string{"/", "/management.html", "/%6danagement.html", "/%256danagement.html", "/./management.html"} {
+					for _, hdr := range []map[string]string{
+						{"Accept": browserAccept},
+						{"Accept": "application/json"},
+						{"Accept": "*/*"},
+					} {
+						rec := do(method, target, hdr)
+						if rec.Code != http.StatusNotFound || rec.Header().Get("Location") != "" {
+							t.Fatalf("%s %s hdr=%v status=%d Location=%q, want 404 without redirect", method, target, hdr, rec.Code, rec.Header().Get("Location"))
+						}
+						if got := rec.Header().Get("Cache-Control"); got != "no-store" {
+							t.Fatalf("%s %s hdr=%v Cache-Control=%q, want no-store", method, target, hdr, got)
+						}
+						if strings.Contains(rec.Body.String(), customControl) {
+							t.Fatalf("%s %s leaked controlBasePath in body: %q", method, target, rec.Body.String())
+						}
+					}
+				}
+			}
+			if ctrl := do(http.MethodGet, customControl, map[string]string{"Accept": browserAccept}); ctrl.Code != http.StatusOK {
+				t.Fatalf("custom control path %s = %d, want 200", customControl, ctrl.Code)
+			}
+		})
+	}
+
+	// 7. Legacy 1.x posture forwards / and /management.html to Manager instead of redirecting.
+	routes.state = FreshRouteState{}
+	legacy = true
+	beforeManagerHits := managerProxyHits
+	for _, target := range []string{"/", "/management.html"} {
+		rec := do(http.MethodGet, target, map[string]string{"Accept": "text/html,application/xhtml+xml", "Sec-Fetch-Mode": "navigate"})
+		if rec.Code != http.StatusNotFound || rec.Header().Get("Location") != "" {
+			t.Fatalf("legacy %s = %d Location=%q, want proxied manager response without bootstrap redirect", target, rec.Code, rec.Header().Get("Location"))
+		}
+	}
+	if managerProxyHits != beforeManagerHits+2 {
+		t.Fatalf("legacy / and /management.html did not proxy to manager: hits %d -> %d", beforeManagerHits, managerProxyHits)
+	}
+
+	// 8. Raw RequestURI tampering (even if an intermediary cleaned r.URL.Path) fails closed with 404 + no-store.
+	legacy = false
+	posture = PreFreshBootstrap
+	routes.state = FreshRouteState{InstallationID: "i", Generation: "g", OperationID: "op", Revision: 1, Target: customControl, Committed: false}
+	for _, rawURI := range []string{"/./management.html", "/./management.html?v=1", "//management.html", "/%256danagement.html"} {
+		req := httptest.NewRequest(http.MethodGet, "/management.html", nil)
+		req.RequestURI = rawURI
+		req.Header.Set("Accept", "text/html,application/xhtml+xml")
+		req.Header.Set("Sec-Fetch-Mode", "navigate")
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != http.StatusNotFound || rec.Header().Get("Location") != "" || rec.Header().Get("Cache-Control") != "no-store" {
+			t.Fatalf("raw RequestURI %q = %d Location=%q Cache-Control=%q, want 404 no-store", rawURI, rec.Code, rec.Header().Get("Location"), rec.Header().Get("Cache-Control"))
+		}
+	}
+
+	// 9. Private chat mode (h.chat != nil) with InferenceTarget == "" still closes legacy-entry aliases with 404 (never 503)
+	// once committed and enforces canonical pre-commit redirects/404s before privateChat.ServeHTTP.
+	chatManagerURL, _ := url.Parse("http://127.0.0.1:18319")
+	chatGatewayURL, _ := url.Parse("http://127.0.0.1:8317")
+	chatRoutes := &FreshRoutes{}
+	chatHandler := NewFreshHandler(chatRoutes, chatManagerURL, chatGatewayURL, log.New(io.Discard, "", 0), nil)
+	chatHandler.EnablePrivateChat(chatManagerURL, chatGatewayURL)
+	if chatHandler.chat == nil {
+		t.Fatal("expected EnablePrivateChat to attach privateChat handler")
+	}
+	chatHandler.EnablePreFreshPosture(func(context.Context) PreFreshPosture { return PreFreshBootstrap })
+
+	chatRoutes.state = FreshRouteState{InstallationID: "i", Generation: "g", OperationID: "op", Revision: 1, Target: customControl, Committed: false}
+	for _, target := range []string{"/", "/management.html"} {
+		req := httptest.NewRequest(http.MethodGet, target, nil)
+		req.Header.Set("Accept", "text/html,application/xhtml+xml")
+		req.Header.Set("Sec-Fetch-Mode", "navigate")
+		rec := httptest.NewRecorder()
+		chatHandler.ServeHTTP(rec, req)
+		if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != bootstrapUI || rec.Header().Get("Cache-Control") != "no-store" {
+			t.Fatalf("privateChat active-uncommitted %s = %d Location=%q Cache-Control=%q, want 303 %q no-store",
+				target, rec.Code, rec.Header().Get("Location"), rec.Header().Get("Cache-Control"), bootstrapUI)
+		}
+	}
+	for _, target := range []string{"/%256danagement.html", "/./management.html"} {
+		req := httptest.NewRequest(http.MethodGet, target, nil)
+		req.Header.Set("Accept", "text/html,application/xhtml+xml")
+		req.Header.Set("Sec-Fetch-Mode", "navigate")
+		rec := httptest.NewRecorder()
+		chatHandler.ServeHTTP(rec, req)
+		if rec.Code != http.StatusNotFound || rec.Header().Get("Location") != "" || rec.Header().Get("Cache-Control") != "no-store" {
+			t.Fatalf("privateChat active-uncommitted %s = %d Location=%q Cache-Control=%q, want 404 no-store",
+				target, rec.Code, rec.Header().Get("Location"), rec.Header().Get("Cache-Control"))
+		}
+	}
+
+	chatRoutes.state = FreshRouteState{InstallationID: "i", Generation: "g", OperationID: "op", Revision: 2, Target: customControl, Committed: true}
+	for _, method := range []string{http.MethodGet, http.MethodHead} {
+		for _, target := range []string{"/", "/management.html", "/%256danagement.html", "/./management.html"} {
+			req := httptest.NewRequest(method, target, nil)
+			req.Header.Set("Accept", "text/html,application/xhtml+xml")
+			req.Header.Set("Sec-Fetch-Mode", "navigate")
+			rec := httptest.NewRecorder()
+			chatHandler.ServeHTTP(rec, req)
+			if rec.Code != http.StatusNotFound || rec.Header().Get("Location") != "" || rec.Header().Get("Cache-Control") != "no-store" {
+				t.Fatalf("privateChat committed without inference %s %s = %d Location=%q Cache-Control=%q, want 404 no-store",
+					method, target, rec.Code, rec.Header().Get("Location"), rec.Header().Get("Cache-Control"))
+			}
+		}
+	}
 }

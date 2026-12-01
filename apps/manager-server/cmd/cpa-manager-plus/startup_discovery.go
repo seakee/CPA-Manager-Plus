@@ -5,6 +5,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
+	"mime"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -925,7 +927,12 @@ func (h *startupHTTPHandler) serveNonDiscovery(w http.ResponseWriter, r *http.Re
 			bootstrapdiscovery.NotReadyHandler{}.ServeHTTP(w, r)
 		case r != nil && r.URL != nil && r.URL.Path == freshrouting.AuthorityPath:
 			h.serveStartupAuthority(w, r)
+		case isPreCommitEntryPath(r) && isPreCommitBrowserNavigation(r) && h.bootstrapUIAvailable(r.Context()):
+			redirectToBootstrapUI(w, r)
 		default:
+			if isDecodedLegacyEntryAlias(r) {
+				w.Header().Set("Cache-Control", "no-store")
+			}
 			http.NotFound(w, r)
 		}
 		return
@@ -968,4 +975,233 @@ func (h *startupHTTPHandler) bootstrapUIAvailable(ctx context.Context) bool {
 	shell := h.readOnlyShell
 	h.projectionMu.RUnlock()
 	return readOnly && bootstrapShellReady(ctx, shell)
+}
+
+func isPreCommitEntryPath(r *http.Request) bool {
+	if r == nil || r.URL == nil {
+		return false
+	}
+	pathValue := r.URL.Path
+	if pathValue == "" {
+		pathValue = "/"
+	}
+	if pathValue != "/" && pathValue != "/management.html" {
+		return false
+	}
+	escaped := r.URL.EscapedPath()
+	if escaped == "" {
+		escaped = "/"
+	}
+	return escaped == pathValue
+}
+
+func isDecodedLegacyEntryAlias(r *http.Request) bool {
+	if r == nil || r.URL == nil {
+		return false
+	}
+	pathValue := r.URL.Path
+	return pathValue == "" || pathValue == "/" || pathValue == "/management.html"
+}
+
+func redirectToBootstrapUI(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Referrer-Policy", "no-referrer")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Location", bootstrap.FixedBootstrapUIPath)
+	if r != nil && r.Method == http.MethodHead {
+		w.WriteHeader(http.StatusSeeOther)
+		return
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.WriteHeader(http.StatusSeeOther)
+	_, _ = io.WriteString(w, `<a href="`+bootstrap.FixedBootstrapUIPath+`">See Other</a>.`+"\n")
+}
+
+func isPreCommitBrowserNavigation(r *http.Request) bool {
+	if r == nil || r.URL == nil {
+		return false
+	}
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		return false
+	}
+	if r.Header.Get("Upgrade") != "" {
+		return false
+	}
+	if mode := strings.TrimSpace(r.Header.Get("Sec-Fetch-Mode")); mode != "" && !strings.EqualFold(mode, "navigate") {
+		return false
+	}
+	if dest := strings.TrimSpace(r.Header.Get("Sec-Fetch-Dest")); dest != "" && !strings.EqualFold(dest, "document") {
+		return false
+	}
+	return acceptPrefersHTML(r.Header)
+}
+
+func acceptPrefersHTML(header http.Header) bool {
+	htmlQ := -1
+	htmlPos := -1
+	maxOtherQ := -1
+	wildcardAllQ := -1
+	wildcardAppQ := -1
+	wildcardTextQ := -1
+	jsonSeen, jsonQ := false, -1
+	plainSeen, plainQ := false, -1
+	sseSeen, sseQ := false, -1
+	maxSpecificOtherQ := -1
+	maxSpecificOtherPos := -1
+	pos := 0
+
+	for _, raw := range header.Values("Accept") {
+		ok := forEachAcceptRange(raw, func(item string) {
+			mediaType, params, err := mime.ParseMediaType(item)
+			if err != nil {
+				pos++
+				return
+			}
+			q, valid := acceptWeight(params)
+			if !valid {
+				pos++
+				return
+			}
+			switch mediaType {
+			case "text/html", "application/xhtml+xml":
+				if q > htmlQ {
+					htmlQ = q
+					htmlPos = pos
+				}
+			default:
+				if q > maxOtherQ {
+					maxOtherQ = q
+				}
+				switch mediaType {
+				case "*/*":
+					if q > wildcardAllQ {
+						wildcardAllQ = q
+					}
+				case "application/*":
+					if q > wildcardAppQ {
+						wildcardAppQ = q
+					}
+				case "text/*":
+					if q > wildcardTextQ {
+						wildcardTextQ = q
+					}
+				case "application/json":
+					jsonSeen = true
+					if q > jsonQ {
+						jsonQ = q
+					}
+				case "text/plain":
+					plainSeen = true
+					if q > plainQ {
+						plainQ = q
+					}
+				case "text/event-stream":
+					sseSeen = true
+					if q > sseQ {
+						sseQ = q
+					}
+				}
+				if mediaType != "*/*" && !strings.HasSuffix(mediaType, "/*") {
+					if q > maxSpecificOtherQ {
+						maxSpecificOtherQ = q
+						maxSpecificOtherPos = pos
+					}
+				}
+			}
+			pos++
+		})
+		if !ok {
+			return false
+		}
+	}
+	if htmlQ <= 0 || maxOtherQ > htmlQ {
+		return false
+	}
+	if effectiveCompetingWeight(jsonSeen, jsonQ, wildcardAppQ, wildcardAllQ) >= htmlQ ||
+		effectiveCompetingWeight(plainSeen, plainQ, wildcardTextQ, wildcardAllQ) >= htmlQ ||
+		effectiveCompetingWeight(sseSeen, sseQ, wildcardTextQ, wildcardAllQ) >= htmlQ {
+		return false
+	}
+	if maxSpecificOtherQ == htmlQ && maxSpecificOtherPos < htmlPos {
+		return false
+	}
+	return true
+}
+
+func effectiveCompetingWeight(seen bool, explicitQ, typeWildcardQ, allWildcardQ int) int {
+	if seen {
+		return explicitQ
+	}
+	if typeWildcardQ >= 0 {
+		return typeWildcardQ
+	}
+	return allWildcardQ
+}
+
+func forEachAcceptRange(raw string, fn func(string)) bool {
+	start := 0
+	inQuotes := false
+	escaped := false
+	for i := range len(raw) {
+		c := raw[i]
+		if escaped {
+			escaped = false
+			continue
+		}
+		if inQuotes {
+			if c == '\\' {
+				escaped = true
+			} else if c == '"' {
+				inQuotes = false
+			}
+			continue
+		}
+		switch c {
+		case '"':
+			inQuotes = true
+		case ',':
+			if item := strings.TrimSpace(raw[start:i]); item != "" {
+				fn(item)
+			}
+			start = i + 1
+		}
+	}
+	if inQuotes {
+		return false
+	}
+	if item := strings.TrimSpace(raw[start:]); item != "" {
+		fn(item)
+	}
+	return true
+}
+
+func acceptWeight(params map[string]string) (int, bool) {
+	raw, ok := params["q"]
+	if !ok {
+		return 1000, true
+	}
+	if len(raw) == 0 || len(raw) > 5 {
+		return 0, false
+	}
+	if raw == "1" || raw == "1." || raw == "1.0" || raw == "1.00" || raw == "1.000" {
+		return 1000, true
+	}
+	if raw[0] != '0' {
+		return 0, false
+	}
+	if len(raw) == 1 || raw == "0." {
+		return 0, true
+	}
+	if raw[1] != '.' {
+		return 0, false
+	}
+	q, scale := 0, 100
+	for i := 2; i < len(raw); i++ {
+		if raw[i] < '0' || raw[i] > '9' {
+			return 0, false
+		}
+		q += int(raw[i]-'0') * scale
+		scale /= 10
+	}
+	return q, true
 }

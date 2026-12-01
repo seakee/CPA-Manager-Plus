@@ -518,6 +518,11 @@ func (u *upgradeCanonicalServer) ServeHTTP(w http.ResponseWriter, r *http.Reques
 		u.servePluginResource(w, r)
 		return
 	}
+	if isDecodedUpgradeLegacyEntryAlias(r) {
+		w.Header().Set("Cache-Control", "no-store")
+		http.NotFound(w, r)
+		return
+	}
 	op, err := u.loadCurrentOp(r.Context())
 	if err != nil {
 		writeUpgradeAuthorityUnavailable(w)
@@ -538,6 +543,14 @@ func (u *upgradeCanonicalServer) ServeHTTP(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	http.NotFound(w, r)
+}
+
+func isDecodedUpgradeLegacyEntryAlias(r *http.Request) bool {
+	if r == nil || r.URL == nil {
+		return false
+	}
+	pathValue := r.URL.Path
+	return pathValue == "" || pathValue == "/" || pathValue == "/management.html"
 }
 
 func (u *upgradeCanonicalServer) verifyAdminBearer(ctx context.Context, r *http.Request) (bool, error) {

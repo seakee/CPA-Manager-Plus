@@ -338,6 +338,7 @@ func TestChildEnvironmentBuilders(t *testing.T) {
 		"CPAMP_RUNTIME_URL":         "http://127.0.0.1:19999",
 		"CPAMP_RUNTIME_TOKEN_FILE":  "/tmp/wrong-token",
 		"CPAMP_INGRESS_CONTROL_URL": "http://127.0.0.1:29999",
+		"CPAMP_INGRESS_PUBLIC_URL":  "http://127.0.0.1:39999",
 	}
 
 	supEnv := parseEnvironMap(BuildSupervisorChildEnv(prepared, containerEnv))
@@ -346,6 +347,9 @@ func TestChildEnvironmentBuilders(t *testing.T) {
 	}
 	if _, leaked := supEnv["EXAMPLE_PASSTHROUGH"]; leaked {
 		t.Fatalf("supervisor leaked EXAMPLE_PASSTHROUGH")
+	}
+	if _, leaked := supEnv["CPAMP_INGRESS_PUBLIC_URL"]; leaked {
+		t.Fatalf("supervisor leaked CPAMP_INGRESS_PUBLIC_URL")
 	}
 
 	mgrEnv := parseEnvironMap(BuildManagerChildEnv(prepared, containerEnv))
@@ -356,10 +360,15 @@ func TestChildEnvironmentBuilders(t *testing.T) {
 		mgrEnv["CPAMP_RUNTIME_URL"] != "http://127.0.0.1:9081" ||
 		mgrEnv["CPAMP_RUNTIME_TOKEN_FILE"] != "/data/runtime-secret/token" ||
 		mgrEnv["CPAMP_INGRESS_CONTROL_URL"] != "http://127.0.0.1:9082" ||
+		mgrEnv["CPAMP_INGRESS_PUBLIC_URL"] != "http://127.0.0.1:18317" ||
 		mgrEnv["EXAMPLE_PASSTHROUGH"] != "1" ||
 		mgrEnv["CPAMP_PUBLIC_ORIGIN"] != "https://cpamp.example.com" ||
 		mgrEnv["TZ"] != "UTC" {
 		t.Fatalf("unexpected manager env: %#v", mgrEnv)
+	}
+	noPublicOriginEnv := parseEnvironMap(BuildManagerChildEnv(prepared, map[string]string{"PATH": "/usr/bin"}))
+	if noPublicOriginEnv["CPAMP_PUBLIC_ORIGIN"] != "" || noPublicOriginEnv["CPAMP_INGRESS_PUBLIC_URL"] != "http://127.0.0.1:18317" {
+		t.Fatalf("expected unset CPAMP_PUBLIC_ORIGIN with loopback CPAMP_INGRESS_PUBLIC_URL fallback, got %#v", noPublicOriginEnv)
 	}
 
 	ingEnv := parseEnvironMap(BuildIngressChildEnv(90*time.Second, containerEnv))
@@ -368,6 +377,9 @@ func TestChildEnvironmentBuilders(t *testing.T) {
 	}
 	if _, leaked := ingEnv["EXAMPLE_PASSTHROUGH"]; leaked {
 		t.Fatalf("ingress leaked EXAMPLE_PASSTHROUGH")
+	}
+	if _, leaked := ingEnv["CPAMP_INGRESS_PUBLIC_URL"]; leaked {
+		t.Fatalf("ingress leaked CPAMP_INGRESS_PUBLIC_URL")
 	}
 	if ingEnv["CPAMP_INGRESS_ADDR"] != "0.0.0.0:18317" ||
 		ingEnv["CPAMP_MANAGER_URL"] != "http://127.0.0.1:18319" ||

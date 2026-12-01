@@ -85,6 +85,9 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	switch route {
 	case RouteManager:
 		w.Header().Set("X-CPAMP-Route-Owner", "manager")
+		if h.handleLegacyEntry(w, r) {
+			return
+		}
 		h.manager.ServeHTTP(w, r)
 	case RouteDeny:
 		// Retired/ambiguous Control ownership is denied at the transport edge;
@@ -92,6 +95,9 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 	default:
 		w.Header().Set("X-CPAMP-Route-Owner", "gateway")
+		if h.handleLegacyEntry(w, r) {
+			return
+		}
 		if h.chat != nil && (h.fresh == nil || !h.fresh.Active() || h.fresh.State().InferenceTarget == "") {
 			h.chat.ServeHTTP(w, r)
 			return
@@ -201,6 +207,95 @@ func isPreCommitBrowserNavigation(r *http.Request) bool {
 	return !gatewayDataPlaneCandidate(r)
 }
 
+func (h *Handler) handleLegacyEntry(w http.ResponseWriter, r *http.Request) bool {
+	if h.fresh == nil || !isLegacyEntryCandidate(r) {
+		return false
+	}
+	if h.fresh.Active() {
+		state := h.fresh.State()
+		w.Header().Set("Cache-Control", "no-store")
+		if !state.Committed && isPreCommitEntryPath(r) && isPreCommitBrowserNavigation(r) {
+			if h.resolvePreFreshPosture(r.Context()) == PreFreshBootstrap {
+				redirectToBootstrapUI(w, r)
+				return true
+			}
+			http.Error(w, "gateway pending configuration", http.StatusServiceUnavailable)
+			return true
+		}
+		http.NotFound(w, r)
+		return true
+	}
+	posture := h.resolvePreFreshPosture(r.Context())
+	if posture == PreFreshLegacyGateway {
+		return false
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	if isPreCommitEntryPath(r) && isPreCommitBrowserNavigation(r) {
+		if posture == PreFreshBootstrap {
+			redirectToBootstrapUI(w, r)
+			return true
+		}
+		http.Error(w, "gateway pending configuration", http.StatusServiceUnavailable)
+		return true
+	}
+	http.NotFound(w, r)
+	return true
+}
+
+func isPreCommitEntryPath(r *http.Request) bool {
+	if r == nil || r.URL == nil {
+		return false
+	}
+	pathValue := r.URL.Path
+	if pathValue == "" {
+		pathValue = "/"
+	}
+	if pathValue != "/" && pathValue != "/management.html" {
+		return false
+	}
+	escaped := r.URL.EscapedPath()
+	if escaped == "" {
+		escaped = "/"
+	}
+	if escaped != pathValue {
+		return false
+	}
+	if r.RequestURI != "" {
+		rawTarget := strings.SplitN(r.RequestURI, "?", 2)[0]
+		if rawTarget != pathValue {
+			return false
+		}
+	}
+	return true
+}
+
+func isLegacyEntryCandidate(r *http.Request) bool {
+	if r == nil || r.URL == nil {
+		return false
+	}
+	pathValue := r.URL.Path
+	if pathValue == "" {
+		pathValue = "/"
+	}
+	for _, raw := range [4]string{pathValue, r.URL.RawPath, r.URL.EscapedPath(), r.RequestURI} {
+		if raw == "" {
+			continue
+		}
+		if index := strings.IndexByte(raw, '?'); index >= 0 {
+			raw = raw[:index]
+		}
+		if raw == "" {
+			continue
+		}
+		for _, candidate := range routeCandidates(raw) {
+			if candidate == "/" || candidate == "/management.html" {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func gatewayDataPlaneCandidate(r *http.Request) bool {
 	pathValue := r.URL.Path
 	if pathValue == "" {
@@ -228,7 +323,12 @@ func acceptPrefersHTML(header http.Header) bool {
 	htmlQ := -1
 	htmlPos := -1
 	maxOtherQ := -1
-	maxCompetingQ := -1
+	wildcardAllQ := -1
+	wildcardAppQ := -1
+	wildcardTextQ := -1
+	jsonSeen, jsonQ := false, -1
+	plainSeen, plainQ := false, -1
+	sseSeen, sseQ := false, -1
 	maxSpecificOtherQ := -1
 	maxSpecificOtherPos := -1
 	pos := 0
@@ -246,19 +346,42 @@ func acceptPrefersHTML(header http.Header) bool {
 				return
 			}
 			switch mediaType {
-			case "text/html":
+			case "text/html", "application/xhtml+xml":
 				if q > htmlQ {
 					htmlQ = q
 					htmlPos = pos
 				}
-			case "application/xhtml+xml":
 			default:
 				if q > maxOtherQ {
 					maxOtherQ = q
 				}
-				if mediaType == "text/plain" || mediaType == "application/json" || mediaType == "text/event-stream" {
-					if q > maxCompetingQ {
-						maxCompetingQ = q
+				switch mediaType {
+				case "*/*":
+					if q > wildcardAllQ {
+						wildcardAllQ = q
+					}
+				case "application/*":
+					if q > wildcardAppQ {
+						wildcardAppQ = q
+					}
+				case "text/*":
+					if q > wildcardTextQ {
+						wildcardTextQ = q
+					}
+				case "application/json":
+					jsonSeen = true
+					if q > jsonQ {
+						jsonQ = q
+					}
+				case "text/plain":
+					plainSeen = true
+					if q > plainQ {
+						plainQ = q
+					}
+				case "text/event-stream":
+					sseSeen = true
+					if q > sseQ {
+						sseQ = q
 					}
 				}
 				if mediaType != "*/*" && !strings.HasSuffix(mediaType, "/*") {
@@ -274,13 +397,28 @@ func acceptPrefersHTML(header http.Header) bool {
 			return false
 		}
 	}
-	if htmlQ <= 0 || maxOtherQ > htmlQ || maxCompetingQ >= htmlQ {
+	if htmlQ <= 0 || maxOtherQ > htmlQ {
+		return false
+	}
+	if effectiveCompetingWeight(jsonSeen, jsonQ, wildcardAppQ, wildcardAllQ) >= htmlQ ||
+		effectiveCompetingWeight(plainSeen, plainQ, wildcardTextQ, wildcardAllQ) >= htmlQ ||
+		effectiveCompetingWeight(sseSeen, sseQ, wildcardTextQ, wildcardAllQ) >= htmlQ {
 		return false
 	}
 	if maxSpecificOtherQ == htmlQ && maxSpecificOtherPos < htmlPos {
 		return false
 	}
 	return true
+}
+
+func effectiveCompetingWeight(seen bool, explicitQ, typeWildcardQ, allWildcardQ int) int {
+	if seen {
+		return explicitQ
+	}
+	if typeWildcardQ >= 0 {
+		return typeWildcardQ
+	}
+	return allWildcardQ
 }
 
 func forEachAcceptRange(raw string, fn func(string)) bool {

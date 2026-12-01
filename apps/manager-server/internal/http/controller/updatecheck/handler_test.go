@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -34,6 +35,8 @@ type stubLauncher struct {
 	activateCalls  int
 	rollbackCalls  int
 	uploadErrCode  string
+	deleteCalls    int
+	deleteErrCode  string
 	rollbackErr    string
 	lastPrepareReq updatechecksvc.LauncherPrepareRequest
 }
@@ -109,6 +112,40 @@ func (s *stubLauncher) server(t *testing.T) *httptest.Server {
 			_ = json.NewEncoder(w).Encode(updatechecksvc.SlotActionAccepted{
 				Accepted:      true,
 				TargetVersion: "v2.0.0-beta.1",
+				AttemptID:     "att-rollback-01",
+			})
+		case "/v1/launcher/slot/staged":
+			if r.Method != http.MethodDelete {
+				w.WriteHeader(http.StatusBadRequest)
+				_ = json.NewEncoder(w).Encode(map[string]string{"code": "invalid_request", "message": "method must be DELETE"})
+				return
+			}
+			s.deleteCalls++
+			if s.deleteErrCode == "slot_conflict" {
+				w.WriteHeader(http.StatusConflict)
+				_ = json.NewEncoder(w).Encode(map[string]string{"code": "slot_conflict", "message": "slot conflict"})
+				return
+			}
+			ver := r.URL.Query().Get("version")
+			idx := slices.Index(s.staged, ver)
+			if idx < 0 {
+				w.WriteHeader(http.StatusNotFound)
+				_ = json.NewEncoder(w).Encode(map[string]string{"code": "slot_not_found", "message": "staged slot not found"})
+				return
+			}
+			s.staged = append(s.staged[:idx], s.staged[idx+1:]...)
+			_ = json.NewEncoder(w).Encode(updatechecksvc.LauncherSlotStatus{
+				Supported:             true,
+				Mode:                  "docker",
+				BaseVersion:           "v2.0.0-beta.1",
+				BaseEpoch:             1,
+				RunningVersion:        "v2.0.0-beta.1",
+				ActiveSlot:            s.activeSlot,
+				RollbackTargetVersion: "v2.0.0-beta.1",
+				RollbackAvailable:     s.activeSlot != "",
+				RollbackSameSchema:    true,
+				State:                 "none",
+				StagedSlots:           append([]string(nil), s.staged...),
 			})
 		default:
 			w.WriteHeader(http.StatusNotFound)
@@ -342,6 +379,13 @@ func TestUpdateCheckHandlerSlotRoutesAndAuth(t *testing.T) {
 		if rec.Code != http.StatusAccepted {
 			t.Fatalf("expected 202, got %d: %s", rec.Code, rec.Body.String())
 		}
+		var rbAccepted updatechecksvc.SlotActionAccepted
+		if err := json.Unmarshal(rec.Body.Bytes(), &rbAccepted); err != nil {
+			t.Fatal(err)
+		}
+		if !rbAccepted.Accepted || rbAccepted.TargetVersion != "v2.0.0-beta.1" || rbAccepted.AttemptID != "att-rollback-01" {
+			t.Fatalf("unexpected rollback body: %+v", rbAccepted)
+		}
 
 		launcher.rollbackErr = "schema_rollback_forbidden"
 		rec = doReq(http.MethodPost, "/usage-service/updates/slot/rollback", "application/json", strings.NewReader(`{"expected_active_slot":"v2.0.0-beta.2"}`), true)
@@ -357,12 +401,62 @@ func TestUpdateCheckHandlerSlotRoutesAndAuth(t *testing.T) {
 		}
 	})
 
+	t.Run("DELETE /slot/staged validates query, surfaces 404/409, and succeeds with 200", func(t *testing.T) {
+		for _, badPath := range []string{
+			"/usage-service/updates/slot/staged",
+			"/usage-service/updates/slot/staged?version=",
+			"/usage-service/updates/slot/staged?version=v2.0.0-beta.2&version=v2.0.0-beta.3",
+			"/usage-service/updates/slot/staged?version=v2.0.0-beta.2&extra=1",
+			"/usage-service/updates/slot/staged?version=bad-tag",
+		} {
+			rec := doReq(http.MethodDelete, badPath, "", nil, true)
+			if rec.Code != http.StatusBadRequest {
+				t.Fatalf("DELETE %s = %d, want 400: %s", badPath, rec.Code, rec.Body.String())
+			}
+		}
+
+		launcher.staged = []string{"v2.0.0-beta.2", "v2.0.0-beta.3"}
+		rec := doReq(http.MethodDelete, "/usage-service/updates/slot/staged?version=v2.0.0-beta.9", "", nil, true)
+		if rec.Code != http.StatusNotFound {
+			t.Fatalf("DELETE missing staged slot = %d, want 404: %s", rec.Code, rec.Body.String())
+		}
+		var errBody map[string]string
+		if err := json.Unmarshal(rec.Body.Bytes(), &errBody); err != nil {
+			t.Fatal(err)
+		}
+		if errBody["code"] != "slot_not_found" {
+			t.Fatalf("expected slot_not_found, got %v", errBody)
+		}
+
+		launcher.deleteErrCode = "slot_conflict"
+		rec = doReq(http.MethodDelete, "/usage-service/updates/slot/staged?version=v2.0.0-beta.2", "", nil, true)
+		launcher.deleteErrCode = ""
+		if rec.Code != http.StatusConflict {
+			t.Fatalf("DELETE conflicted slot = %d, want 409: %s", rec.Code, rec.Body.String())
+		}
+
+		rec = doReq(http.MethodDelete, "/usage-service/updates/slot/staged?version=v2.0.0-beta.3", "", nil, true)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("DELETE staged slot = %d, want 200: %s", rec.Code, rec.Body.String())
+		}
+		var out updatechecksvc.SelfUpdateStatus
+		if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+			t.Fatal(err)
+		}
+		if slices.Contains(out.StagedSlots, "v2.0.0-beta.3") || !slices.Contains(out.StagedSlots, "v2.0.0-beta.2") {
+			t.Fatalf("unexpected StagedSlots after DELETE: %+v", out.StagedSlots)
+		}
+	})
+
 	t.Run("rejects wrong HTTP methods with 405", func(t *testing.T) {
 		for _, tc := range []struct{ method, path string }{
 			{http.MethodGet, "/usage-service/updates/slot/prepare"},
 			{http.MethodPost, "/usage-service/updates/slot/prepare-upload?version=v2.0.0-beta.2"},
 			{http.MethodGet, "/usage-service/updates/slot/activate"},
 			{http.MethodGet, "/usage-service/updates/slot/rollback"},
+			{http.MethodGet, "/usage-service/updates/slot/staged?version=v2.0.0-beta.2"},
+			{http.MethodPost, "/usage-service/updates/slot/staged?version=v2.0.0-beta.2"},
+			{http.MethodPut, "/usage-service/updates/slot/staged?version=v2.0.0-beta.2"},
 		} {
 			rec := doReq(tc.method, tc.path, "", nil, true)
 			if rec.Code != http.StatusMethodNotAllowed {
@@ -519,5 +613,176 @@ func TestUpdateCheckHandlerPreSwitchFenceWithAppContextAndTrialHoldGate(t *testi
 	absKey, _ := filepath.Abs(dataKeyPath)
 	if snapManifest.TargetDBPath != filepath.Clean(absDB) || snapManifest.TargetDataKeyPath != filepath.Clean(absKey) {
 		t.Fatalf("snapshot manifest targets = (%q, %q), want (%q, %q)", snapManifest.TargetDBPath, snapManifest.TargetDataKeyPath, absDB, absKey)
+	}
+}
+
+type failingUpdateCheckStore struct {
+	loadErr error
+	saveErr error
+}
+
+func (s failingUpdateCheckStore) LoadUpdateCheck(context.Context) ([]byte, error) {
+	return nil, s.loadErr
+}
+func (s failingUpdateCheckStore) SaveUpdateCheck(context.Context, []byte) error {
+	return s.saveErr
+}
+func (failingUpdateCheckStore) ClaimUpdateNotification(context.Context, string) (bool, error) {
+	return false, errors.New("sqlite claim failed")
+}
+func (failingUpdateCheckStore) DismissUpdateNotification(context.Context, string) error {
+	return errors.New("sqlite dismiss failed")
+}
+
+func TestUpdateCheckHandlerPersistenceFailedReturns503StructuredCode(t *testing.T) {
+	cfg := testutil.NewConfig(t)
+	authStore := testutil.NewStore(t, cfg)
+
+	assert503PersistenceFailed := func(t *testing.T, rec *httptest.ResponseRecorder) {
+		t.Helper()
+		if rec.Code != http.StatusServiceUnavailable {
+			t.Fatalf("expected 503 on persistence failure, got %d: %s", rec.Code, rec.Body.String())
+		}
+		if ct := rec.Header().Get("Content-Type"); !strings.Contains(ct, "application/json") {
+			t.Fatalf("expected application/json Content-Type, got %q", ct)
+		}
+		if !strings.Contains(rec.Body.String(), "update state unavailable") {
+			t.Fatalf("expected body to include 'update state unavailable', got %s", rec.Body.String())
+		}
+		var errBody map[string]string
+		if err := json.Unmarshal(rec.Body.Bytes(), &errBody); err != nil {
+			t.Fatalf("decode 503 JSON body: %v (%s)", err, rec.Body.String())
+		}
+		if errBody["code"] != "persistence_failed" || errBody["error"] != "update state unavailable" {
+			t.Fatalf("unexpected 503 JSON body: %+v", errBody)
+		}
+	}
+
+	t.Run("GET status returns 503 persistence_failed when store load fails", func(t *testing.T) {
+		svc := updatechecksvc.New(failingUpdateCheckStore{loadErr: errors.New("sqlite read failed")}, "v2.0.0-beta.1", strings.Repeat("b", 40), false)
+		h := &Handler{App: &app.Context{
+			Config:             cfg,
+			AdminAuthService:   adminauthsvc.New(cfg, authStore),
+			UpdateCheckService: svc,
+		}}
+
+		req := httptest.NewRequest(http.MethodGet, "/usage-service/updates", nil)
+		req.Header.Set("Authorization", "Bearer "+testutil.AdminKey)
+		rec := httptest.NewRecorder()
+		h.Handle(rec, req)
+		assert503PersistenceFailed(t, rec)
+	})
+
+	t.Run("PUT channel returns 503 persistence_failed when store save fails", func(t *testing.T) {
+		svc := updatechecksvc.New(failingUpdateCheckStore{saveErr: errors.New("sqlite write failed")}, "v2.0.0-beta.1", strings.Repeat("b", 40), false)
+		h := &Handler{App: &app.Context{
+			Config:             cfg,
+			AdminAuthService:   adminauthsvc.New(cfg, authStore),
+			UpdateCheckService: svc,
+		}}
+
+		req := httptest.NewRequest(http.MethodPut, "/usage-service/updates/channel", strings.NewReader(`{"channel_preference":"beta"}`))
+		req.Header.Set("Authorization", "Bearer "+testutil.AdminKey)
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		h.Handle(rec, req)
+		assert503PersistenceFailed(t, rec)
+	})
+}
+
+func TestUpdateCheckHandlerSlotSwitchClientAttemptIDValidationAndPassthrough(t *testing.T) {
+	cfg := testutil.NewConfig(t)
+	st := testutil.NewStore(t, cfg)
+	dataKeyPath := filepath.Join(cfg.DataDir, "custom.key")
+	if err := os.WriteFile(dataKeyPath, []byte("pre-switch-key-material-01234567"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg.DataKeyPath = dataKeyPath
+
+	prevVersion := buildinfo.Version
+	buildinfo.Version = "v2.0.0-beta.1"
+	t.Cleanup(func() { buildinfo.Version = prevVersion })
+
+	var capturedActivateAttemptID string
+	var capturedRollbackAttemptID string
+	launcherSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/v1/launcher/slot/status":
+			_ = json.NewEncoder(w).Encode(updatechecksvc.LauncherSlotStatus{
+				Supported:      true,
+				Mode:           "docker",
+				BaseVersion:    "v2.0.0-beta.1",
+				RunningVersion: "v2.0.0-beta.1",
+				State:          "none",
+				StagedSlots:    []string{"v2.0.0-beta.2"},
+			})
+		case "/v1/launcher/slot/activate":
+			var body updatechecksvc.LauncherActivateRequest
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			capturedActivateAttemptID = body.AttemptID
+			w.WriteHeader(http.StatusAccepted)
+			_ = json.NewEncoder(w).Encode(updatechecksvc.SlotActionAccepted{
+				Accepted:            true,
+				TargetVersion:       body.TargetVersion,
+				TrialTimeoutSeconds: 60,
+				AttemptID:           body.AttemptID,
+			})
+		case "/v1/launcher/slot/rollback":
+			var body updatechecksvc.LauncherRollbackRequest
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			capturedRollbackAttemptID = body.AttemptID
+			w.WriteHeader(http.StatusAccepted)
+			_ = json.NewEncoder(w).Encode(updatechecksvc.SlotActionAccepted{
+				Accepted:      true,
+				TargetVersion: "v2.0.0-beta.1",
+				AttemptID:     body.AttemptID,
+			})
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer launcherSrv.Close()
+
+	tokFile := filepath.Join(t.TempDir(), "token")
+	if err := os.WriteFile(tokFile, []byte("test-token"), 0o600); err != nil {
+		t.Fatalf("write token: %v", err)
+	}
+	launcherClient, err := updatechecksvc.NewLauncherClient(launcherSrv.URL, tokFile)
+	if err != nil {
+		t.Fatalf("NewLauncherClient: %v", err)
+	}
+
+	appCtx := app.FromExisting(cfg, st, nil, time.Now().UnixMilli(), nil, nil, nil, "cpa-manager-plus")
+	appCtx.UpdateCheckService.WithLauncherClient(launcherClient)
+	h := &Handler{App: appCtx}
+
+	// Malformed attempt_id on activate -> 400 invalid_request
+	badAct := httptest.NewRequest(http.MethodPost, "/usage-service/updates/slot/activate", strings.NewReader(`{"version":"v2.0.0-beta.2","attempt_id":"not-valid"}`))
+	badAct.Header.Set("Authorization", "Bearer "+testutil.AdminKey)
+	badActRec := httptest.NewRecorder()
+	h.Handle(badActRec, badAct)
+	if badActRec.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 on malformed activate attempt_id, got %d: %s", badActRec.Code, badActRec.Body.String())
+	}
+
+	// Valid client attempt_id on activate -> forwarded & echoed
+	const actID = "attempt-0123456789abcdef"
+	okAct := httptest.NewRequest(http.MethodPost, "/usage-service/updates/slot/activate", strings.NewReader(`{"version":"v2.0.0-beta.2","attempt_id":"`+actID+`"}`))
+	okAct.Header.Set("Authorization", "Bearer "+testutil.AdminKey)
+	okActRec := httptest.NewRecorder()
+	h.Handle(okActRec, okAct)
+	if okActRec.Code != http.StatusAccepted || capturedActivateAttemptID != actID {
+		t.Fatalf("expected activate 202 with forwarded attempt_id=%q, got code=%d captured=%q body=%s", actID, okActRec.Code, capturedActivateAttemptID, okActRec.Body.String())
+	}
+
+	// Valid client attempt_id on rollback -> forwarded & echoed
+	const rbID = "attempt-fedcba9876543210"
+	okRb := httptest.NewRequest(http.MethodPost, "/usage-service/updates/slot/rollback", strings.NewReader(`{"expected_active_slot":"v2.0.0-beta.2","attempt_id":"`+rbID+`"}`))
+	okRb.Header.Set("Authorization", "Bearer "+testutil.AdminKey)
+	okRbRec := httptest.NewRecorder()
+	h.Handle(okRbRec, okRb)
+	if okRbRec.Code != http.StatusAccepted || capturedRollbackAttemptID != rbID {
+		t.Fatalf("expected rollback 202 with forwarded attempt_id=%q, got code=%d captured=%q body=%s", rbID, okRbRec.Code, capturedRollbackAttemptID, okRbRec.Body.String())
 	}
 }

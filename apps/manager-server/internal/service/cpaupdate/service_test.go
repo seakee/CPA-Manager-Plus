@@ -319,19 +319,39 @@ func TestCheckCooldownUsesOneDiscoveryAndFreshRuntimeObservation(t *testing.T) {
 	)}
 	service := New(&memoryStore{}, runtimeClient, model.RuntimeModeEmbedded).WithProductCompleteProbe(completedInstallProbe)
 	service.source = source
-	service.now = func() time.Time { return clock }
+	now := clock
+	service.now = func() time.Time { return now }
 
-	for range 2 {
-		status, err := service.Check(t.Context())
-		if err != nil || status.State != StateUpdateAvailable || !status.Actionable {
-			t.Fatalf("Check() = %#v, %v", status, err)
-		}
+	status, err := service.Check(t.Context())
+	if err != nil || status.State != StateUpdateAvailable || !status.Actionable || status.LastError != "" {
+		t.Fatalf("initial Check() = %#v, %v", status, err)
 	}
 	if source.requests.Load() != 1 {
-		t.Fatalf("discovery requests = %d, want 1", source.requests.Load())
+		t.Fatalf("initial discovery requests = %d, want 1", source.requests.Load())
+	}
+
+	now = clock.Add(3 * time.Second)
+	status, err = service.Check(t.Context())
+	if err != nil || status.State != StateUpdateAvailable || !status.Actionable || status.LastError != "" {
+		t.Fatalf("cooldown Check() = %#v, %v", status, err)
+	}
+	if source.requests.Load() != 1 {
+		t.Fatalf("discovery requests within cooldown = %d, want 1", source.requests.Load())
 	}
 	if runtimeClient.statusCalls.Load() != 2 {
 		t.Fatalf("Runtime Status calls = %d, want fresh observation for both checks", runtimeClient.statusCalls.Load())
+	}
+
+	now = clock.Add(6 * time.Second)
+	status, err = service.Check(t.Context())
+	if err != nil || status.State != StateUpdateAvailable || !status.Actionable || status.LastError != "" {
+		t.Fatalf("post-cooldown Check() = %#v, %v", status, err)
+	}
+	if source.requests.Load() != 2 {
+		t.Fatalf("discovery requests after cooldown = %d, want 2", source.requests.Load())
+	}
+	if runtimeClient.statusCalls.Load() != 3 {
+		t.Fatalf("Runtime Status calls = %d, want fresh observation after cooldown", runtimeClient.statusCalls.Load())
 	}
 }
 

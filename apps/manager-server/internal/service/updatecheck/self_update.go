@@ -17,6 +17,8 @@ import (
 	"strings"
 	"time"
 	"unicode"
+
+	"github.com/seakee/cpa-manager-plus/apps/manager-server/internal/http/middleware"
 )
 
 const DefaultSlotActivateTimeout = 3 * time.Minute
@@ -41,6 +43,7 @@ type SelfUpdateStatus struct {
 	RunningVersion        string                `json:"running_version,omitempty"`
 	ActiveAttemptID       string                `json:"active_attempt_id,omitempty"`
 	LastAttemptID         string                `json:"last_attempt_id,omitempty"`
+	TrialDeadlineAt       string                `json:"trial_deadline_at,omitempty"`
 	RollbackAvailable     bool                  `json:"rollback_available"`
 	RollbackTargetVersion string                `json:"rollback_target_version"`
 	RollbackSameSchema    bool                  `json:"rollback_same_schema"`
@@ -215,6 +218,10 @@ func buildSelfUpdateStatus(ls LauncherSlotStatus, fallbackBaseVer string, curren
 		rollbackAvailable = false
 		rollbackBlockedReason = "schema_rollback_forbidden"
 	}
+	trialDeadlineAt := ""
+	if ls.State == "trial" {
+		trialDeadlineAt = strings.TrimSpace(ls.TrialDeadlineAt)
+	}
 	return SelfUpdateStatus{
 		Supported:             ls.Supported,
 		State:                 ls.State,
@@ -224,6 +231,7 @@ func buildSelfUpdateStatus(ls LauncherSlotStatus, fallbackBaseVer string, curren
 		RunningVersion:        ls.RunningVersion,
 		ActiveAttemptID:       strings.TrimSpace(ls.ActiveAttemptID),
 		LastAttemptID:         strings.TrimSpace(ls.LastAttemptID),
+		TrialDeadlineAt:       trialDeadlineAt,
 		RollbackAvailable:     rollbackAvailable,
 		RollbackTargetVersion: ls.RollbackTargetVersion,
 		RollbackSameSchema:    rollbackSameSchema,
@@ -459,6 +467,37 @@ func fallbackStatusFromOp(baseVer string, op SlotPrepareOperation) SelfUpdateSta
 	}
 }
 
+func isValidSlotAttemptID(id string) bool {
+	if len(id) != len("attempt-")+16 || !strings.HasPrefix(id, "attempt-") {
+		return false
+	}
+	for _, r := range id[len("attempt-"):] {
+		if !((r >= '0' && r <= '9') || (r >= 'a' && r <= 'f')) {
+			return false
+		}
+	}
+	return true
+}
+
+func validateOptionalSlotAttemptID(optional ...string) (string, error) {
+	if len(optional) == 0 {
+		return "", nil
+	}
+	trimmed := strings.TrimSpace(optional[0])
+	if trimmed == "" {
+		return "", nil
+	}
+	if !isValidSlotAttemptID(trimmed) {
+		return "", &SelfUpdateError{
+			Code:              "invalid_request",
+			Message:           "attempt_id must match ^attempt-[0-9a-f]{16}$",
+			HTTPStatus:        http.StatusBadRequest,
+			DefiniteRejection: true,
+		}
+	}
+	return trimmed, nil
+}
+
 func generateSlotAttemptID() (string, error) {
 	var buf [8]byte
 	if _, err := rand.Read(buf[:]); err != nil {
@@ -467,7 +506,7 @@ func generateSlotAttemptID() (string, error) {
 	return "attempt-" + hex.EncodeToString(buf[:]), nil
 }
 
-func (s *Service) ActivateSlot(ctx context.Context, version string) (SlotActionAccepted, error) {
+func (s *Service) ActivateSlot(ctx context.Context, version string, optionalAttemptID ...string) (SlotActionAccepted, error) {
 	launcher, currentVer, _, _, schemaGen, fenceFn, preSnapFn, _, _ := s.slotSettings()
 	if launcher == nil {
 		return SlotActionAccepted{}, &SelfUpdateError{
@@ -477,6 +516,10 @@ func (s *Service) ActivateSlot(ctx context.Context, version string) (SlotActionA
 		}
 	}
 	targetVersion, err := validateCanonicalTag(version)
+	if err != nil {
+		return SlotActionAccepted{}, err
+	}
+	clientAttemptID, err := validateOptionalSlotAttemptID(optionalAttemptID...)
 	if err != nil {
 		return SlotActionAccepted{}, err
 	}
@@ -512,15 +555,17 @@ func (s *Service) ActivateSlot(ctx context.Context, version string) (SlotActionA
 		}
 	}
 
-	attemptID, err := generateSlotAttemptID()
-	if err != nil {
-		return SlotActionAccepted{}, &SelfUpdateError{
-			Code:       "internal_error",
-			Message:    "failed to generate slot activation attempt id",
-			HTTPStatus: http.StatusInternalServerError,
+	attemptID := clientAttemptID
+	if attemptID == "" {
+		attemptID, err = generateSlotAttemptID()
+		if err != nil {
+			return SlotActionAccepted{}, &SelfUpdateError{
+				Code:       "internal_error",
+				Message:    "failed to generate slot activation attempt id",
+				HTTPStatus: http.StatusInternalServerError,
+			}
 		}
 	}
-
 	var releaseFence func()
 	if fenceFn != nil {
 		var fenceErr error
@@ -650,7 +695,7 @@ func cleanupOrphanSnapshotDir(snapshotDir string) {
 	_ = os.Remove(cleanDir)
 }
 
-func (s *Service) RollbackSlot(ctx context.Context, expectedActiveSlot string) (SlotActionAccepted, error) {
+func (s *Service) RollbackSlot(ctx context.Context, expectedActiveSlot string, optionalAttemptID ...string) (SlotActionAccepted, error) {
 	launcher, _, _, _, schemaGen, _, _, _, _ := s.slotSettings()
 	if launcher == nil {
 		return SlotActionAccepted{}, &SelfUpdateError{
@@ -663,10 +708,54 @@ func (s *Service) RollbackSlot(ctx context.Context, expectedActiveSlot string) (
 	if err != nil {
 		return SlotActionAccepted{}, err
 	}
-	return launcher.Rollback(ctx, LauncherRollbackRequest{
+	clientAttemptID, err := validateOptionalSlotAttemptID(optionalAttemptID...)
+	if err != nil {
+		return SlotActionAccepted{}, err
+	}
+	accepted, err := launcher.Rollback(ctx, LauncherRollbackRequest{
 		ExpectedActiveSlot:      activeSlot,
 		CurrentSchemaGeneration: schemaGen,
+		AttemptID:               clientAttemptID,
 	})
+	if err != nil {
+		return SlotActionAccepted{}, err
+	}
+	attemptID := strings.TrimSpace(accepted.AttemptID)
+	if attemptID == "" {
+		attemptID = clientAttemptID
+	}
+	return SlotActionAccepted{
+		Accepted:            accepted.Accepted,
+		TargetVersion:       accepted.TargetVersion,
+		TrialTimeoutSeconds: accepted.TrialTimeoutSeconds,
+		AttemptID:           attemptID,
+	}, nil
+}
+
+func (s *Service) DeleteStagedSlot(ctx context.Context, version string) (SelfUpdateStatus, error) {
+	targetVersion, err := validateCanonicalTag(version)
+	if err != nil {
+		return SelfUpdateStatus{}, err
+	}
+	done, blocked := middleware.BeginBackgroundMutation()
+	if blocked {
+		return SelfUpdateStatus{}, newTrialHoldSelfUpdateError()
+	}
+	defer done()
+
+	launcher, _, baseVer, _, schemaGen, _, _, _, _ := s.slotSettings()
+	if launcher == nil {
+		return SelfUpdateStatus{}, &SelfUpdateError{
+			Code:       "self_update_unsupported",
+			Message:    "self-update launcher is not configured",
+			HTTPStatus: http.StatusServiceUnavailable,
+		}
+	}
+	ls, err := launcher.DeleteStagedSlot(ctx, targetVersion)
+	if err != nil {
+		return SelfUpdateStatus{}, err
+	}
+	return buildSelfUpdateStatus(ls, baseVer, schemaGen), nil
 }
 
 func validSlotCDNPrefix(prefix string) bool {

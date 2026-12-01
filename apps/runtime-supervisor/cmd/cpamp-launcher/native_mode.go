@@ -340,14 +340,14 @@ func runNativeLauncher(opts LauncherCLIOptions, args []string, environ []string,
 	store := NewSlotStoreWithOwner(layout.CPAMPRoot, layout.SlotsDir, layout.SlotStatePath, baseInfo.BaseEpoch, expectedUID, checkRootGID)
 
 	plan, err := ArbitrateColdStart(ColdStartArbitrationInput{
-		Base:        baseInfo,
-		Store:       store,
-		DataDir:     paths.DataDir,
-		ManagerUID:  expectedUID,
-		ManagerGID:  os.Getegid(),
-		Args:        args,
-		Environ:     environ,
-		LogOut:      os.Stderr,
+		Base:       baseInfo,
+		Store:      store,
+		DataDir:    paths.DataDir,
+		ManagerUID: expectedUID,
+		ManagerGID: os.Getegid(),
+		Args:       args,
+		Environ:    environ,
+		LogOut:     os.Stderr,
 	})
 	if err != nil {
 		return err
@@ -390,7 +390,6 @@ func runNativeLauncher(opts LauncherCLIOptions, args []string, environ []string,
 		return rollbackPreSupervision(FailureCodeSupervisorStartupFailed, err, nil)
 	}
 
-
 	prepared, err := prepareNativeFilesystem(ctx, paths, layout, plan, cpaUID, cpaGID, envMap)
 	if err != nil {
 		return rollbackPreSupervision(FailureCodeSupervisorStartupFailed, err, nil)
@@ -409,6 +408,7 @@ func runNativeLauncher(opts LauncherCLIOptions, args []string, environ []string,
 		RunningSlot:       plan.ActiveSlot,
 		DataDir:           paths.DataDir,
 		ManagerUID:        expectedUID,
+		TrialHold:         plan.TrialHold,
 		TrialTimeout:      timings.TrialWatchdogTimeout,
 		Store:             store,
 		ArchiveAddrPolicy: hooks.archiveAddrPolicy,
@@ -470,11 +470,12 @@ func runNativeLauncher(opts LauncherCLIOptions, args []string, environ []string,
 			Prefix:     "[manager] ",
 			Executable: plan.ManagerExecutable,
 			Dir:        paths.DataDir,
-			Env: BuildManagerChildEnvWithAddrs(
+			Env: BuildManagerChildEnvWithPublicAddr(
 				prepared,
 				paths.ManagerAddr,
 				paths.RuntimeAddr,
 				paths.IngressControlAddr,
+				paths.IngressPublicAddr,
 				envMap,
 			),
 			UID:       expectedUID,
@@ -500,7 +501,7 @@ func runNativeLauncher(opts LauncherCLIOptions, args []string, environ []string,
 			GID:       os.Getegid(),
 			ClearSupp: false,
 		},
-		SupervisorTCPAddr:    paths.RuntimeAddr,
+		SupervisorTCPAddr: paths.RuntimeAddr,
 		SupervisorReadyFunc: func(checkCtx context.Context) bool {
 			pidsMu.Lock()
 			supPID := childPIDs["supervisor"]
@@ -735,7 +736,6 @@ func prepareNativeFilesystem(
 		TrialHold:               plan.TrialHold,
 	}, nil
 }
-
 
 func setNativeDirOwnerAndPermNoFollow(dir string, uid, gid int, perm uint32, chown bool) error {
 	fd, _, err := openNoFollowDirFD(dir)

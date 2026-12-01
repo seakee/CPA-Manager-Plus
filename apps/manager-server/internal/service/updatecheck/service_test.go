@@ -511,12 +511,20 @@ func TestCaseC_NormalCheckWithinCooldownReusesResult(t *testing.T) {
 		t.Fatalf("expected 1 index request, got %d", indexRequests.Load())
 	}
 
-	s.now = func() time.Time { return clock.Add(30 * time.Second) }
-	if _, err := s.Check(ctx); err != nil {
-		t.Fatal(err)
+	s.now = func() time.Time { return clock.Add(3 * time.Second) }
+	if st, err := s.Check(ctx); err != nil || st.LastError != "" {
+		t.Fatalf("expected clean cooldown reuse, got status=%+v err=%v", st, err)
 	}
 	if indexRequests.Load() != 1 {
 		t.Fatalf("expected cooldown reuse (1 index request), got %d", indexRequests.Load())
+	}
+
+	s.now = func() time.Time { return clock.Add(6 * time.Second) }
+	if st, err := s.Check(ctx); err != nil || st.LastError != "" {
+		t.Fatalf("expected clean fresh check after cooldown, got status=%+v err=%v", st, err)
+	}
+	if indexRequests.Load() != 2 {
+		t.Fatalf("expected fresh upstream fetch after cooldown (2 index requests), got %d", indexRequests.Load())
 	}
 }
 
@@ -1289,4 +1297,196 @@ func TestProducerReleaseInfoFixtureValidatesInGoConsumer(t *testing.T) {
 	if err := info.Validate("v2.0.0-beta.1"); err != nil {
 		t.Fatalf("Validate producer release-info fixture: %v", err)
 	}
+}
+
+func TestLastErrorCodeClassification(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("http_404_classifies_as_index_not_found_and_persists", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			http.NotFound(w, nil)
+		}))
+		defer srv.Close()
+
+		store := &memoryStore{}
+		s := New(store, "v2.0.0-beta.1", "test", false)
+		s.client = srv.Client()
+		s.indexURL = srv.URL + "/index"
+
+		st, err := s.Check(ctx)
+		if err != nil {
+			t.Fatalf("Check() error = %v", err)
+		}
+		if st.LastErrorCode != "index_not_found" {
+			t.Fatalf("LastErrorCode = %q, want index_not_found (LastError=%q)", st.LastErrorCode, st.LastError)
+		}
+
+		reloaded := New(store, "v2.0.0-beta.1", "test", false)
+		reloadedStatus, err := reloaded.Status(ctx)
+		if err != nil {
+			t.Fatalf("Status() after reload error = %v", err)
+		}
+		if reloadedStatus.LastErrorCode != "index_not_found" {
+			t.Fatalf("reloaded LastErrorCode = %q, want index_not_found (LastError=%q)", reloadedStatus.LastErrorCode, reloadedStatus.LastError)
+		}
+	})
+
+	t.Run("http_404_on_release_info_classifies_as_release_not_found_and_persists", func(t *testing.T) {
+		info := fixture("v2.0.0-beta.2")
+		_, infoSHA := releaseSHA256(t, info)
+		idx := Index{
+			SchemaVersion: 2,
+			Revision:      1,
+			GeneratedAt:   time.Now().UTC(),
+			Channels: map[string]*Target{
+				"stable": nil,
+				"rc":     nil,
+				"beta":   targetFor("v2.0.0-beta.2", infoSHA),
+			},
+		}
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/index" {
+				_ = json.NewEncoder(w).Encode(idx)
+				return
+			}
+			http.NotFound(w, r)
+		}))
+		defer srv.Close()
+
+		store := &memoryStore{}
+		s := New(store, "v2.0.0-beta.1", "test", false)
+		s.client = srv.Client()
+		s.indexURL = srv.URL + "/index"
+		s.releaseBaseURL = srv.URL
+
+		st, err := s.Check(ctx)
+		if err != nil {
+			t.Fatalf("Check() error = %v", err)
+		}
+		if st.LastError != "update source returned HTTP 404" {
+			t.Fatalf("LastError = %q, want %q", st.LastError, "update source returned HTTP 404")
+		}
+		if st.LastErrorCode != "release_not_found" {
+			t.Fatalf("LastErrorCode = %q, want release_not_found (LastError=%q)", st.LastErrorCode, st.LastError)
+		}
+
+		reloaded := New(store, "v2.0.0-beta.1", "test", false)
+		reloadedStatus, err := reloaded.Status(ctx)
+		if err != nil {
+			t.Fatalf("Status() after reload error = %v", err)
+		}
+		if reloadedStatus.LastErrorCode != "release_not_found" {
+			t.Fatalf("reloaded LastErrorCode = %q, want release_not_found (LastError=%q)", reloadedStatus.LastErrorCode, reloadedStatus.LastError)
+		}
+	})
+
+	t.Run("legacy_persisted_state_without_last_error_code_falls_back_cleanly", func(t *testing.T) {
+		legacyBlob, err := json.Marshal(map[string]any{
+			"schema_version":     1,
+			"channel_preference": "beta",
+			"last_attempt_at":    time.Now().UTC(),
+			"last_error":         "update source returned HTTP 404",
+			"releases":           map[string]any{},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		reloaded := New(&memoryStore{data: legacyBlob}, "v2.0.0-beta.1", "test", false)
+		st, err := reloaded.Status(ctx)
+		if err != nil {
+			t.Fatalf("Status() error = %v", err)
+		}
+		if st.LastErrorCode != "index_not_found" {
+			t.Fatalf("legacy fallback LastErrorCode = %q, want index_not_found", st.LastErrorCode)
+		}
+	})
+
+	t.Run("http_500_classifies_as_upstream_error", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusInternalServerError)
+		}))
+		defer srv.Close()
+
+		s := New(&memoryStore{}, "v2.0.0-beta.1", "test", false)
+		s.client = srv.Client()
+		s.indexURL = srv.URL + "/index"
+
+		st, err := s.Check(ctx)
+		if err != nil {
+			t.Fatalf("Check() error = %v", err)
+		}
+		if st.LastErrorCode != "upstream_error" {
+			t.Fatalf("LastErrorCode = %q, want upstream_error (LastError=%q)", st.LastErrorCode, st.LastError)
+		}
+	})
+
+	t.Run("network_error_classifies_as_network_error", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {}))
+		url := srv.URL + "/index"
+		srv.Close()
+
+		s := New(&memoryStore{}, "v2.0.0-beta.1", "test", false)
+		s.indexURL = url
+
+		st, err := s.Check(ctx)
+		if err != nil {
+			t.Fatalf("Check() error = %v", err)
+		}
+		if st.LastErrorCode != "network_error" {
+			t.Fatalf("LastErrorCode = %q, want network_error (LastError=%q)", st.LastErrorCode, st.LastError)
+		}
+	})
+
+	t.Run("invalid_json_classifies_as_invalid_metadata", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = w.Write([]byte("{not-json"))
+		}))
+		defer srv.Close()
+
+		s := New(&memoryStore{}, "v2.0.0-beta.1", "test", false)
+		s.client = srv.Client()
+		s.indexURL = srv.URL + "/index"
+
+		st, err := s.Check(ctx)
+		if err != nil {
+			t.Fatalf("Check() error = %v", err)
+		}
+		if st.LastErrorCode != "invalid_metadata" {
+			t.Fatalf("LastErrorCode = %q, want invalid_metadata (LastError=%q)", st.LastErrorCode, st.LastError)
+		}
+	})
+
+	t.Run("unknown_version_and_persistence_failed_and_clear", func(t *testing.T) {
+		s := New(&memoryStore{}, "dev", "test", false)
+		st, err := s.Check(ctx)
+		if err != nil {
+			t.Fatalf("Check() error = %v", err)
+		}
+		if st.LastErrorCode != "unknown_version" {
+			t.Fatalf("LastErrorCode = %q, want unknown_version (LastError=%q)", st.LastErrorCode, st.LastError)
+		}
+
+		store := &memoryStore{fail: true}
+		s2, _, _ := testService(t, "v2.0.0-beta.1", "v2.0.0-beta.2", store)
+		st, err = s2.Check(ctx)
+		if err == nil {
+			t.Fatal("expected Check() persistence error")
+		}
+		if st.LastErrorCode != "persistence_failed" {
+			t.Fatalf("LastErrorCode = %q, want persistence_failed", st.LastErrorCode)
+		}
+
+		store.fail = false
+		st, err = s2.Check(ctx)
+		if err != nil || st.LastError != "" || st.LastErrorCode != "" {
+			t.Fatalf("expected cleared LastErrorCode after recovery, got %+v err=%v", st, err)
+		}
+		raw, err := json.Marshal(st)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(raw), `"last_error_code"`) {
+			t.Fatalf("expected last_error_code omitted when empty, got %s", raw)
+		}
+	})
 }

@@ -21,6 +21,8 @@ import (
 	"github.com/seakee/cpa-manager-plus/apps/manager-server/internal/http/middleware"
 )
 
+const checkCooldown = 5 * time.Second
+
 type Store interface {
 	LoadUpdateCheck(context.Context) ([]byte, error)
 	SaveUpdateCheck(context.Context, []byte) error
@@ -33,6 +35,7 @@ type State struct {
 	LastAttempt    time.Time              `json:"last_attempt_at"`
 	LastSuccess    time.Time              `json:"last_success_at"`
 	LastError      string                 `json:"last_error,omitempty"`
+	LastErrorCode  string                 `json:"last_error_code,omitempty"`
 	Index          *Index                 `json:"index,omitempty"`
 	Releases       map[string]ReleaseInfo `json:"releases"`
 	ReleaseDigests map[string]string      `json:"release_digests,omitempty"`
@@ -49,6 +52,7 @@ type Status struct {
 	State             string            `json:"state"`
 	LastSuccess       time.Time         `json:"last_success_at"`
 	LastError         string            `json:"last_error,omitempty"`
+	LastErrorCode     string            `json:"last_error_code,omitempty"`
 	Stale             bool              `json:"stale"`
 	Target            *ReleaseInfo      `json:"target,omitempty"`
 	UpgradeAction     string            `json:"upgrade_action,omitempty"`
@@ -161,6 +165,7 @@ func (s *Service) readState(ctx context.Context) (State, error) {
 			st.LastAttempt = time.Time{}
 			st.LastSuccess = time.Time{}
 			st.LastError = ""
+			st.LastErrorCode = ""
 		}
 		if st.Index != nil {
 			if err = st.Index.Validate(); err != nil {
@@ -248,6 +253,13 @@ func (s *Service) snapshot() Status {
 	out := Status{CurrentVersion: s.current, SourceCommit: s.commit, DeploymentVariant: s.deploymentVariant(), ChannelPreference: s.state.Preference, Channel: s.channel(), Automatic: s.automatic, State: "never_checked", LastSuccess: s.state.LastSuccess, LastError: s.state.LastError, Stale: s.state.LastSuccess.IsZero() || s.now().Sub(s.state.LastSuccess) > 7*time.Hour}
 	if s.persistenceFailed {
 		out.LastError = "update state persistence failed"
+		out.LastErrorCode = "persistence_failed"
+	} else if out.LastError == "" {
+		out.LastErrorCode = ""
+	} else if s.state.LastErrorCode != "" {
+		out.LastErrorCode = s.state.LastErrorCode
+	} else {
+		out.LastErrorCode = classifyUpdateErrorCode(out.LastError, false)
 	}
 	cur, err := ParseVersion(s.current)
 	if err != nil || cur.Stage == "" {
@@ -292,6 +304,27 @@ func (s *Service) snapshot() Status {
 		}
 	}
 	return out
+}
+
+func classifyUpdateErrorCode(errMsg string, persistenceFailed bool) string {
+	if persistenceFailed {
+		return "persistence_failed"
+	}
+	msg := strings.TrimSpace(errMsg)
+	switch {
+	case msg == "":
+		return ""
+	case msg == "unknown running version":
+		return "unknown_version"
+	case msg == "update source returned HTTP 404":
+		return "index_not_found"
+	case strings.HasPrefix(msg, "update source returned HTTP "):
+		return "upstream_error"
+	case msg == "update network request failed" || msg == "update download failed":
+		return "network_error"
+	default:
+		return "invalid_metadata"
+	}
 }
 func (s *Service) Status(ctx context.Context) (Status, error) {
 	s.mu.Lock()
@@ -365,48 +398,64 @@ func (s *Service) persistChannelDirectLocked(ctx context.Context, p string) erro
 	}
 	return nil
 }
+type classifiedFetchError struct {
+	code string
+	msg  string
+}
+
+func (e *classifiedFetchError) Error() string {
+	return e.msg
+}
+
 func (s *Service) fetch(ctx context.Context, raw string, dst any) error {
-	return s.fetchVerified(ctx, raw, "", dst)
+	return s.fetchStage(ctx, raw, "", "index_not_found", dst)
 }
 
 func (s *Service) fetchVerified(ctx context.Context, raw, expectedSHA256 string, dst any) error {
+	return s.fetchStage(ctx, raw, expectedSHA256, "release_not_found", dst)
+}
+
+func (s *Service) fetchStage(ctx context.Context, raw, expectedSHA256, notFoundCode string, dst any) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, raw, nil)
 	if err != nil {
-		return err
+		return &classifiedFetchError{code: "invalid_metadata", msg: err.Error()}
 	}
 	req.Header.Set("Accept", "application/json")
 	res, err := s.client.Do(req)
 	if err != nil {
-		return errors.New("update network request failed")
+		return &classifiedFetchError{code: "network_error", msg: "update network request failed"}
 	}
 	defer res.Body.Close()
+	if res.StatusCode == http.StatusNotFound {
+		return &classifiedFetchError{code: notFoundCode, msg: "update source returned HTTP 404"}
+	}
 	if res.StatusCode != http.StatusOK {
-		return fmt.Errorf("update source returned HTTP %d", res.StatusCode)
+		return &classifiedFetchError{code: "upstream_error", msg: fmt.Sprintf("update source returned HTTP %d", res.StatusCode)}
 	}
 	data, err := io.ReadAll(io.LimitReader(res.Body, 256*1024+1))
 	if err != nil {
-		return errors.New("update download failed")
+		return &classifiedFetchError{code: "network_error", msg: "update download failed"}
 	}
 	if len(data) > 256*1024 {
-		return errors.New("update metadata too large")
+		return &classifiedFetchError{code: "invalid_metadata", msg: "update metadata too large"}
 	}
 	if expectedSHA256 != "" {
 		sum := sha256.Sum256(data)
 		if "sha256:"+hex.EncodeToString(sum[:]) != expectedSHA256 {
-			return errors.New("release metadata digest mismatch")
+			return &classifiedFetchError{code: "invalid_metadata", msg: "release metadata digest mismatch"}
 		}
 	}
 	dec := json.NewDecoder(bytes.NewReader(data))
 	if err = dec.Decode(dst); err != nil {
-		return errors.New("invalid update JSON")
+		return &classifiedFetchError{code: "invalid_metadata", msg: "invalid update JSON"}
 	}
 	if err = dec.Decode(new(any)); err != io.EOF {
-		return errors.New("trailing update JSON")
+		return &classifiedFetchError{code: "invalid_metadata", msg: "trailing update JSON"}
 	}
 	return nil
 }
 
-// The mutex serializes discovery/download/persistence. Normal checks share a 60-second
+// The mutex serializes discovery/download/persistence. Normal checks share a 5-second
 // cooldown; channel changes force an immediate check. Failed persistence retains downloaded data in memory.
 func (s *Service) Check(ctx context.Context) (Status, error) {
 	s.mu.Lock()
@@ -421,21 +470,30 @@ func (s *Service) Check(ctx context.Context) (Status, error) {
 
 func (s *Service) checkLocked(ctx context.Context, force bool) (Status, error) {
 	now := s.now()
-	if !force && !s.state.LastAttempt.IsZero() && now.Sub(s.state.LastAttempt) < time.Minute {
-		if s.persistenceFailed {
-			if err := s.saveBackgroundCache(ctx); err != nil {
-				return s.snapshot(), err
+	if !force && !s.state.LastAttempt.IsZero() {
+		if elapsed := now.Sub(s.state.LastAttempt); elapsed >= 0 && elapsed < checkCooldown {
+			if s.persistenceFailed {
+				if err := s.saveBackgroundCache(ctx); err != nil {
+					return s.snapshot(), err
+				}
 			}
+			return s.snapshot(), nil
 		}
-		return s.snapshot(), nil
 	}
 	s.state.LastAttempt = now
 	err := s.discover(ctx)
 	if err != nil {
 		s.state.LastError = err.Error()
+		var fe *classifiedFetchError
+		if errors.As(err, &fe) && fe != nil {
+			s.state.LastErrorCode = fe.code
+		} else {
+			s.state.LastErrorCode = classifyUpdateErrorCode(s.state.LastError, false)
+		}
 	} else {
 		s.state.LastSuccess = s.now()
 		s.state.LastError = ""
+		s.state.LastErrorCode = ""
 	}
 	if e := s.saveBackgroundCache(ctx); e != nil {
 		return s.snapshot(), e
@@ -459,24 +517,24 @@ func (s *Service) releaseInfoURL(target *Target) string {
 func (s *Service) discover(ctx context.Context) error {
 	cur, err := ParseVersion(s.current)
 	if err != nil || cur.Stage == "" {
-		return errors.New("unknown running version")
+		return &classifiedFetchError{code: "unknown_version", msg: "unknown running version"}
 	}
 	var idx Index
 	if err = s.fetch(ctx, s.indexURL, &idx); err != nil {
 		return err
 	}
 	if err = idx.Validate(); err != nil {
-		return err
+		return &classifiedFetchError{code: "invalid_metadata", msg: err.Error()}
 	}
 	if old := s.state.Index; old != nil {
 		if idx.Revision < old.Revision {
-			return errors.New("stale index revision")
+			return &classifiedFetchError{code: "invalid_metadata", msg: "stale index revision"}
 		}
 		if idx.Revision == old.Revision {
 			a, _ := json.Marshal(old)
 			b, _ := json.Marshal(idx)
 			if !bytes.Equal(a, b) {
-				return errors.New("conflicting index revision")
+				return &classifiedFetchError{code: "invalid_metadata", msg: "conflicting index revision"}
 			}
 		}
 	}
@@ -490,7 +548,7 @@ func (s *Service) discover(ctx context.Context) error {
 					return err
 				}
 				if err = info.Validate(target.Version); err != nil {
-					return err
+					return &classifiedFetchError{code: "invalid_metadata", msg: err.Error()}
 				}
 				if s.state.ReleaseDigests == nil {
 					s.state.ReleaseDigests = map[string]string{}

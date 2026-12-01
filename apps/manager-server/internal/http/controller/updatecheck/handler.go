@@ -89,7 +89,10 @@ func (h *Handler) Handle(w http.ResponseWriter, r *http.Request) {
 			writeSelfUpdateError(w, suErr)
 			return
 		}
-		http.Error(w, "update state unavailable", http.StatusServiceUnavailable)
+		response.JSON(w, http.StatusServiceUnavailable, map[string]string{
+			"error": "update state unavailable",
+			"code":  "persistence_failed",
+		})
 		return
 	}
 	response.JSON(w, http.StatusOK, payload)
@@ -188,13 +191,14 @@ func (h *Handler) handleSlot(w http.ResponseWriter, r *http.Request, svc *update
 		response.JSON(w, http.StatusOK, result)
 	case suffix == "/slot/activate" && r.Method == http.MethodPost:
 		var input struct {
-			Version string `json:"version"`
+			Version   string `json:"version"`
+			AttemptID string `json:"attempt_id,omitempty"`
 		}
 		if suErr := decodeStrictSlotJSON(w, r, maxSlotJSONBodyBytes, &input); suErr != nil {
 			writeSelfUpdateError(w, suErr)
 			return
 		}
-		result, err := svc.ActivateSlot(r.Context(), input.Version)
+		result, err := svc.ActivateSlot(r.Context(), input.Version, input.AttemptID)
 		if err != nil {
 			writeSelfUpdateError(w, err)
 			return
@@ -203,17 +207,30 @@ func (h *Handler) handleSlot(w http.ResponseWriter, r *http.Request, svc *update
 	case suffix == "/slot/rollback" && r.Method == http.MethodPost:
 		var input struct {
 			ExpectedActiveSlot string `json:"expected_active_slot"`
+			AttemptID          string `json:"attempt_id,omitempty"`
 		}
 		if suErr := decodeStrictSlotJSON(w, r, maxSlotJSONBodyBytes, &input); suErr != nil {
 			writeSelfUpdateError(w, suErr)
 			return
 		}
-		result, err := svc.RollbackSlot(r.Context(), input.ExpectedActiveSlot)
+		result, err := svc.RollbackSlot(r.Context(), input.ExpectedActiveSlot, input.AttemptID)
 		if err != nil {
 			writeSelfUpdateError(w, err)
 			return
 		}
 		response.JSON(w, http.StatusAccepted, result)
+	case suffix == "/slot/staged" && r.Method == http.MethodDelete:
+		version, suErr := parseSlotUploadVersion(r)
+		if suErr != nil {
+			writeSelfUpdateError(w, suErr)
+			return
+		}
+		result, err := svc.DeleteStagedSlot(r.Context(), version)
+		if err != nil {
+			writeSelfUpdateError(w, err)
+			return
+		}
+		response.JSON(w, http.StatusOK, result)
 	default:
 		response.MethodNotAllowed(w)
 	}

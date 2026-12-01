@@ -505,6 +505,7 @@ func WriteSwitchSlotState(store *SlotStore, baseVersion, currentActiveSlot strin
 		})
 
 	case SlotSwitchRollback:
+		lastAttempt := firstNonEmptyString(strings.TrimSpace(action.AttemptID), prevLastAttempt)
 		if action.RollbackTargetSlot != "" {
 			return store.WriteSlotState(SlotState{
 				SchemaVersion:            1,
@@ -515,12 +516,12 @@ func WriteSwitchSlotState(store *SlotStore, baseVersion, currentActiveSlot strin
 				TrialID:                  "",
 				TrialBootCount:           0,
 				ActiveAttemptID:          "",
-				LastAttemptID:            prevLastAttempt,
+				LastAttemptID:            lastAttempt,
 				SnapshotDir:              "",
 				SchemaGeneration:         action.RollbackSchemaGeneration,
 				PreviousSchemaGeneration: 1,
 				LastFailureCode:          "",
-				LastRolledBackSlot:       action.ExpectedActiveSlot,
+				LastRolledBackSlot:       "",
 				UpdatedAt:                now,
 			})
 		}
@@ -533,15 +534,14 @@ func WriteSwitchSlotState(store *SlotStore, baseVersion, currentActiveSlot strin
 			TrialID:                  "",
 			TrialBootCount:           0,
 			ActiveAttemptID:          "",
-			LastAttemptID:            prevLastAttempt,
+			LastAttemptID:            lastAttempt,
 			SnapshotDir:              "",
 			SchemaGeneration:         action.RollbackSchemaGeneration,
 			PreviousSchemaGeneration: action.RollbackSchemaGeneration,
 			LastFailureCode:          "",
-			LastRolledBackSlot:       action.ExpectedActiveSlot,
+			LastRolledBackSlot:       "",
 			UpdatedAt:                now,
 		})
-
 	default:
 		return fmt.Errorf("unknown slot switch action %d", action.Kind)
 	}
