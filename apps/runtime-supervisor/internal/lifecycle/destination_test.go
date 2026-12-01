@@ -124,10 +124,11 @@ func TestDestinationNewManagedStagesProductizedTemplateOnlyOverEmptyGatewayAuth(
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The plugin root is the Supervisor's, beside the destination the publish
-	// swaps: the destination directory is replaced whole, so a root inside it
-	// would lose every installed plugin on the first re-stage.
-	pluginRoot := filepath.Join(filepath.Dir(root), "plugins")
+	// The plugin root lives under the child-owned Gateway directory beside the
+	// destination the publish swaps: plugins survive re-staging and restarts,
+	// and CPA 8.0.x (cwd/data) + CPA 8.1.x (dirname(plugins.dir)/data) converge
+	// on <gatewayDir>/data.
+	pluginRoot := filepath.Join(filepath.Dir(gatewayAuthFixture(f)), "plugins")
 	config := assertDestinationTemplate(t, data, root, r, "127.0.0.1", true)
 	// The immutable stage snapshot is Supervisor-private and holds exactly the
 	// one Client Key the Manager persisted before staging.
@@ -202,7 +203,7 @@ func TestDestinationNewManagedPublishesThePersistedPluginOptIn(t *testing.T) {
 			Dir     string `json:"dir"`
 		} `json:"plugins"`
 	}
-	pluginRoot := filepath.Join(filepath.Dir(root), "plugins")
+	pluginRoot := filepath.Join(filepath.Dir(gatewayAuthFixture(f)), "plugins")
 	read := func() {
 		data, err := os.ReadFile(filepath.Join(root, "config.yaml"))
 		if err != nil {
@@ -430,8 +431,9 @@ type destinationTemplateConfig struct {
 func assertDestinationTemplate(t *testing.T, data []byte, root string, r DestinationRequest, wantHost string, wantAllowRemote bool) destinationTemplateConfig {
 	t.Helper()
 	var config destinationTemplateConfig
-	pluginRoot := filepath.Join(filepath.Dir(root), "plugins")
-	if json.Unmarshal(data, &config) != nil || config.ConfigVersion != 8 || config.Server.Host != wantHost || config.Server.Port != 8317 ||
+	pluginRoot := filepath.Join(filepath.Dir(root), "gateway", "plugins")
+	if json.Unmarshal(data, &config) != nil || config.ConfigVersion != 8 ||
+		config.Server.Host != wantHost || config.Server.Port != 8317 ||
 		config.Management.AllowRemote != wantAllowRemote || config.Management.SecretKey != r.ManagementKey ||
 		!config.Management.DisableControlPanel || !config.Management.DisableAutoUpdatePanel ||
 		!reflect.DeepEqual(config.Access.Keys, r.APIKeys) || config.OAuth.AuthDir != filepath.Join(root, "auth") ||
@@ -507,7 +509,7 @@ func TestDestinationTemplateNativeLoopback(t *testing.T) {
 			nativeMap["server"].(map[string]any)["host"] = "0.0.0.0"
 			nativeMap["management"].(map[string]any)["allow-remote"] = true
 			nativeMap["oauth"].(map[string]any)["auth-dir"] = filepath.Join(dockerRoot, "auth")
-			nativeMap["plugins"].(map[string]any)["dir"] = filepath.Join(filepath.Dir(dockerRoot), "plugins")
+			nativeMap["plugins"].(map[string]any)["dir"] = filepath.Join(filepath.Dir(dockerRoot), "gateway", "plugins")
 			if !reflect.DeepEqual(dockerMap, nativeMap) {
 				t.Fatalf("native template drifted beyond server.host and management.allow-remote:\ndocker=%v\nnative=%v", dockerMap, nativeMap)
 			}

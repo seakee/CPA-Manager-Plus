@@ -481,6 +481,169 @@ func (s *SlotStore) WriteSlotState(state SlotState) error {
 	return syncIgnoreEINVAL(cpampFD)
 }
 
+const slotCapabilitiesFileName = "slot-capabilities.json"
+
+// SlotCapabilities records non-breaking runtime capability markers for slots
+// and base installations that have run on this host, stored as a sibling file
+// under CPAMPRoot so slot-state.json remains strictly compatible with older
+// base launchers.
+type SlotCapabilities struct {
+	SchemaVersion           int      `json:"schema_version"`
+	GatewayPluginDirTargets []string `json:"gateway_plugin_dir_targets,omitempty"`
+}
+
+// SlotCapabilityTargetKey returns the canonical capability key for a running
+// or rollback target ("slot:<ver>" for a slot, "base:<ver>" for base).
+func SlotCapabilityTargetKey(baseVersion, activeSlot string) string {
+	if s := strings.TrimSpace(activeSlot); s != "" {
+		return "slot:" + s
+	}
+	if b := strings.TrimSpace(baseVersion); b != "" {
+		return "base:" + b
+	}
+	return ""
+}
+
+func (s *SlotStore) readSlotCapabilitiesIfExists() (SlotCapabilities, bool, error) {
+	cpampFD, cpampSt, err := openNoFollowDirFD(s.CPAMPRoot)
+	if err != nil {
+		if errors.Is(err, unix.ENOENT) {
+			return SlotCapabilities{SchemaVersion: 1}, false, nil
+		}
+		return SlotCapabilities{}, false, fmt.Errorf("failed to open cpamp root %s: %w", s.CPAMPRoot, err)
+	}
+	defer func() { _ = unix.Close(cpampFD) }()
+
+	if err := s.checkStatOwner(cpampSt, s.CPAMPRoot); err != nil {
+		return SlotCapabilities{}, false, err
+	}
+	if uint32(cpampSt.Mode)&0o022 != 0 {
+		return SlotCapabilities{}, false, fmt.Errorf("cpamp root %s is group/world writable (%#o)", s.CPAMPRoot, uint32(cpampSt.Mode)&0o7777)
+	}
+
+	raw, fileSt, err := readRegularFileAtNoFollow(cpampFD, slotCapabilitiesFileName, 64*1024)
+	if err != nil {
+		if errors.Is(err, unix.ENOENT) {
+			return SlotCapabilities{SchemaVersion: 1}, false, nil
+		}
+		return SlotCapabilities{}, false, fmt.Errorf("failed to read %s: %w", slotCapabilitiesFileName, err)
+	}
+	if err := s.checkStatOwner(fileSt, filepath.Join(s.CPAMPRoot, slotCapabilitiesFileName)); err != nil {
+		return SlotCapabilities{}, false, err
+	}
+	if uint32(fileSt.Mode)&0o7777 != 0o0600 {
+		return SlotCapabilities{}, false, fmt.Errorf("%s must have mode 0600, got %#o", slotCapabilitiesFileName, uint32(fileSt.Mode)&0o7777)
+	}
+	var caps SlotCapabilities
+	if err := strictUnmarshalJSON(raw, &caps); err != nil {
+		return SlotCapabilities{}, true, fmt.Errorf("malformed %s: %w", slotCapabilitiesFileName, err)
+	}
+	if caps.SchemaVersion != 1 {
+		return SlotCapabilities{}, true, fmt.Errorf("unsupported %s schema_version %d", slotCapabilitiesFileName, caps.SchemaVersion)
+	}
+	return caps, true, nil
+}
+
+// SupportsGatewayPluginDir reports whether targetKey has recorded support for
+// canonical <gatewayDir>/plugins in slot-capabilities.json.
+func (s *SlotStore) SupportsGatewayPluginDir(targetKey string) (bool, error) {
+	if s == nil || strings.TrimSpace(targetKey) == "" {
+		return false, nil
+	}
+	caps, exists, err := s.readSlotCapabilitiesIfExists()
+	if err != nil || !exists {
+		return false, err
+	}
+	for _, k := range caps.GatewayPluginDirTargets {
+		if k == targetKey {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// RecordGatewayPluginDirSupport idempotently records targetKey in
+// <cpampRoot>/slot-capabilities.json (0600, atomic renameat + fsync).
+func (s *SlotStore) RecordGatewayPluginDirSupport(targetKey string) error {
+	targetKey = strings.TrimSpace(targetKey)
+	if s == nil || targetKey == "" {
+		return nil
+	}
+	caps, _, err := s.readSlotCapabilitiesIfExists()
+	if err != nil {
+		return err
+	}
+	for _, k := range caps.GatewayPluginDirTargets {
+		if k == targetKey {
+			return nil
+		}
+	}
+	if err := s.EnsureStoreDirs(); err != nil {
+		return err
+	}
+	caps.SchemaVersion = 1
+	caps.GatewayPluginDirTargets = append(caps.GatewayPluginDirTargets, targetKey)
+	sort.Strings(caps.GatewayPluginDirTargets)
+
+	payload, err := json.MarshalIndent(caps, "", "  ")
+	if err != nil {
+		return err
+	}
+	payload = append(payload, '\n')
+
+	suffix, err := randomHexToken(8)
+	if err != nil {
+		return err
+	}
+	tmpName := fmt.Sprintf(".slot-capabilities.tmp.%s", suffix)
+
+	cpampFD, cpampSt, err := openNoFollowDirFD(s.CPAMPRoot)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = unix.Close(cpampFD) }()
+	if err := s.checkStatOwner(cpampSt, s.CPAMPRoot); err != nil {
+		return err
+	}
+	if uint32(cpampSt.Mode)&0o022 != 0 {
+		return fmt.Errorf("cpamp root %s is group/world writable (%#o)", s.CPAMPRoot, uint32(cpampSt.Mode)&0o7777)
+	}
+
+	fd, err := unix.Openat(cpampFD, tmpName, unix.O_WRONLY|unix.O_CREAT|unix.O_EXCL|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0o600)
+	if err != nil {
+		return fmt.Errorf("create temp %s: %w", slotCapabilitiesFileName, err)
+	}
+	f := os.NewFile(uintptr(fd), filepath.Join(s.CPAMPRoot, tmpName))
+	writeErr := func() error {
+		if s.ExpectedUID == RootUID && os.Geteuid() == 0 {
+			if err := unix.Fchown(int(f.Fd()), RootUID, RootGID); err != nil {
+				return err
+			}
+		}
+		if err := f.Chmod(0o600); err != nil {
+			return err
+		}
+		if _, err := f.Write(payload); err != nil {
+			return err
+		}
+		return syncIgnoreEINVAL(int(f.Fd()))
+	}()
+	closeErr := f.Close()
+	if writeErr != nil {
+		_ = unix.Unlinkat(cpampFD, tmpName, 0)
+		return writeErr
+	}
+	if closeErr != nil {
+		_ = unix.Unlinkat(cpampFD, tmpName, 0)
+		return closeErr
+	}
+	if err := unix.Renameat(cpampFD, tmpName, cpampFD, slotCapabilitiesFileName); err != nil {
+		_ = unix.Unlinkat(cpampFD, tmpName, 0)
+		return fmt.Errorf("rename %s: %w", slotCapabilitiesFileName, err)
+	}
+	return syncIgnoreEINVAL(cpampFD)
+}
+
 // ListStagedSlots returns canonical v2 slot directory names present under SlotsDir, sorted by SemVer.
 func (s *SlotStore) ListStagedSlots() ([]string, error) {
 	slotsFD, slotsSt, err := openNoFollowDirFD(s.SlotsDir)

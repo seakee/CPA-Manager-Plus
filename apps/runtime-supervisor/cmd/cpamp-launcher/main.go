@@ -11,6 +11,7 @@ import (
 	"net/netip"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"syscall"
@@ -179,6 +180,8 @@ func runDockerLauncher(opts LauncherCLIOptions, args []string, environ []string,
 		TrialHold:         plan.TrialHold,
 		TrialTimeout:      timings.TrialWatchdogTimeout,
 		Store:             store,
+		DestinationRoot:   filepath.Join(prepared.SupervisorDir, "destination"),
+		GatewayAuthDir:    prepared.GatewayAuthDir,
 		ArchiveAddrPolicy: hooks.archiveAddrPolicy,
 		ArchiveTLSRootCAs: hooks.archiveTLSRootCAs,
 	})
@@ -197,6 +200,7 @@ func runDockerLauncher(opts LauncherCLIOptions, args []string, environ []string,
 	supCfg.BaseInstallRoot = plan.Base.InstallRoot
 	supCfg.BaseVersion = plan.Base.BaseVersion
 	supCfg.ActiveSlot = plan.ActiveSlot
+	supCfg.CurrentLauncherPath = planCurrentLauncherPath(plan)
 	supCfg.LauncherArgs = args
 	supCfg.BaseEnviron = environ
 
