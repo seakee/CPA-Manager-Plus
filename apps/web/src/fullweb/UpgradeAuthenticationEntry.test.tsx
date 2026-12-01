@@ -170,26 +170,56 @@ describe('upgrade authentication lifecycle', () => {
       await act(async () => {
         await vi.advanceTimersByTimeAsync(30_000);
       });
+      // Silent 30s background renewal keeps the shell, emerald badge, and sr-only status steady with zero CLS flicker.
       expect(renderer.root.findAllByType(FullWebLoginPage)).toHaveLength(0);
-      expect(
-        renderer.root.findByProps({ 'data-testid': 'upgrade-revalidating' }).props['aria-busy']
-      ).toBe(true);
       expect(renderer.root.findAllByProps({ 'data-testid': 'upgrade-authenticated' })).toHaveLength(
+        1
+      );
+      expect(renderer.root.findAllByProps({ 'data-testid': 'upgrade-revalidating' })).toHaveLength(
         0
       );
+      const statusBanner = renderer.root.findByProps({ 'data-testid': 'upgrade-entry-status' });
+      expect(statusBanner.props.className).toBe('upgrade-sr-only');
+      expect(statusBanner.props['data-observation']).toBe('checking');
       expect(renderer.root.findByType('h1')).toBe(heading);
       expect(renderer.root.findByProps({ 'data-testid': 'upgrade-verify' }).props.disabled).toBe(
         true
       );
-      expect(JSON.stringify(renderer.toJSON())).not.toContain('Administrator identity verified');
+      expect(JSON.stringify(renderer.toJSON())).toContain('Administrator identity verified');
       await act(async () => {
         finish({ revision: 'a'.repeat(64), observation: 'unsupported_upgrade' });
       });
       expect(renderer.root.findAllByProps({ 'data-testid': 'upgrade-authenticated' })).toHaveLength(
         1
       );
+      expect(
+        renderer.root.findByProps({ 'data-testid': 'upgrade-entry-status' }).props['data-observation']
+      ).toBe('unsupported_upgrade');
       expect(focus).toHaveBeenCalledTimes(1);
     }
+
+    // Manual reverify enters upgrade-revalidating while still keeping upgrade-entry-status sr-only (no 58px banner jump).
+    let manualFinish!: (value: { revision: string; observation: string }) => void;
+    mocks.verify.mockReturnValueOnce(
+      new Promise<{ revision: string; observation: string }>((resolve) => {
+        manualFinish = resolve;
+      })
+    );
+    await act(async () => {
+      renderer.root.findByProps({ 'data-testid': 'upgrade-verify' }).props.onClick();
+    });
+    expect(
+      renderer.root.findByProps({ 'data-testid': 'upgrade-revalidating' }).props['aria-busy']
+    ).toBe(true);
+    expect(
+      renderer.root.findByProps({ 'data-testid': 'upgrade-entry-status' }).props.className
+    ).toBe('upgrade-sr-only');
+    await act(async () => {
+      manualFinish({ revision: 'a'.repeat(64), observation: 'unsupported_upgrade' });
+    });
+    expect(renderer.root.findAllByProps({ 'data-testid': 'upgrade-authenticated' })).toHaveLength(
+      1
+    );
 
     mocks.verify.mockRejectedValueOnce(new Error('source changed'));
     await act(async () => {
@@ -605,8 +635,11 @@ describe('upgrade authentication lifecycle', () => {
       expect(reauthArtifactReads[0].signal?.aborted).toBe(false);
       expect(held?.signal?.aborted).toBe(true);
       expect(
+        renderer.root.findAllByProps({ 'data-testid': 'upgrade-artifact-prep' })
+      ).toHaveLength(0);
+      expect(
         renderer.root.findAllByProps({ 'data-testid': 'upgrade-cpa-import-ready' })
-      ).toHaveLength(1);
+      ).toHaveLength(0);
     }
   );
 
@@ -687,6 +720,46 @@ describe('upgrade authentication lifecycle', () => {
       expect(adapter().error).not.toContain('/.well-known/cpamp-bootstrap/ui');
       expect(adapter().error).not.toBe(surfaceErrorByLocale[locale]);
     }
+  });
+
+  it('revokes an active session immediately when background renewal receives a plain-text 403 within the grace window', async () => {
+    mocks.verify.mockImplementation((credential: string, signal: AbortSignal, source?: string) =>
+      mocks.realVerify!(credential, signal, source)
+    );
+    let authCalls = 0;
+    const fetchMock = vi.fn(async (input: unknown) => {
+      const url = typeof input === 'string' ? input : input instanceof Request ? input.url : String(input);
+      if (url.endsWith('/upgrade/authenticate')) {
+        authCalls += 1;
+        if (authCalls === 1) {
+          return Response.json({
+            contract_version: UPGRADE_AUTH_CONTRACT,
+            authenticated: true,
+            migration_available: false,
+            expires_in_seconds: 60,
+            status: 'unsupported_upgrade',
+            source_revision: 'a'.repeat(64),
+          });
+        }
+        return new Response('Forbidden', { status: 403 });
+      }
+      throw new TypeError('offline');
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    await act(async () => {
+      renderer = create(<UpgradeAuthenticationEntry />);
+    });
+    await act(async () => {
+      await adapter().authenticate('old-key', false);
+    });
+    expect(renderer.root.findAllByProps({ 'data-testid': 'upgrade-authenticated' })).toHaveLength(1);
+
+    // Advance 30s into the 60s expiry grace window; non-JSON 403 must revoke immediately rather than suppressing as unavailable.
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(30_000);
+    });
+    expect(renderer.root.findAllByProps({ 'data-testid': 'upgrade-authenticated' })).toHaveLength(0);
+    expect(adapter().error).toBe(upgradeEntryText('forbidden', 'en'));
   });
 
   it('classifies 503 source_ownership_unavailable distinctly from generic 503 states and keeps unauthenticated alert state across locales', async () => {
@@ -1485,7 +1558,7 @@ describe('upgrade authentication lifecycle', () => {
     ).toHaveLength(0);
 
     await act(async () => {
-      await vi.advanceTimersByTimeAsync(1000);
+      await vi.advanceTimersByTimeAsync(2_000);
     });
     expect(canonicalPolls).toBe(2);
     expect(
@@ -1493,7 +1566,7 @@ describe('upgrade authentication lifecycle', () => {
     ).toBeTruthy();
 
     await act(async () => {
-      await vi.advanceTimersByTimeAsync(1000);
+      await vi.advanceTimersByTimeAsync(2_000);
     });
     expect(canonicalPolls).toBeGreaterThanOrEqual(3);
     expect(replaceState).toHaveBeenCalledWith(null, '', '/ctl-next');
@@ -1726,9 +1799,8 @@ describe('upgrade authentication lifecycle', () => {
     });
     expect(bootstrapReadsAfterProof).toBe(0);
     expect(mocks.verify).toHaveBeenCalledTimes(1);
-    expect(renderer.root.findByProps({ 'data-testid': 'upgrade-verify' }).props.disabled).toBe(
-      true
-    );
+    expect(renderer.root.findAllByProps({ 'data-testid': 'upgrade-topbar-actions' })).toHaveLength(1);
+    expect(renderer.root.findAllByProps({ 'data-testid': 'upgrade-result-reread' })).toHaveLength(1);
     expect(
       renderer.root.findAllByProps({ 'data-testid': 'upgrade-execution-error' })
     ).toHaveLength(0);
@@ -1746,6 +1818,9 @@ describe('upgrade authentication lifecycle', () => {
     ).toHaveLength(0);
     expect(renderer.root.findByProps({ 'data-testid': 'upgrade-access-active' })).toBeTruthy();
     expect(renderer.root.findByProps({ 'data-testid': 'access-info-copy-access' })).toBeTruthy();
+    expect(renderer.root.findAllByProps({ 'data-testid': 'upgrade-verify' })).toHaveLength(0);
+    expect(renderer.root.findAllByProps({ 'data-testid': 'upgrade-topbar-actions' })).toHaveLength(0);
+    expect(renderer.root.findAllByProps({ 'data-testid': 'upgrade-result-reread' })).toHaveLength(0);
     expect(bootstrapReadsAfterProof).toBe(0);
     expect(localSetItem).not.toHaveBeenCalled();
     expect(sessionSetItem).toHaveBeenCalled();
@@ -2135,7 +2210,9 @@ describe('upgrade authentication lifecycle', () => {
     });
 
     // Shutdown worker unavailability keeps Step 4 in activating wait without flipping to incomplete.
-    expect(renderer.root.findByProps({ 'data-testid': 'upgrade-result-complete' })).toBeTruthy();
+    expect(
+      renderer.root.findByProps({ 'data-testid': 'upgrade-result-pending-activation' })
+    ).toBeTruthy();
     expect(
       renderer.root.findAllByProps({ 'data-testid': 'upgrade-result-incomplete' })
     ).toHaveLength(0);
@@ -2151,17 +2228,14 @@ describe('upgrade authentication lifecycle', () => {
       renderer.root.findByProps({ 'data-testid': 'upgrade-open-console' }).props.href
     ).toBe('https://manager.test/ctl-next');
 
-    // Post-cutover Logout cleans storage and navigates directly to the canonical prefix.
-    const logoutLabel = upgradeEntryText('logout', 'en');
-    const logoutBtn = renderer.root.find(
-      (node) => node.type === 'button' && node.children.join('') === logoutLabel
-    );
+    // Terminal active completion hides obsolete topbar actions so Open v2 Console is the sole exit.
+    expect(renderer.root.findAllByProps({ 'data-testid': 'upgrade-topbar-actions' })).toHaveLength(0);
+    expect(renderer.root.findAllByProps({ 'data-testid': 'upgrade-verify' })).toHaveLength(0);
+    expect(renderer.root.findAllByProps({ 'data-testid': 'upgrade-result-reread' })).toHaveLength(0);
     await act(async () => {
-      logoutBtn.props.onClick();
+      renderer.root.findByProps({ 'data-testid': 'upgrade-open-console' }).props.onClick();
     });
-    expect(mocks.remember).toHaveBeenCalledWith('', false);
     expect(sessionMap.has(UPGRADE_COMMITTED_STATUS_KEY)).toBe(false);
-    expect(assign).toHaveBeenCalledWith('/ctl-next');
   });
 
   it('recovers across reload when bootstrap returns 404 and Ingress transiently returns 503 using persisted sessionStorage snapshot', async () => {
@@ -2684,7 +2758,7 @@ describe('upgrade authentication lifecycle', () => {
 
     statusMode = 'verify';
     await act(async () => {
-      await vi.advanceTimersByTimeAsync(1_500);
+      await vi.advanceTimersByTimeAsync(10_000);
     });
     const activateBtn = renderer.root.findByProps({ 'data-testid': 'upgrade-execute-activate' });
     expect(activateBtn.props.disabled).toBe(false);
@@ -2699,7 +2773,7 @@ describe('upgrade authentication lifecycle', () => {
     // Next poll returns healthy idle action: 'verify' -> restarting clears and activationRequested resets.
     statusMode = 'verify';
     await act(async () => {
-      await vi.advanceTimersByTimeAsync(1_500);
+      await vi.advanceTimersByTimeAsync(2_000);
     });
     const persistedReset = JSON.parse(sessionMap.get(UPGRADE_COMMITTED_STATUS_KEY) || '{}');
     expect(persistedReset.activationRequested).toBe(false);

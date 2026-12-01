@@ -1387,12 +1387,6 @@ button.key-quick-btn-more[aria-expanded='true'] {
   gap: 5px;
   min-width: 0;
 }
-.key-usage-secondary-line {
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  min-width: 0;
-}
 .key-history-grid {
   display: grid;
   width: 100%;

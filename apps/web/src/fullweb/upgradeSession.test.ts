@@ -254,7 +254,7 @@ describe('existing Manager credential provenance', () => {
         expectedOrigin: undefined,
       });
     }
-    // Non-origin_rejected 403 JSON, mismatched contract version, and non-JSON 403 fall back to unavailable.
+    // Non-origin_rejected 403 JSON, mismatched contract version, and non-JSON 403 classify as forbidden refusals.
     for (const response of [
       Response.json(
         { contract_version: 'cpamp.upgrade-auth.v1', error: { code: 'forbidden' } },
@@ -268,7 +268,7 @@ describe('existing Manager credential provenance', () => {
     ]) {
       fetcher.mockResolvedValue(response);
       await expect(verifyUpgradeCredential('old-key', signal)).rejects.toMatchObject({
-        reason: 'unavailable',
+        reason: 'forbidden',
         expectedOrigin: undefined,
       });
     }

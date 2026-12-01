@@ -28,6 +28,8 @@ const en = {
   footer: 'CPA Manager Plus · Installation and upgrade',
   invalid:
     'The existing Manager administrator key could not be verified. Enter it again. CPA management keys cannot be used here.',
+  forbidden:
+    'Upgrade authentication was rejected. Sign in again to verify the current installation.',
   unavailable:
     'This source cannot be verified safely. Check the stopped installation on its host; do not initialize it again.',
   source_ownership_unavailable:
@@ -50,7 +52,7 @@ const zh: typeof en = {
   verified: '身份已验证',
   retained: '沿用原管理员密钥',
   blocked: '当前处于只读预检模式',
-  boundary: '原管理员身份已验证；备份、数据复制、CPA 变更与管理入口变更均未启动，1.x 原数据保持不变。',
+  boundary: '原管理员身份已验证；备份、数据导入、CPA 变更与管理入口变更均未启动，1.x 原数据保持不变。',
   recordedBlockedHelp:
     '原管理员身份已验证；下方展示当前安装已记录的升级进度，本页操作仅依据该记录执行。',
   observationUnavailable: '当前来源无法生成公开摘要。',
@@ -59,8 +61,8 @@ const zh: typeof en = {
   recordedObservationHelp:
     '管理员身份已验证，来源公开摘要不可用；请依据下方已认证的操作记录继续或恢复。',
   next: '',
-  verify: '刷新身份',
-  logout: '退出',
+  verify: '重新验证',
+  logout: '退出向导',
   checking: '正在验证原管理员身份…',
   checkingShort: '正在验证身份',
   checkingHelp: '正在核验当前安装，验证完成前不显示升级详情，也不开放升级操作。',
@@ -69,6 +71,7 @@ const zh: typeof en = {
     '请保留现有数据和密钥文件，停止 Manager 后在部署主机上使用与已安装版本匹配的工具恢复管理员密钥，再回到这里验证。不要重新初始化原安装；此处不提供在线密钥重置。',
   footer: 'CPA Manager Plus · 安装与升级',
   invalid: '无法验证原 Manager 管理员密钥，请重新输入。此处不能使用 CPA 管理密钥。',
+  forbidden: '升级身份验证已被拒绝，请重新登录以验证当前安装。',
   unavailable: '当前来源无法安全验证。请在宿主机停机检查原安装，不要重新初始化。',
   source_ownership_unavailable:
     '当前 Manager 无法读取已停止的来源。Docker 部署请使用同一操作重新运行 v2 升级脚本，由临时执行器只读访问原卷，无需修改原文件属主；其他部署请按对应版本的恢复指南处理。请保留原数据，不要重新初始化。',
@@ -89,7 +92,7 @@ const tw: typeof en = {
   verified: '身分已驗證',
   retained: '沿用原管理員金鑰',
   blocked: '目前處於唯讀預檢模式',
-  boundary: '原管理員身分已驗證；備份、資料複製、CPA 變更與管理入口變更均未啟動，1.x 原資料維持不變。',
+  boundary: '原管理員身分已驗證；備份、資料匯入、CPA 變更與管理入口變更均未啟動，1.x 原資料維持不變。',
   recordedBlockedHelp:
     '原管理員身分已驗證；下方顯示目前安裝已記錄的升級進度，本頁操作僅依據該筆記錄執行。',
   observationUnavailable: '目前來源無法產生公開摘要。',
@@ -99,7 +102,7 @@ const tw: typeof en = {
     '管理員身分已驗證，來源公開摘要不可用；請依據下方已驗證的操作記錄繼續或復原。',
   next: '',
   verify: '重新驗證',
-  logout: '登出',
+  logout: '退出嚮導',
   checking: '正在驗證原管理員身分…',
   checkingShort: '正在驗證身分',
   checkingHelp: '正在核驗目前安裝，驗證完成前不顯示升級詳情，也不開放升級操作。',
@@ -108,6 +111,7 @@ const tw: typeof en = {
     '請保留現有資料與金鑰檔案，停止 Manager 後在部署主機上使用與已安裝版本相符的工具復原管理員金鑰，再回到這裡驗證。不要重新初始化原安裝；此處不提供線上金鑰重設。',
   footer: 'CPA Manager Plus · 安裝與升級',
   invalid: '無法驗證原 Manager 管理員金鑰，請重新輸入。此處不能使用 CPA 管理金鑰。',
+  forbidden: '升級身分驗證已被拒絕，請重新登入以驗證目前安裝。',
   unavailable: '目前來源無法安全驗證。請在主機停機檢查原安裝，不要重新初始化。',
   source_ownership_unavailable:
     '目前 Manager 無法讀取已停止的來源。Docker 部署請以同一操作重新執行 v2 升級指令碼，由臨時執行器唯讀存取原卷，無需修改原檔案擁有者；其他部署請依對應版本的復原指南處理。請保留原資料，不要重新初始化。',
@@ -150,6 +154,8 @@ const ru: typeof en = {
   footer: 'CPA Manager Plus · Установка и обновление',
   invalid:
     'Не удалось проверить ключ администратора существующего Manager. Введите его ещё раз. Ключи управления CPA здесь не принимаются.',
+  forbidden:
+    'Проверка подлинности для обновления отклонена. Войдите снова, чтобы проверить текущую установку.',
   unavailable:
     'Этот источник нельзя безопасно проверить. Проверьте остановленную установку на её хосте; не инициализируйте её заново.',
   source_ownership_unavailable:

@@ -55,6 +55,7 @@ export function UpgradeAuthenticationEntry() {
     expectedOrigin?: string;
   } | null>(null);
   const [checking, setChecking] = useState(false);
+  const [renewing, setRenewing] = useState(false);
   const checkingRef = useRef(false);
   // Whether the wizard below found a recorded operation. The entry's own copy
   // describes a source with no public observation; once an operation is recorded
@@ -80,6 +81,7 @@ export function UpgradeAuthenticationEntry() {
   const [canonicalConfirmed, setCanonicalConfirmed] = useState(false);
   const [bootstrapRetiredState, setBootstrapRetiredState] = useState(false);
   const [activationPersisted, setActivationPersisted] = useState(false);
+  const [terminalComplete, setTerminalComplete] = useState(false);
   const retireEnvelope = useCallback(
     (
       message: UpgradeAuthenticationError['reason'] | 'expired' | '' = '',
@@ -108,6 +110,8 @@ export function UpgradeAuthenticationEntry() {
       setRevision('');
       checkingRef.current = false;
       setChecking(false);
+      setRenewing(false);
+      setTerminalComplete(false);
       setError(message ? { reason: message, expectedOrigin } : null);
     },
     []
@@ -228,16 +232,22 @@ export function UpgradeAuthenticationEntry() {
   }, [revoke]);
 
   const authenticate = useCallback(
-    async (key: string, remember: boolean, source?: string) => {
-      if (source && (canonicalObserved.current || bootstrapRetired.current || continuationBase.current)) {
+    async (
+      key: string,
+      remember: boolean,
+      source?: string,
+      mode: 'interactive' | 'background' = source ? 'background' : 'interactive'
+    ) => {
+      if (
+        source &&
+        (canonicalObserved.current || bootstrapRetired.current || continuationBase.current)
+      ) {
         return false;
       }
       request.current?.abort();
       const current = ++sequence.current;
       const controller = new AbortController();
       request.current = controller;
-      // Renewal keeps the shell mounted, but hides the previous observation
-      // and disables its actions until the server has verified it again.
       if (!source) {
         session.current?.abort();
         session.current = null;
@@ -245,9 +255,17 @@ export function UpgradeAuthenticationEntry() {
         committedRevisionRef.current = '';
         setRecorded(false);
         setRevision('');
+        setTerminalComplete(false);
       }
       checkingRef.current = true;
-      setChecking(true);
+      const isSilentBackground = Boolean(source) && mode === 'background';
+      if (isSilentBackground) {
+        setChecking(false);
+        setRenewing(true);
+      } else {
+        setRenewing(false);
+        setChecking(true);
+      }
       setError(null);
       const timeout = window.setTimeout(() => controller.abort(), 10_000);
       try {
@@ -301,8 +319,8 @@ export function UpgradeAuthenticationEntry() {
         return true;
       } catch (err) {
         if (sequence.current === current) {
-          // Root jobs and brief worker unavailability (503) must not be mistaken
-          // for 401/409 session revocation while status polling stays authoritative.
+          // Root jobs and brief worker/503 unavailability must not be mistaken
+          // for 401/403/409 session revocation while status polling stays authoritative.
           if (
             source &&
             (canonicalObserved.current ||
@@ -331,6 +349,7 @@ export function UpgradeAuthenticationEntry() {
         if (sequence.current === current) {
           checkingRef.current = false;
           setChecking(false);
+          setRenewing(false);
         }
       }
     },
@@ -701,7 +720,7 @@ export function UpgradeAuthenticationEntry() {
         revoke('expired');
         return;
       }
-      await authenticate(credential.current, false, revision);
+      await authenticate(credential.current, false, revision, 'background');
       if (!cancelled && !continuationBase.current && !canonicalObserved.current && !bootstrapRetired.current) arm();
     };
     arm();
@@ -742,61 +761,70 @@ export function UpgradeAuthenticationEntry() {
                   {text(checking ? 'checkingShort' : 'verified', language)}
                 </span>
               </div>
-              <div className="upgrade-session-actions">
-                <button
-                  className="btn btn-ghost btn-xs"
-                  data-testid="upgrade-verify"
-                  disabled={checking || executionActive || activated}
-                  onClick={() => void authenticate(credential.current, false, revision)}
+              {!terminalComplete && (
+                <div className="upgrade-session-actions" data-testid="upgrade-topbar-actions">
+                  <button
+                    className="btn btn-ghost btn-xs"
+                    data-testid="upgrade-verify"
+                    disabled={checking || renewing || executionActive || activated}
+                    onClick={() =>
+                      void authenticate(credential.current, false, revision, 'interactive')
+                    }
+                  >
+                    <FullWebIcon name="refresh" size={13} /> {text('verify', language)}
+                  </button>
+                  <button className="btn btn-ghost btn-xs" onClick={logout}>
+                    {text('logout', language)}
+                  </button>
+                </div>
+              )}
+            </div>
+            {(() => {
+              const bannerChecking = checking && observation !== 'observation_unavailable';
+              return (
+                <div
+                  className={
+                    observation === 'observation_unavailable'
+                      ? 'upgrade-notice upgrade-entry-banner'
+                      : 'upgrade-sr-only'
+                  }
+                  role="status"
+                  aria-live="polite"
+                  data-testid="upgrade-entry-status"
+                  data-observation={checking || renewing ? 'checking' : observation}
                 >
-                  <FullWebIcon name="refresh" size={13} /> {text('verify', language)}
-                </button>
-                <button className="btn btn-ghost btn-xs" onClick={logout}>
-                  {text('logout', language)}
-                </button>
-              </div>
-            </div>
-            <div
-              className={
-                checking || observation === 'observation_unavailable'
-                  ? 'upgrade-notice upgrade-entry-banner'
-                  : 'upgrade-sr-only'
-              }
-              role="status"
-              aria-live="polite"
-              data-testid="upgrade-entry-status"
-              data-observation={checking ? 'checking' : observation}
-            >
-              <FullWebIcon name={checking ? 'refresh' : 'info'} size={16} />
-              <div>
-                {(!recorded || checking || observation === 'observation_unavailable') && (
-                  <h2>
-                    {text(
-                      checking
-                        ? 'checking'
-                        : observation === 'observation_unavailable'
-                          ? 'observationUnavailable'
-                          : 'blocked',
-                      language
+                  <FullWebIcon name={bannerChecking ? 'refresh' : 'info'} size={16} />
+                  <div>
+                    {(!recorded || bannerChecking || observation === 'observation_unavailable') && (
+                      <h2>
+                        {text(
+                          bannerChecking
+                            ? 'checking'
+                            : observation === 'observation_unavailable'
+                              ? 'observationUnavailable'
+                              : 'blocked',
+                          language
+                        )}
+                      </h2>
                     )}
-                  </h2>
-                )}
-                <p>
-                  {text(
-                    checking
-                      ? 'checkingHelp'
-                      : observation === 'observation_unavailable'
-                        ? recorded
-                          ? 'recordedObservationHelp'
-                          : 'observationUnavailableHelp'
-                        : recorded
-                          ? 'recordedBlockedHelp'
-                          : 'boundary',
-                    language
-                  )}
-                </p>
-              </div>
-            </div>
+                    <p>
+                      {text(
+                        bannerChecking
+                          ? 'checkingHelp'
+                          : observation === 'observation_unavailable'
+                            ? recorded
+                              ? 'recordedObservationHelp'
+                              : 'observationUnavailableHelp'
+                            : recorded
+                              ? 'recordedBlockedHelp'
+                              : 'boundary',
+                        language
+                      )}
+                    </p>
+                  </div>
+                </div>
+              );
+            })()}
             {!recorded && text('next', language) && (
               <p className="upgrade-sr-only">{text('next', language)}</p>
             )}
@@ -819,6 +847,15 @@ export function UpgradeAuthenticationEntry() {
             activationPersisted={activationPersisted}
             onOpenConsole={() => {
               clearCommittedUpgradeStatus();
+            }}
+            onTerminalComplete={setTerminalComplete}
+            onActivationTimeout={() => {
+              if (canonicalObserved.current || bootstrapRetired.current) {
+                setActivated(true);
+                return;
+              }
+              setActivated(false);
+              expiresAt.current = Date.now() + 60_000;
             }}
             onActivation={(prefix) => {
               if (prefix) {

@@ -79,6 +79,7 @@ export class UpgradeAuthenticationError extends Error {
   constructor(
     public readonly reason:
       | 'invalid'
+      | 'forbidden'
       | 'unavailable'
       | 'changed'
       | 'network'
@@ -150,7 +151,7 @@ export async function verifyUpgradeCredential(
     try {
       payload = await response.json();
     } catch {
-      /* Non-JSON 403 falls back to generic unavailability below. */
+      /* Non-JSON 403 stays a refusal (`forbidden`) below rather than transient unavailability. */
     }
     if (payload && typeof payload === 'object') {
       const envelope = payload as Record<string, unknown>;
@@ -168,7 +169,7 @@ export async function verifyUpgradeCredential(
         );
       }
     }
-    throw new UpgradeAuthenticationError('unavailable');
+    throw new UpgradeAuthenticationError('forbidden');
   }
   if (response.status === 503) {
     let payload: unknown = null;

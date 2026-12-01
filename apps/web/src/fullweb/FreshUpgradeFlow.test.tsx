@@ -759,7 +759,7 @@ describe('Full Web upgrade wizard', () => {
     );
     await mount(recordedImport, vi.fn());
     expect(byTestId('upgrade-verify-action')).toBeTruthy();
-    expect(byTestId('upgrade-verify-offer')).toBeTruthy();
+    expect(allByTestId('upgrade-verify-offer')).toHaveLength(0);
     await act(async () => renderer!.unmount());
 
     // A recorded copy-in is not a position the gate runs from, so the action is
@@ -1835,8 +1835,8 @@ describe('Full Web upgrade wizard', () => {
     expect(allByTestId('upgrade-preflight')).toHaveLength(0);
     expect(allByTestId('upgrade-confirm')).toHaveLength(0);
     expect(byTestId('upgrade-mode-managed').props['aria-pressed']).toBe(true);
-    expect(byTestId('upgrade-execute-import').props.disabled).toBe(true);
-    await act(async () => byTestId('upgrade-plugins').props.onChange({ target: { value: 'disabled' } }));
+    expect(byTestId('upgrade-plugins').props.value).toBe('disabled');
+    expect(byTestId('upgrade-execute-import').props.disabled).toBe(false);
     current = statusDocument({ nextAction: 'cpa_import', execution: { ...workerReady, running: true, action: 'cpa-import' } });
     let pending!: Promise<void>;
     await act(async () => {
@@ -1936,16 +1936,17 @@ describe('Full Web upgrade wizard', () => {
     await press('upgrade-verify-action');
     expect(verify).not.toHaveBeenCalled();
     expect(execute.mock.calls[0][1]).toEqual({ action: 'verify' });
-    expect(byTestId('upgrade-result-complete')).toBeTruthy();
+    expect(byTestId('upgrade-result-pending-activation')).toBeTruthy();
     expect(byTestId('upgrade-manual-items').type).toBe('details');
     expect(allByTestId('upgrade-open-console')).toHaveLength(0);
     expect(execute).toHaveBeenCalledTimes(1);
 
     // In-flight activate POST must keep verified completion intact and manual details collapsed.
     await press('upgrade-execute-activate');
-    expect(byTestId('upgrade-result-complete')).toBeTruthy();
+    expect(byTestId('upgrade-result-pending-activation')).toBeTruthy();
     expect(allByTestId('upgrade-result-incomplete')).toHaveLength(0);
-    expect(byTestId('upgrade-step-result').props['data-complete']).toBe('true');
+    expect(byTestId('upgrade-step-result').props['data-state']).toBe('current');
+    expect(byTestId('upgrade-step-result').props['data-complete']).toBeUndefined();
     expect(byTestId('upgrade-manual-items').type).toBe('details');
     expect(byTestId('upgrade-access-pending-restart')).toBeTruthy();
     expect(allByTestId('upgrade-open-console')).toHaveLength(0);
@@ -1966,7 +1967,7 @@ describe('Full Web upgrade wizard', () => {
       resolveActivate(executionDocument({ action: 'activate' }));
     });
     expect(onActivation).toHaveBeenCalledWith('/control');
-    expect(byTestId('upgrade-result-complete')).toBeTruthy();
+    expect(byTestId('upgrade-result-pending-activation')).toBeTruthy();
     expect(allByTestId('upgrade-result-incomplete')).toHaveLength(0);
     expect(byTestId('upgrade-manual-items').type).toBe('details');
     expect(byTestId('upgrade-activation-waiting')).toBeTruthy();
@@ -1976,6 +1977,9 @@ describe('Full Web upgrade wizard', () => {
     expect(allByTestId('upgrade-progress-stalled')).toHaveLength(0);
     expect(byTestId('upgrade-open-console').props.href).toBe('https://manager.example/control');
     expect(allByTestId('upgrade-activation')).toHaveLength(0);
+    expect(byTestId('upgrade-result-complete')).toBeTruthy();
+    expect(byTestId('upgrade-step-result').props['data-complete']).toBe('true');
+    expect(allByTestId('upgrade-result-reread')).toHaveLength(0);
     expect(execute).toHaveBeenCalledTimes(2);
   });
 
@@ -2117,7 +2121,7 @@ describe('Full Web upgrade wizard', () => {
       execution: { ...workerReady, action: 'verify', code: '' },
     });
     await press('upgrade-result-reread');
-    expect(byTestId('upgrade-result-complete')).toBeTruthy();
+    expect(byTestId('upgrade-result-pending-activation')).toBeTruthy();
     expect(byTestId('upgrade-access-pending-restart')).toBeTruthy();
     expect(allByTestId('upgrade-access-active')).toHaveLength(0);
     expect(allByTestId('upgrade-open-console')).toHaveLength(0);
@@ -2509,8 +2513,9 @@ describe('Full Web upgrade wizard', () => {
     expect(artifactRegion.findAllByType('input')).toHaveLength(0);
     expect(byTestId('upgrade-cpa-import-ready')).toBeTruthy();
 
-    // Managed import stays gated until explicit plugin choice is made.
-    expect(byTestId('upgrade-execute-import').props.disabled).toBe(true);
+    // Safe default ('disabled') unlocks import immediately once engine is ready; user can switch to 'enabled'.
+    expect(byTestId('upgrade-plugins').props.value).toBe('disabled');
+    expect(byTestId('upgrade-execute-import').props.disabled).toBe(false);
     await act(async () => {
       byTestId('upgrade-plugins').props.onChange({ target: { value: 'enabled' } });
     });
@@ -2518,14 +2523,14 @@ describe('Full Web upgrade wizard', () => {
     await press('upgrade-execute-import');
     expect(execute.mock.calls[0][1]).toEqual({ action: 'cpa-import', pluginsEnabled: true });
 
-    // Pre-ready artifact on initial mount also unmounts prep immediately after async check resolves.
+    // Pre-ready artifact on initial mount unmounts prep and omits redundant green banner.
     await act(async () => renderer!.unmount());
     renderer = undefined;
     await mount(resumeRead(() => current), undefined, artifact, undefined, execute);
     expect(allByTestId('upgrade-artifact-prep')).toHaveLength(0);
     expect(allByTestId('fresh-artifact-step')).toHaveLength(0);
-    expect(byTestId('upgrade-cpa-import-ready')).toBeTruthy();
-    expect(byTestId('upgrade-execute-import').props.disabled).toBe(true);
+    expect(allByTestId('upgrade-cpa-import-ready')).toHaveLength(0);
+    expect(byTestId('upgrade-execute-import').props.disabled).toBe(false);
   });
 
   it('keeps console access gated until routes are ready with no execution worker', async () => {
@@ -2557,7 +2562,7 @@ describe('Full Web upgrade wizard', () => {
       },
     });
     await mount(resumeRead(() => nativePending));
-    expect(byTestId('upgrade-result-complete')).toBeTruthy();
+    expect(byTestId('upgrade-result-pending-activation')).toBeTruthy();
     expect(byTestId('upgrade-execution-recovery')).toBeTruthy();
     expect(allByTestId('upgrade-open-console')).toHaveLength(0);
 
@@ -2586,6 +2591,8 @@ describe('Full Web upgrade wizard', () => {
     });
     expect(byTestId('upgrade-access-active')).toBeTruthy();
     expect(byTestId('upgrade-open-console').props.href).toBe('https://manager.example/control');
+    expect(byTestId('upgrade-result-complete')).toBeTruthy();
+    expect(allByTestId('upgrade-result-reread')).toHaveLength(0);
   });
 
   it('resumes in-flight activate without running flag, handles omitted-action restart failure, and covers gateway waiting and completion copy without keys', async () => {
@@ -2837,7 +2844,7 @@ describe('Full Web upgrade wizard', () => {
       await vi.advanceTimersByTimeAsync(10_500);
     });
     expect(onActivation).not.toHaveBeenCalled();
-    expect(byTestId('upgrade-result-complete')).toBeTruthy();
+    expect(byTestId('upgrade-result-pending-activation')).toBeTruthy();
     expect(allByTestId('upgrade-result-incomplete')).toHaveLength(0);
     expect(byTestId('upgrade-activation-waiting')).toBeTruthy();
 
@@ -2847,7 +2854,7 @@ describe('Full Web upgrade wizard', () => {
     onActivation.mockClear();
     await mount(resumeRead(() => current), undefined, undefined, undefined, execute, onActivation, true);
     expect(onActivation).toHaveBeenCalledWith('/control');
-    expect(byTestId('upgrade-result-complete')).toBeTruthy();
+    expect(byTestId('upgrade-result-pending-activation')).toBeTruthy();
     expect(byTestId('upgrade-activation-waiting')).toBeTruthy();
 
     // Canonical confirmation clears activation waiting cleanly.
@@ -3714,5 +3721,678 @@ describe('Full Web upgrade wizard', () => {
     expect(allByTestId('upgrade-access-active')).toHaveLength(0);
     expect(byTestId('access-info-management').children.join('')).toBe('https://manager.example/cpamp-ext');
     expect(byTestId('upgrade-open-console').props.href).toBe('https://manager.example/cpamp-ext');
+  });
+
+  it('uses adaptive polling in production defaults, keeps reread smooth, refines Step 3 UX and Step 4 pending-vs-complete layout', async () => {
+    const routing = {
+      configured: true,
+      committed: true,
+      existingPrefixesPreserved: false,
+      controlBasePath: '/control',
+      inferenceBasePath: '/infer',
+      sharedEntry: false,
+      externalBaseUrl: '',
+      suggestedControlBasePath: '',
+      suggestedInferenceBasePath: '',
+    };
+    const workerReady = { available: true, running: false, managedAvailable: true, code: '' };
+
+    // 1. Step 3 idle with executionAvailable pauses automatic polling, collapses summary, hides poll bar, and supports external key toggle + placeholders.
+    const current = statusDocument({
+      stage: 'reconcile',
+      nextAction: 'cpa_import',
+      domainsDone: ['source_copy', 'usage_events'],
+      execution: workerReady,
+    });
+    const idleRead = vi.fn<UpgradeWizardRead>(async () => current);
+    await act(async () => {
+      renderer = create(
+        <FreshUpgradeFlow
+          read={idleRead}
+          execute={vi.fn(async () => executionDocument({ action: 'external-connect' }))}
+          language="zh-CN"
+        />
+      );
+    });
+    // 1 boot read + 1 initial Step 3 status read = 2 reads, then paused over 30s!
+    const readsAfterEnter = idleRead.mock.calls.length;
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(30_000);
+    });
+    expect(idleRead).toHaveBeenCalledTimes(readsAfterEnter);
+    expect(byTestId('upgrade-progress-summary').props.open).toBe(false);
+    expect(
+      byTestId('upgrade-progress')
+        .findByProps({ className: 'upgrade-step-head' })
+        .findByProps({ className: 'upgrade-step-help' })
+        .children.join('')
+    ).toBe(t('progressHelp', 'zh-CN'));
+    expect(byTestId('upgrade-progress-details-toggle').children.join('')).toBe(
+      t('progressSummaryDetails', 'zh-CN')
+    );
+    expect(allByTestId('upgrade-progress-stage')).toHaveLength(0);
+    expect(allByTestId('upgrade-progress-refresh')).toHaveLength(0);
+    expect(allByTestId('upgrade-progress-waiting')).toHaveLength(0);
+
+    await act(async () => {
+      byTestId('upgrade-progress-summary')
+        .findByType('summary')
+        .props.onClick({ preventDefault: () => {} });
+    });
+    expect(byTestId('upgrade-progress-summary').props.open).toBe(true);
+    expect(byTestId('upgrade-progress-details-toggle').children.join('')).toBe(
+      t('progressSummaryHideDetails', 'zh-CN')
+    );
+
+    // Switch to External override -> type key -> reveal -> round-trip via Managed clears reveal & key presence!
+    await press('upgrade-mode-external');
+    await act(async () => {
+      byTestId('upgrade-external-override').props.onChange({ target: { checked: true } });
+    });
+    expect(byTestId('upgrade-external-url').props.placeholder).toBe('http://cpa:8317');
+    expect(byTestId('upgrade-external-key').props.type).toBe('password');
+    expect(byTestId('upgrade-execute-external').props.disabled).toBe(true);
+    await act(async () => {
+      byTestId('upgrade-external-url').props.onChange({ target: { value: 'http://cpa:8317' } });
+      byTestId('upgrade-external-key').props.onChange({ target: { value: 'secret-key' } });
+    });
+    await press('upgrade-external-key-visibility');
+    expect(byTestId('upgrade-external-key').props.type).toBe('text');
+    expect(byTestId('upgrade-execute-external').props.disabled).toBe(false);
+
+    await press('upgrade-mode-managed');
+    await press('upgrade-mode-external');
+    expect(byTestId('upgrade-external-key').props.type).toBe('password');
+    expect(byTestId('upgrade-external-key').props.value).toBeUndefined();
+    expect(byTestId('upgrade-execute-external').props.disabled).toBe(true);
+    await act(async () => renderer!.unmount());
+    renderer = undefined;
+
+    // 2. Host-CLI-only mode (!executionAvailable) polls every 10_000ms (never 1s tight loop) and styles refresh button secondary.
+    let cliReads = 0;
+    const cliRead = vi.fn<UpgradeWizardRead>(async () => {
+      cliReads += 1;
+      return statusDocument({ stage: 'copy_in', nextAction: 'copy_in' });
+    });
+    await act(async () => {
+      renderer = create(<FreshUpgradeFlow read={cliRead} language="zh-CN" />);
+    });
+    expect(cliReads).toBe(2);
+    expect(byTestId('upgrade-progress-refresh').props.className).toContain('btn-secondary');
+    expect(
+      byTestId('upgrade-progress')
+        .findByProps({ className: 'upgrade-step-head' })
+        .findByProps({ className: 'upgrade-step-help' })
+        .children.join('')
+    ).toBe(t('progressHelpPending', 'zh-CN'));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(5_000);
+    });
+    expect(cliReads).toBe(2);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(5_000);
+    });
+    expect(cliReads).toBe(3);
+
+    // Manual reread keeps existing Step 3 content rendered without wiping.
+    await press('upgrade-progress-refresh');
+    expect(allByTestId('upgrade-progress-reading')).toHaveLength(0);
+    expect(cliReads).toBe(4);
+    await act(async () => renderer!.unmount());
+    renderer = undefined;
+
+    // 3. Step 4 pending-activation keeps calm 10_000ms polling active (even with executionAvailable), elevates activation card, and pauses once terminal ready.
+    const onTerminalComplete = vi.fn();
+    let step4Reads = 0;
+    let step4Doc = statusDocument({
+      stage: 'complete',
+      nextAction: 'complete',
+      targetMode: 'managed',
+      routing,
+      accessInfo: {
+        mode: 'migrate_legacy',
+        managementBasePath: '/control',
+        inferenceBasePath: '/infer',
+        protocols: [],
+        ready: false,
+        code: 'upgrade_restart_required',
+      },
+      execution: workerReady,
+    });
+    const step4Read = vi.fn<UpgradeWizardRead>(async () => {
+      step4Reads += 1;
+      return step4Doc;
+    });
+    await act(async () => {
+      renderer = create(
+        <FreshUpgradeFlow
+          read={step4Read}
+          execute={vi.fn(async () => executionDocument({ action: 'activate' }))}
+          onTerminalComplete={onTerminalComplete}
+          language="zh-CN"
+        />
+      );
+    });
+    expect(step4Reads).toBe(2);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(5_000);
+    });
+    expect(step4Reads).toBe(2);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(5_000);
+    });
+    expect(step4Reads).toBe(3);
+    expect(byTestId('upgrade-step-result').props['data-state']).toBe('current');
+    expect(byTestId('upgrade-step-result').props['data-complete']).toBeUndefined();
+    expect(byTestId('upgrade-result-pending-activation')).toBeTruthy();
+    expect(allByTestId('upgrade-result-complete')).toHaveLength(0);
+    expect(allByTestId('access-info-not-ready')).toHaveLength(0);
+    expect(byTestId('upgrade-result-reread')).toBeTruthy();
+    expect(onTerminalComplete).toHaveBeenLastCalledWith(false);
+    const step4Children = byTestId('upgrade-result').children;
+    const hasNestedTestId = (node: unknown, id: string): boolean => {
+      if (typeof node !== 'object' || node === null) return false;
+      if (
+        'props' in node &&
+        typeof node.props === 'object' &&
+        node.props !== null &&
+        'data-testid' in node.props &&
+        node.props['data-testid'] === id
+      ) {
+        return true;
+      }
+      if ('children' in node && Array.isArray(node.children)) {
+        return node.children.some((item) => hasNestedTestId(item, id));
+      }
+      return false;
+    };
+    const actIdx = step4Children.findIndex((c) => hasNestedTestId(c, 'upgrade-activation'));
+    const accessIdx = step4Children.findIndex((c) => hasNestedTestId(c, 'upgrade-result-access'));
+    expect(actIdx).toBeGreaterThan(-1);
+    expect(accessIdx).toBeGreaterThan(actIdx);
+
+    // Automatic calm 10s poll transitions smoothly to terminal complete when ready:true arrives, then pauses.
+    step4Doc = statusDocument({
+      stage: 'complete',
+      nextAction: 'complete',
+      targetMode: 'managed',
+      routing,
+      accessInfo: {
+        mode: 'migrate_legacy',
+        managementBasePath: '/control',
+        inferenceBasePath: '/infer',
+        protocols: [],
+        ready: true,
+        code: '',
+      },
+      execution: workerReady,
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(10_000);
+    });
+    expect(step4Reads).toBe(4);
+    expect(byTestId('upgrade-step-result').props['data-complete']).toBe('true');
+    expect(byTestId('upgrade-result-complete')).toBeTruthy();
+    expect(byTestId('upgrade-open-console')).toBeTruthy();
+    expect(allByTestId('upgrade-result-reread')).toHaveLength(0);
+    expect(onTerminalComplete).toHaveBeenLastCalledWith(true);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(30_000);
+    });
+    expect(step4Reads).toBe(4);
+  });
+
+  it('retries recoverable boot/status failures with bounded backoff and keeps Step 4 non-terminal when canonical accessInfo is not ready', async () => {
+    // 1. Recoverable boot 503 renders boot-failed immediately, auto-retries after 2s backoff, and recovers into preflight.
+    let bootCalls = 0;
+    const bootRead = vi.fn<UpgradeWizardRead>(async (resource) => {
+      if (resource === 'installation/upgrade/preflight') return preflightDocument();
+      bootCalls += 1;
+      if (bootCalls === 1) throw new UpgradeWizardError('unavailable', '', 503);
+      return unrecordedStatus();
+    });
+    await act(async () => {
+      renderer = create(<FreshUpgradeFlow read={bootRead} language="zh-CN" />);
+    });
+    expect(byTestId('upgrade-boot-failed')).toBeTruthy();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2_000);
+    });
+    expect(bootCalls).toBe(2);
+    expect(byTestId('upgrade-preflight')).toBeTruthy();
+    await act(async () => renderer!.unmount());
+    renderer = undefined;
+
+    // 2. Non-recoverable 401 on boot never arms auto-retry.
+    let authBootCalls = 0;
+    const authBootRead = vi.fn<UpgradeWizardRead>(async () => {
+      authBootCalls += 1;
+      throw new UpgradeWizardError('authentication', '', 401);
+    });
+    await act(async () => {
+      renderer = create(<FreshUpgradeFlow read={authBootRead} language="zh-CN" />);
+    });
+    expect(byTestId('upgrade-boot-failed')).toBeTruthy();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(30_000);
+    });
+    expect(authBootCalls).toBe(1);
+    await act(async () => renderer!.unmount());
+    renderer = undefined;
+
+    // 3. Step 3 transient 503 with executionAvailable continues bounded backoff past 3 failures and recovers on attempt 4.
+    let statusAttempts = 0;
+    const transientStep3Read = vi.fn<UpgradeWizardRead>(async (resource) => {
+      if (resource === 'installation/upgrade/preflight') return preflightDocument();
+      statusAttempts += 1;
+      if (statusAttempts === 1) return unrecordedStatus();
+      if (statusAttempts <= 4) throw new UpgradeWizardError('unavailable', '', 503);
+      return statusDocument({
+        stage: 'reconcile',
+        nextAction: 'cpa_import',
+        execution: workerReady,
+      });
+    });
+    await act(async () => {
+      renderer = create(
+        <FreshUpgradeFlow
+          read={transientStep3Read}
+          execute={vi.fn(async () => executionDocument({ action: 'cpa-import' }))}
+          language="zh-CN"
+        />
+      );
+    });
+    await press('upgrade-continue');
+    await acknowledge();
+    await press('upgrade-confirm-continue');
+    expect(byTestId('upgrade-progress-reading')).toBeTruthy();
+    // Backoff schedule after 3 failures: 2_000ms + 4_000ms -> 3rd failure marks stalled while 8_000ms retry stays armed!
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(6_000);
+    });
+    expect(statusAttempts).toBe(4);
+    expect(byTestId('upgrade-progress-stalled')).toBeTruthy();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(8_000);
+    });
+    expect(statusAttempts).toBe(5);
+    expect(allByTestId('upgrade-progress-stalled')).toHaveLength(0);
+    expect(byTestId('upgrade-execution-actions')).toBeTruthy();
+    await act(async () => renderer!.unmount());
+    renderer = undefined;
+
+    // 4. canonicalConfirmed=true + accessInfo.ready=false (external_target_unavailable) stays non-terminal until ready=true.
+    vi.stubGlobal('window', {
+      setTimeout,
+      clearTimeout,
+      location: { origin: 'https://manager.example' },
+    });
+    const onTerminalComplete = vi.fn();
+    let extReady = false;
+    const canonicalExtRead = vi.fn<UpgradeWizardRead>(async () =>
+      markCanonicalUpgradeStatus(
+        statusDocument({
+          stage: 'complete',
+          nextAction: 'complete',
+          targetMode: 'external',
+          routing: {
+            configured: true,
+            committed: true,
+            existingPrefixesPreserved: false,
+            controlBasePath: '/ext-ctl',
+            inferenceBasePath: '',
+            sharedEntry: false,
+            externalBaseUrl: 'https://cpa.remote.example',
+            suggestedControlBasePath: '',
+            suggestedInferenceBasePath: '',
+          },
+          accessInfo: {
+            mode: 'connect_external',
+            managementBasePath: '/ext-ctl',
+            inferenceBasePath: '',
+            externalBaseUrl: 'https://cpa.remote.example',
+            protocols: [],
+            ready: extReady,
+            code: extReady ? '' : 'external_target_unavailable',
+          },
+        })
+      )
+    );
+    await act(async () => {
+      renderer = create(
+        <FreshUpgradeFlow
+          read={canonicalExtRead}
+          onTerminalComplete={onTerminalComplete}
+          language="zh-CN"
+        />
+      );
+    });
+    expect(byTestId('upgrade-step-result').props['data-state']).toBe('current');
+    expect(byTestId('upgrade-step-result').props['data-complete']).toBeUndefined();
+    expect(allByTestId('upgrade-result-complete')).toHaveLength(0);
+    expect(allByTestId('upgrade-result-pending-activation')).toHaveLength(0);
+    expect(byTestId('upgrade-result-access-pending').children.join('')).toBe(
+      t('resultAccessPendingTitle', 'zh-CN')
+    );
+    expect(byTestId('upgrade-result-help').children.join('')).toBe(
+      t('resultAccessPendingBody', 'zh-CN')
+    );
+    expect(byTestId('upgrade-open-console').props.href).toBe('https://manager.example/ext-ctl');
+    expect(byTestId('upgrade-result-reread')).toBeTruthy();
+    expect(onTerminalComplete).toHaveBeenLastCalledWith(false);
+
+    extReady = true;
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(10_000);
+    });
+    expect(byTestId('upgrade-step-result').props['data-complete']).toBe('true');
+    expect(byTestId('upgrade-result-complete')).toBeTruthy();
+    expect(allByTestId('upgrade-result-reread')).toHaveLength(0);
+    expect(onTerminalComplete).toHaveBeenLastCalledWith(true);
+  });
+
+  it('keeps retrying >35s transient outages at the 15s ceiling across initial boot and resumed running workers', async () => {
+    // 1. Initial boot 503s lasting >35s (>5 attempts: 2s + 4s + 8s + 15s + 15s = 44s) recover automatically into preflight.
+    let bootAttempts = 0;
+    const longBootRead = vi.fn<UpgradeWizardRead>(async (resource) => {
+      if (resource === 'installation/upgrade/preflight') return preflightDocument();
+      bootAttempts += 1;
+      if (bootAttempts <= 6) throw new UpgradeWizardError('unavailable', '', 503);
+      return unrecordedStatus();
+    });
+    await act(async () => {
+      renderer = create(<FreshUpgradeFlow read={longBootRead} language="zh-CN" />);
+    });
+    expect(bootAttempts).toBe(1);
+    expect(byTestId('upgrade-boot-failed')).toBeTruthy();
+    for (const ms of [2_000, 4_000, 8_000, 15_000, 15_000]) {
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(ms);
+      });
+    }
+    expect(bootAttempts).toBe(6);
+    expect(byTestId('upgrade-boot-failed')).toBeTruthy();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(15_000);
+    });
+    expect(bootAttempts).toBe(7);
+    expect(byTestId('upgrade-preflight')).toBeTruthy();
+    await act(async () => renderer!.unmount());
+    renderer = undefined;
+
+    // 2. Boot observing execution.running=true immediately arms worker recovery and survives >5 transient 503s (>35s) on Step 3.
+    let workerStatusCalls = 0;
+    const runningWorkerRead = vi.fn<UpgradeWizardRead>(async () => {
+      workerStatusCalls += 1;
+      if (workerStatusCalls === 1) {
+        return statusDocument({
+          stage: 'reconcile',
+          nextAction: 'cpa_import',
+          execution: { ...workerReady, running: true, action: 'cpa-import' },
+        });
+      }
+      if (workerStatusCalls <= 7) {
+        throw new UpgradeWizardError('unavailable', '', 503);
+      }
+      return statusDocument({
+        stage: 'cpa_import',
+        nextAction: 'verify',
+        targetMode: 'managed',
+        execution: workerReady,
+      });
+    });
+    await act(async () => {
+      renderer = create(
+        <FreshUpgradeFlow
+          read={runningWorkerRead}
+          execute={vi.fn(async () => executionDocument({ action: 'cpa-import' }))}
+          language="zh-CN"
+        />
+      );
+    });
+    expect(workerStatusCalls).toBe(2); // 1 boot + 1 initial Step 3 poll (failed 503 #1)
+    expect(allByTestId('upgrade-progress-stalled')).toHaveLength(0);
+    // Survives 5 more 503 reads (36s+ total while workerReadUntilRef stays armed at 2s polls, never stalling or giving up).
+    for (let idx = 0; idx < 5; idx++) {
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(2_000);
+      });
+    }
+    expect(workerStatusCalls).toBe(7);
+    expect(allByTestId('upgrade-progress-stalled')).toHaveLength(0);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2_000);
+    });
+    expect(workerStatusCalls).toBe(8);
+    expect(allByTestId('upgrade-progress-stalled')).toHaveLength(0);
+    expect(byTestId('upgrade-verify-action')).toBeTruthy();
+    await act(async () => renderer!.unmount());
+    renderer = undefined;
+
+    // 3. Even without workerReadUntilRef, Step 3 transient 503s >5 attempts (>44s) continue retrying at 15s ceiling and recover.
+    let idleRecoveryCalls = 0;
+    const idleOutageRead = vi.fn<UpgradeWizardRead>(async (resource) => {
+      if (resource === 'installation/upgrade/preflight') return preflightDocument();
+      idleRecoveryCalls += 1;
+      if (idleRecoveryCalls === 1) return unrecordedStatus();
+      if (idleRecoveryCalls <= 7) throw new UpgradeWizardError('unavailable', '', 503);
+      return statusDocument({
+        stage: 'reconcile',
+        nextAction: 'cpa_import',
+        execution: workerReady,
+      });
+    });
+    await act(async () => {
+      renderer = create(
+        <FreshUpgradeFlow
+          read={idleOutageRead}
+          execute={vi.fn(async () => executionDocument({ action: 'cpa-import' }))}
+          language="zh-CN"
+        />
+      );
+    });
+    await press('upgrade-continue');
+    await acknowledge();
+    await press('upgrade-confirm-continue');
+    expect(idleRecoveryCalls).toBe(2); // boot + first Step 3 failure (schedules 2s)
+    for (const ms of [2_000, 4_000, 8_000, 15_000, 15_000]) {
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(ms);
+      });
+    }
+    expect(idleRecoveryCalls).toBe(7);
+    expect(byTestId('upgrade-progress-stalled')).toBeTruthy();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(15_000);
+    });
+    expect(idleRecoveryCalls).toBe(8);
+    expect(allByTestId('upgrade-progress-stalled')).toHaveLength(0);
+    expect(byTestId('upgrade-execution-actions')).toBeTruthy();
+  });
+
+  it('keeps capped 15s read-only recovery alive past the 120s activation timeout and past the 300s post-cutover access deadline', async () => {
+    vi.stubGlobal('window', {
+      setTimeout,
+      clearTimeout,
+      location: { origin: 'https://manager.example' },
+    });
+    const routing = {
+      configured: true,
+      committed: true,
+      existingPrefixesPreserved: false,
+      controlBasePath: '/control',
+      inferenceBasePath: '/infer',
+      sharedEntry: false,
+      externalBaseUrl: '',
+      suggestedControlBasePath: '',
+      suggestedInferenceBasePath: '',
+    };
+
+    // 1. Activation hitting 503s past 120s preserves onActivation probing without re-posting activate, shows timeout notice, and completes at 135s.
+    const onActivation = vi.fn();
+    const onTerminalComplete = vi.fn();
+    let phase: 'pending' | 'outage' | 'canonical' = 'pending';
+    let readCalls = 0;
+    const activateRead = vi.fn<UpgradeWizardRead>(async () => {
+      readCalls += 1;
+      if (phase === 'outage') {
+        throw new UpgradeWizardError('unavailable', '', 503);
+      }
+      if (phase === 'canonical') {
+        return markCanonicalUpgradeStatus(
+          statusDocument({
+            stage: 'complete',
+            nextAction: 'complete',
+            targetMode: 'managed',
+            routing,
+            accessInfo: {
+              mode: 'migrate_legacy',
+              managementBasePath: '/control',
+              inferenceBasePath: '/infer',
+              protocols: [],
+              ready: true,
+              code: '',
+            },
+            execution: workerReady,
+          })
+        );
+      }
+      return statusDocument({
+        stage: 'complete',
+        nextAction: 'complete',
+        targetMode: 'managed',
+        routing,
+        accessInfo: {
+          mode: 'migrate_legacy',
+          managementBasePath: '/control',
+          inferenceBasePath: '/infer',
+          protocols: [],
+          ready: false,
+          code: 'upgrade_restart_required',
+        },
+        execution: workerReady,
+      });
+    });
+    const activateExec = vi.fn<UpgradeWizardExecute>(async () => {
+      phase = 'outage';
+      throw new UpgradeWizardError('network');
+    });
+    await act(async () => {
+      renderer = create(
+        <FreshUpgradeFlow
+          read={activateRead}
+          execute={activateExec}
+          onActivation={onActivation}
+          onTerminalComplete={onTerminalComplete}
+          language="zh-CN"
+        />
+      );
+    });
+    await press('upgrade-execute-activate');
+    expect(activateExec).toHaveBeenCalledTimes(1);
+    expect(onActivation).toHaveBeenLastCalledWith('/control');
+
+    // Advance across the 120s restart window in 2s steps until the 120s deadline triggers timeout.
+    for (let elapsed = 0; elapsed < 120_000; elapsed += 2_000) {
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(2_000);
+      });
+    }
+    expect(byTestId('upgrade-execution-error')).toBeTruthy();
+    expect(view()).toContain(e('activationTimeout', 'zh-CN'));
+    // Pending cutover probing stays armed (never cleared via onActivation('')) and activate is never re-invoked.
+    expect(onActivation).not.toHaveBeenCalledWith('');
+    expect(activateExec).toHaveBeenCalledTimes(1);
+
+    const callsAtTimeout = readCalls;
+    // Does not fast-poll at 2s; steps cleanly at capped 15s read-only intervals.
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(10_000);
+    });
+    expect(readCalls).toBe(callsAtTimeout);
+
+    phase = 'canonical';
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(5_000);
+    });
+    expect(readCalls).toBe(callsAtTimeout + 1);
+    expect(allByTestId('upgrade-execution-error')).toHaveLength(0);
+    expect(allByTestId('upgrade-progress-stalled')).toHaveLength(0);
+    expect(byTestId('upgrade-result-complete')).toBeTruthy();
+    expect(byTestId('upgrade-open-console')).toBeTruthy();
+    expect(onTerminalComplete).toHaveBeenLastCalledWith(true);
+    await act(async () => renderer!.unmount());
+    renderer = undefined;
+
+    // 2. Post-cutover canonicalConfirmed=true + external_target_unavailable lasting past 300s steps down from 2s to 15s and finishes at 315s.
+    let extReady = false;
+    let extCalls = 0;
+    const onExtTerminalComplete = vi.fn();
+    const longExternalRead = vi.fn<UpgradeWizardRead>(async () => {
+      extCalls += 1;
+      return markCanonicalUpgradeStatus(
+        statusDocument({
+          stage: 'complete',
+          nextAction: 'complete',
+          targetMode: 'external',
+          routing: {
+            configured: true,
+            committed: true,
+            existingPrefixesPreserved: false,
+            controlBasePath: '/ext-ctl',
+            inferenceBasePath: '',
+            sharedEntry: false,
+            externalBaseUrl: 'https://cpa.remote.example',
+            suggestedControlBasePath: '',
+            suggestedInferenceBasePath: '',
+          },
+          accessInfo: {
+            mode: 'connect_external',
+            managementBasePath: '/ext-ctl',
+            inferenceBasePath: '',
+            externalBaseUrl: 'https://cpa.remote.example',
+            protocols: [],
+            ready: extReady,
+            code: extReady ? '' : 'external_target_unavailable',
+          },
+        })
+      );
+    });
+    await act(async () => {
+      renderer = create(
+        <FreshUpgradeFlow
+          read={longExternalRead}
+          onTerminalComplete={onExtTerminalComplete}
+          language="zh-CN"
+        />
+      );
+    });
+    // Advance past 300s (120s fast 2s polls, then 15s slow polls up to 300s total).
+    for (let elapsed = 0; elapsed < 120_000; elapsed += 2_000) {
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(2_000);
+      });
+    }
+    for (let elapsed = 0; elapsed < 180_000; elapsed += 15_000) {
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(15_000);
+      });
+    }
+    expect(byTestId('upgrade-result-access-pending')).toBeTruthy();
+    expect(onExtTerminalComplete).toHaveBeenLastCalledWith(false);
+    const callsAt300s = extCalls;
+    // Verify it stepped down to 15s (does not fire at 10s, fires at 15s -> 315s).
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(10_000);
+    });
+    expect(extCalls).toBe(callsAt300s);
+    extReady = true;
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(5_000);
+    });
+    expect(extCalls).toBe(callsAt300s + 1);
+    expect(byTestId('upgrade-result-complete')).toBeTruthy();
+    expect(byTestId('upgrade-step-result').props['data-complete']).toBe('true');
+    expect(onExtTerminalComplete).toHaveBeenLastCalledWith(true);
   });
 });

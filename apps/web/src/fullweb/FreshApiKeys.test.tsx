@@ -799,7 +799,14 @@ describe('Fresh client key persistence UI', () => {
     expect(view()).toContain(k('usageColumn'));
     renderer.root.findByProps({ 'data-testid': 'key-usage-' + key.id });
     expect(view()).toContain('≥3');
-    expect(view()).toContain(k('usageStatePartial'));
+    expect(view()).not.toContain(k('usageStatePartial'));
+    const partialTrigger = renderer.root.findByProps({ 'data-testid': 'open-key-usage-' + key.id });
+    await act(async () => {
+      partialTrigger.props.onMouseEnter({ currentTarget: null });
+    });
+    expect(
+      readText(renderer.root.findByProps({ 'data-testid': 'key-usage-popover-' + key.id }))
+    ).toContain(k('usageStatePartial'));
     // The last-used instant comes from this key's summary item.
     expect(view()).toContain(String(new Date(lastUsedAtMs).getFullYear()));
     await act(async () => {
@@ -818,8 +825,74 @@ describe('Fresh client key persistence UI', () => {
     });
     renderer.root.findByProps({ 'data-testid': 'key-usage-' + key.id });
     expect(view()).toContain('—');
-    expect(view()).toContain(k('usageStateUnavailable'));
+    expect(view()).not.toContain(k('usageStateUnavailable'));
+    expect(
+      renderer.root.findByProps({ 'data-testid': 'open-key-usage-' + key.id }).props.title
+    ).toBe(k('usageReasonBindingMissing'));
     expect(view()).toContain(k('timeActiveShort'));
+    await act(async () => {
+      renderer.unmount();
+    });
+    const completeZeroKey = {
+      ...key,
+      id: 'e'.repeat(32),
+      requestId: '1'.repeat(32),
+      maskedPreview: 'cpamp_sk_…eeee',
+      name: 'Complete Zero',
+    };
+    const partialZeroKey = {
+      ...key,
+      id: 'f'.repeat(32),
+      requestId: '2'.repeat(32),
+      maskedPreview: 'cpamp_sk_…ffff',
+      name: 'Partial Zero',
+    };
+    const zeroCompareFetch = vi.fn<typeof fetch>().mockResolvedValueOnce(
+      Response.json({
+        keys: [completeZeroKey, partialZeroKey],
+        gatewayPending: false,
+        revocationAvailable: true,
+      })
+    );
+    await mount(zeroCompareFetch, vi.fn(), {
+      fromMs: 1,
+      toMs: 2,
+      coverage: { state: 'partial', reason: 'window_partial' },
+      items: [
+        {
+          keyId: completeZeroKey.id,
+          calls: 0,
+          success: 0,
+          failure: 0,
+          estimatedCostUsd: 0,
+          lastUsedAtMs: null,
+          coverage: { state: 'complete', reason: 'observed' },
+        },
+        {
+          keyId: partialZeroKey.id,
+          calls: 0,
+          success: 0,
+          failure: 0,
+          estimatedCostUsd: 0,
+          lastUsedAtMs: null,
+          coverage: { state: 'partial', reason: 'window_partial' },
+        },
+      ],
+    });
+    const completeZeroCell = renderer.root.findByProps({ 'data-testid': 'key-usage-' + completeZeroKey.id });
+    const partialZeroCell = renderer.root.findByProps({ 'data-testid': 'key-usage-' + partialZeroKey.id });
+    expect(readText(completeZeroCell)).toContain('-');
+    expect(readText(completeZeroCell)).not.toContain('—');
+    expect(readText(partialZeroCell)).toContain('—');
+    expect(readText(partialZeroCell)).not.toContain('-');
+    expect(readText(partialZeroCell)).not.toContain(k('usageStatePartial'));
+    const partialZeroTrigger = renderer.root.findByProps({ 'data-testid': 'open-key-usage-' + partialZeroKey.id });
+    expect(partialZeroTrigger.props.title).toBe(k('usageReasonWindowPartial'));
+    for (const metricSpan of partialZeroTrigger.findAll(
+      (node) => node.type === 'span' && String(node.props.className ?? '').startsWith('key-history-metric ')
+    )) {
+      expect(metricSpan.props.title).toBeUndefined();
+    }
   });
 
   it('renders 6-column table with models breakdown, credential-style 4-metric usage, liveness time, and 1x4 card tiles', async () => {
@@ -988,7 +1061,14 @@ describe('Fresh client key persistence UI', () => {
     }));
     await mount(fetchMock, vi.fn(), new Response('failed', { status: 503 }));
     expect(view()).toContain(key.id);
-    expect(view()).toContain(k('usageStateUnknown'));
+    const usageCellText = readText(
+      renderer.root.findByProps({ 'data-testid': 'key-usage-' + key.id })
+    );
+    expect(usageCellText).not.toContain(k('usageStateUnknown'));
+    expect(usageCellText).toContain('—');
+    expect(
+      renderer.root.findByProps({ 'data-testid': 'open-key-usage-' + key.id }).props.title
+    ).toBe(k('usageStateUnknown'));
     expect(
       renderer.root.findAllByProps({ className: 'key-state-pill is-unavailable' })
     ).toHaveLength(0);
@@ -5285,8 +5365,11 @@ describe('Fresh client key persistence UI', () => {
     const initialUsageText = readText(
       renderer.root.findByProps({ 'data-testid': 'key-usage-' + adoptedKey.id })
     );
-    expect(initialUsageText).toContain(k('usageStateUnknown'));
+    expect(initialUsageText).not.toContain(k('usageStateUnknown'));
     expect(initialUsageText).toContain('—');
+    expect(
+      renderer.root.findByProps({ 'data-testid': 'open-key-usage-' + adoptedKey.id }).props.title
+    ).toBe(k('usageReasonCollectionStarting'));
 
     // First retry at 800ms transitions from collection_starting to projection_catching_up.
     await act(async () => {
@@ -5295,7 +5378,10 @@ describe('Fresh client key persistence UI', () => {
     expect(summaryCalls).toBe(2);
     expect(
       readText(renderer.root.findByProps({ 'data-testid': 'key-usage-' + adoptedKey.id }))
-    ).toContain(k('usageStateUnknown'));
+    ).toContain('—');
+    expect(
+      renderer.root.findByProps({ 'data-testid': 'open-key-usage-' + adoptedKey.id }).props.title
+    ).toBe(k('usageReasonProjectionCatchingUp'));
 
     // Second retry at 1500ms settles to complete/observed with unproven pill removed.
     await act(async () => {
