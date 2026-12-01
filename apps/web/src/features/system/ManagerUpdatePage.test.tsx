@@ -728,11 +728,12 @@ describe('ManagerUpdatePage', () => {
     expect(neverCheckedContent).toContain('manager_updates.not_checked');
     expect(neverCheckedContent).not.toContain('manager_updates.up_to_date');
   });
-  it('explains unknown running version cleanly without blaming network when backend reports unknown running version', async () => {
+  it('explains unknown running version cleanly without blaming network or stale warning when backend reports unknown running version', async () => {
     mocks.updates.status = {
       ...mocks.updates.status!,
       current_version: 'dev',
       state: 'unknown_version',
+      stale: true,
       target: undefined,
       last_success_at: '0001-01-01T00:00:00Z',
       last_error: 'unknown running version',
@@ -741,6 +742,9 @@ describe('ManagerUpdatePage', () => {
     const content = text(renderer!.root);
     expect(content).toContain('manager_updates.badge_dev');
     expect(content).toContain('manager_updates.unknown_version_hint');
+    expect(content).not.toContain('manager_updates.stale');
+    expect(content).not.toContain('manager_updates.badge_attention');
+    expect(content).not.toContain('manager_updates.control_summary_check_attention');
     expect(content).not.toContain('manager_updates.check_failed_no_cache');
     expect(content).not.toContain('manager_updates.check_failed_network_hint');
   });

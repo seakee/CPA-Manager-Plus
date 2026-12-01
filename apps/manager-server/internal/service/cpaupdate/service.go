@@ -363,6 +363,7 @@ func (s *Service) project(ctx context.Context) (Status, error) {
 	current, err := parseStableVersion(artifact.Version)
 	if err != nil {
 		status.State = StateUnknownVersion
+		status.Stale = false
 		return status, nil
 	}
 	if s.state.TargetVersion == "" {
