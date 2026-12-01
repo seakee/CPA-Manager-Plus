@@ -81,6 +81,7 @@ func TestRealIngressInitialRoutingAuthenticationCutoverAndRestart(t *testing.T) 
 		t.Fatal(e)
 	}
 	var failCurrentRead atomic.Bool
+	var bootstrapUIMode atomic.Int32
 	current := func(ctx context.Context) (bootstrap.FreshOperation, error) {
 		if failCurrentRead.Load() {
 			return bootstrap.FreshOperation{}, errors.New("simulated Fresh store read failure")
@@ -136,8 +137,25 @@ func TestRealIngressInitialRoutingAuthenticationCutoverAndRestart(t *testing.T) 
 				http.NotFound(w, r)
 				return
 			}
+			type authorityReply struct {
+				freshrouting.State
+				BootstrapUI *bool `json:"bootstrapUI,omitempty"`
+			}
+			reply := authorityReply{State: freshrouting.StateFor(op)}
+			if !op.Routing.Committed {
+				switch bootstrapUIMode.Load() {
+				case 0:
+					available := fixed.Shell != nil
+					reply.BootstrapUI = &available
+				case 1:
+					available := false
+					reply.BootstrapUI = &available
+				case 2:
+					// Leave BootstrapUI nil to verify Ingress fail-closed behavior.
+				}
+			}
 			w.Header().Set("Content-Type", "application/json")
-			_ = json.NewEncoder(w).Encode(freshrouting.StateFor(op))
+			_ = json.NewEncoder(w).Encode(reply)
 			return
 		}
 		op, e := current(r.Context())
@@ -283,6 +301,15 @@ func TestRealIngressInitialRoutingAuthenticationCutoverAndRestart(t *testing.T) 
 	if code, header := rawRequest("GET", "/console", "text/html"); code != http.StatusSeeOther || header.Get("Location") != bootstrap.FixedBootstrapUIPath {
 		t.Fatalf("prepared uncommitted browser /console = %d Location=%q", code, header.Get("Location"))
 	}
+	bootstrapUIMode.Store(1)
+	if code, header := rawRequest("GET", "/console", "text/html"); code != http.StatusServiceUnavailable || header.Get("Location") != "" {
+		t.Fatalf("prepared uncommitted bootstrapUI=false browser /console = %d Location=%q", code, header.Get("Location"))
+	}
+	bootstrapUIMode.Store(2)
+	if code, header := rawRequest("GET", "/console", "text/html"); code != http.StatusServiceUnavailable || header.Get("Location") != "" {
+		t.Fatalf("prepared uncommitted missing-bootstrapUI browser /console = %d Location=%q", code, header.Get("Location"))
+	}
+	bootstrapUIMode.Store(0)
 	// Simulate durable SQLite commit succeeding while the post-commit
 	// Committed=true projection publish to Ingress fails: Bootstrap UI retires
 	// immediately to 404, so Ingress must consult Manager's durable authority
