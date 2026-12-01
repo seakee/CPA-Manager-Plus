@@ -1894,6 +1894,7 @@ target_identity() {
   [ -z "$target_env_data_dir" ] || [ "$target_env_data_dir" = /data ] || fail 'Target USAGE_DATA_DIR env was modified'
   target_db_path="$(env_value "$ref" USAGE_DB_PATH)"
   [ -z "$target_db_path" ] || [ "$target_db_path" = /data/usage.sqlite ] || fail 'Target USAGE_DB_PATH env was modified'
+  target_key_path="$(env_value "$ref" CPA_MANAGER_DATA_KEY_PATH)"
   [ -z "$target_key_path" ] || [ "$target_key_path" = /data/data.key ] || fail 'Target CPA_MANAGER_DATA_KEY_PATH env was modified'
   target_runtime_dir="$(env_value "$ref" CPAMP_RUNTIME_DATA_DIR)"
   if [ "$target_topology" = single-bind-data ]; then
