@@ -73,6 +73,7 @@ export type MetricSummaryCardProps = {
   value: string;
   valueTitle?: string;
   meta: string;
+  metaTitle?: string;
   tone?: MetricSummaryCardTone;
   variant?: 'primary' | 'secondary';
   density?: MetricSummaryDensity;
@@ -128,6 +129,7 @@ export function MetricSummaryCard({
   value,
   valueTitle,
   meta,
+  metaTitle,
   tone,
   variant = 'primary',
   density = 'default',
@@ -185,7 +187,7 @@ export function MetricSummaryCard({
           ) : null}
         </span>
         {!isCompact ? (
-          <span data-metric-summary-meta="true" className={styles.meta} title={meta}>
+          <span data-metric-summary-meta="true" className={styles.meta} title={metaTitle ?? meta}>
             {meta}
           </span>
         ) : null}

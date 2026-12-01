@@ -393,12 +393,12 @@ export function usageReasonText(reason: string): string {
   }
 }
 
-// A count is only printed as an exact number when the window is complete.
-// Partial windows are lower bounds; unproven windows print nothing.
+// Prints observed counts for complete and partial windows; unproven zeroes under
+// partial coverage and unknown/unavailable windows print an em-dash.
 export function usageCountText(value: number | null | undefined, state: UsageState): string {
   if (state === 'unknown' || state === 'unavailable' || value === null || value === undefined)
     return '—';
-  if (state === 'partial') return value === 0 ? '—' : `≥${value.toLocaleString()}`;
+  if (state === 'partial' && value === 0) return '—';
   return value.toLocaleString();
 }
 
@@ -437,23 +437,7 @@ export function usageCompactNumberText(
   )
     return '—';
   if (state === 'partial' && value <= 0) return '—';
-  const prefix = state === 'partial' && value > 0 ? '≥' : '';
-  return `${prefix}${formatBoundedCompactMagnitude(Math.max(0, value))}`;
-}
-
-function floorToDecimals(value: number, decimals: number): number {
-  const scale = 10 ** decimals;
-  // Relative epsilon avoids mis-flooring exact binary-float representations (e.g. 0.29 * 100 = 28.999999999999996)
-  // while never bumping real lower-bound values like 0.019999 up to 0.02.
-  return Math.floor(value * scale * (1 + 1e-12)) / scale;
-}
-
-function formatSubCentUsdFloor(safe: number): string | null {
-  const floored = floorToDecimals(safe, 6);
-  if (floored < 1e-6) {
-    return null;
-  }
-  return floored.toFixed(6).replace(/0+$/, '');
+  return formatBoundedCompactMagnitude(Math.max(0, value));
 }
 
 export function usageCompactUsdText(
@@ -474,20 +458,7 @@ export function usageCompactUsdText(
     return '—';
   }
   if (safe > 0 && safe < 0.01) {
-    // Under partial coverage, observed cost is a strict lower bound (> $0),
-    // never a proven upper bound (< $0.01).
-    return state === 'partial' ? '>$0.00' : '<$0.01';
-  }
-  if (state === 'partial') {
-    if (safe < 1_000) {
-      return `≥$${floorToDecimals(safe, 2).toFixed(2)}`;
-    }
-    const unitIndex = COMPACT_NUMBER_UNITS.findIndex((item) => safe >= item.threshold);
-    if (unitIndex < 0) {
-      return `≥$${floorToDecimals(safe, 2).toFixed(2)}`;
-    }
-    const unit = COMPACT_NUMBER_UNITS[unitIndex]!;
-    return `≥$${floorToDecimals(safe / unit.threshold, 2).toFixed(2)}${unit.suffix}`;
+    return '<$0.01';
   }
   const rounded = Number(safe.toFixed(2));
   if (rounded < 1_000) {
@@ -504,6 +475,27 @@ export function usageCompactUsdText(
     return `$${(safe / nextUnit.threshold).toFixed(2)}${nextUnit.suffix}`;
   }
   return `$${formatted}${unit.suffix}`;
+}
+
+function expandUnsignedDecimal(safe: number): string {
+  const raw = safe.toString();
+  if (!raw.includes('e') && !raw.includes('E')) {
+    return raw;
+  }
+  const [mantissa = '0', expStr = '0'] = raw.toLowerCase().split('e');
+  const exp = Number(expStr);
+  const dotIndex = mantissa.indexOf('.');
+  const intPart = dotIndex >= 0 ? mantissa.slice(0, dotIndex) : mantissa;
+  const fracPart = dotIndex >= 0 ? mantissa.slice(dotIndex + 1) : '';
+  const digits = `${intPart}${fracPart}`;
+  const decimalPos = intPart.length + exp;
+  if (decimalPos <= 0) {
+    return `0.${'0'.repeat(-decimalPos)}${digits}`;
+  }
+  if (decimalPos >= digits.length) {
+    return `${digits}${'0'.repeat(decimalPos - digits.length)}`;
+  }
+  return `${digits.slice(0, decimalPos)}.${digits.slice(decimalPos)}`;
 }
 
 export function usageExactUsdText(
@@ -523,25 +515,15 @@ export function usageExactUsdText(
   if (safe === 0) {
     return state === 'partial' ? '—' : '$0.00';
   }
-  if (state === 'partial') {
-    if (safe < 0.01) {
-      const subCent = formatSubCentUsdFloor(safe);
-      return subCent ? `≥$${subCent}` : '>$0.00';
-    }
-    const floored = floorToDecimals(safe, 6);
-    return `≥$${floored.toLocaleString('en-US', {
-      minimumFractionDigits: 2,
-      maximumFractionDigits: 6,
-    })}`;
-  }
+  const expanded = expandUnsignedDecimal(safe);
   if (safe < 0.01) {
-    const subCent = formatSubCentUsdFloor(safe);
-    return subCent ? `$${subCent}` : '<$0.01';
+    return `$${expanded.replace(/(\.\d*?[1-9])0+$/, '$1')}`;
   }
-  return `$${safe.toLocaleString('en-US', {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 6,
-  })}`;
+  const [rawInt = '0', rawFrac = ''] = expanded.split('.');
+  const groupedInt = rawInt.replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+  const trimmedFrac = rawFrac.replace(/0+$/, '');
+  const paddedFrac = trimmedFrac.length >= 2 ? trimmedFrac : trimmedFrac.padEnd(2, '0');
+  return `$${groupedInt}.${paddedFrac}`;
 }
 
 // Timestamps in the workspace follow the selected UI language, like the detail
