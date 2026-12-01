@@ -332,6 +332,7 @@ func TestChildEnvironmentBuilders(t *testing.T) {
 		"PATH":                      "/usr/local/bin:/usr/bin:/bin",
 		"TZ":                        "UTC",
 		"CPAMP_RUNTIME_TOKEN":       strings.Repeat("a", 64),
+		"CPAMP_STORAGE_ID":          "cpamp-storage-0123456789abcdef0123456789abcdef",
 		"CPAMP_PUBLIC_ORIGIN":       "https://cpamp.example.com",
 		"EXAMPLE_PASSTHROUGH":       "1",
 		"HTTP_ADDR":                 "0.0.0.0:9999",
@@ -340,7 +341,6 @@ func TestChildEnvironmentBuilders(t *testing.T) {
 		"CPAMP_INGRESS_CONTROL_URL": "http://127.0.0.1:29999",
 		"CPAMP_INGRESS_PUBLIC_URL":  "http://127.0.0.1:39999",
 	}
-
 	supEnv := parseEnvironMap(BuildSupervisorChildEnv(prepared, containerEnv))
 	if supEnv["CPAMP_RUNTIME_TOKEN"] != prepared.RuntimeToken {
 		t.Fatalf("supervisor missing CPAMP_RUNTIME_TOKEN")
@@ -351,10 +351,16 @@ func TestChildEnvironmentBuilders(t *testing.T) {
 	if _, leaked := supEnv["CPAMP_INGRESS_PUBLIC_URL"]; leaked {
 		t.Fatalf("supervisor leaked CPAMP_INGRESS_PUBLIC_URL")
 	}
+	if _, leaked := supEnv["CPAMP_STORAGE_ID"]; leaked {
+		t.Fatalf("supervisor leaked CPAMP_STORAGE_ID")
+	}
 
 	mgrEnv := parseEnvironMap(BuildManagerChildEnv(prepared, containerEnv))
 	if _, leaked := mgrEnv["CPAMP_RUNTIME_TOKEN"]; leaked {
 		t.Fatalf("manager must never receive CPAMP_RUNTIME_TOKEN")
+	}
+	if _, leaked := mgrEnv["CPAMP_STORAGE_ID"]; leaked {
+		t.Fatalf("manager must never receive CPAMP_STORAGE_ID")
 	}
 	if mgrEnv["HTTP_ADDR"] != "127.0.0.1:18319" ||
 		mgrEnv["CPAMP_RUNTIME_URL"] != "http://127.0.0.1:9081" ||
@@ -380,6 +386,9 @@ func TestChildEnvironmentBuilders(t *testing.T) {
 	}
 	if _, leaked := ingEnv["CPAMP_INGRESS_PUBLIC_URL"]; leaked {
 		t.Fatalf("ingress leaked CPAMP_INGRESS_PUBLIC_URL")
+	}
+	if _, leaked := ingEnv["CPAMP_STORAGE_ID"]; leaked {
+		t.Fatalf("ingress leaked CPAMP_STORAGE_ID")
 	}
 	if ingEnv["CPAMP_INGRESS_ADDR"] != "0.0.0.0:18317" ||
 		ingEnv["CPAMP_MANAGER_URL"] != "http://127.0.0.1:18319" ||

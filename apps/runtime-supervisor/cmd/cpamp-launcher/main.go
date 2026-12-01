@@ -17,7 +17,7 @@ import (
 	"time"
 )
 
-// launcherRuntimeHooks holds optional overrides strictly injected from TestMain
+// launcherRuntimeHooks holds optional overrides strictly supplied by TestMain
 // for unprivileged cross-platform subprocess tests; zero-value in production.
 type launcherRuntimeHooks struct {
 	allowNonLinux            bool
@@ -40,6 +40,17 @@ func main() {
 
 func printLauncherUsage() {
 	fmt.Fprintln(os.Stdout, "Usage: cpamp-launcher [--mode=docker|native] [--home=<dir>]")
+	fmt.Fprintln(os.Stdout, "       cpamp-launcher storage-check [--data-dir <dir>] [--require-empty] [--expect-storage-id <id>] [--init-storage-id] [--json]")
+}
+
+func checkLauncherExecutionPrivilege(hooks launcherRuntimeHooks) error {
+	if runtime.GOOS != "linux" && !hooks.allowNonLinux {
+		return errors.New("cpamp-launcher is only supported on linux")
+	}
+	if os.Geteuid() != RootUID && !hooks.allowNonRoot {
+		return fmt.Errorf("cpamp-launcher must run as root (euid 0, got %d)", os.Geteuid())
+	}
+	return nil
 }
 
 func runLauncherEntrypoint(args []string, environ []string, hooks launcherRuntimeHooks) error {
@@ -50,6 +61,10 @@ func runLauncherEntrypoint(args []string, environ []string, hooks launcherRuntim
 	if len(args) > 1 {
 		cliArgs = args[1:]
 	}
+	if len(cliArgs) > 0 && cliArgs[0] == "storage-check" {
+		return runStorageCheckCommand(cliArgs[1:], hooks, os.Stdout, os.Stderr)
+	}
+
 	opts, err := ParseLauncherCLIArgs(cliArgs, getenv)
 	if err != nil {
 		return err
@@ -58,11 +73,8 @@ func runLauncherEntrypoint(args []string, environ []string, hooks launcherRuntim
 		printLauncherUsage()
 		return nil
 	}
-	if runtime.GOOS != "linux" && !hooks.allowNonLinux {
-		return errors.New("cpamp-launcher is only supported on linux")
-	}
-	if os.Geteuid() != RootUID && !hooks.allowNonRoot {
-		return fmt.Errorf("cpamp-launcher must run as root (euid 0, got %d)", os.Geteuid())
+	if err := checkLauncherExecutionPrivilege(hooks); err != nil {
+		return err
 	}
 
 	if opts.Mode == LauncherModeNative {
@@ -94,9 +106,11 @@ func runDockerLauncher(opts LauncherCLIOptions, args []string, environ []string,
 	runtimeRoot := SelectRuntimeRoot(mountinfo)
 	tokenFile := envOrDefaultFromMap(envMap, "CPAMP_RUNTIME_TOKEN_FILE", DefaultRuntimeTokenFile)
 	layout := ResolveRuntimeLayout(DefaultDataDir, runtimeRoot, tokenFile)
+	if _, err := verifyStorageID(layout.DataDir, envMap["CPAMP_STORAGE_ID"], DefaultSystem()); err != nil {
+		return err
+	}
 
 	store := NewSlotStoreWithOwner(layout.CPAMPRoot, layout.SlotsDir, layout.SlotStatePath, baseInfo.BaseEpoch, expectedUID, checkRootGID)
-
 	plan, err := ArbitrateColdStart(ColdStartArbitrationInput{
 		Base:        baseInfo,
 		Store:       store,

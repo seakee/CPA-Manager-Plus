@@ -92,6 +92,8 @@ const triggersFrontend = (filePath) =>
   // The Docker upgrade host script, its synthetic `node:test` suite, and the
   // Upgrade Docker harness `node:test` suite run in the Frontend job.
   filePath === 'bin/upgrade-cpamp-v2.sh' ||
+  filePath === 'bin/cpamp-docker-storage.sh' ||
+  filePath === 'docker-compose.bind.yml' ||
   startsWithPath(filePath, 'bin/upgrade') ||
   filePath === 'bin/ci/upgrade-docker.mjs' ||
   filePath === 'bin/ci/upgrade-docker.test.mjs' ||
@@ -187,8 +189,8 @@ const triggersRuntimeLifecycle = (filePath) =>
   filePath === 'bin/ci/validate-runtime12-compose.mjs' ||
   filePath === 'Dockerfile' ||
   filePath === 'docker-compose.yml' ||
+  filePath === 'docker-compose.bind.yml' ||
   filePath === 'docker-compose.manager.yml';
-
 const triggersNativeControl = (filePath) =>
   startsWithPath(filePath, 'bin/native') ||
   filePath === 'bin/release/package-native.sh' ||
@@ -222,6 +224,7 @@ const triggersDocker = (filePath) =>
   filePath === 'bin/ci/validate-runtime12-compose.mjs' ||
   filePath === 'Dockerfile' ||
   filePath === 'docker-compose.yml' ||
+  filePath === 'docker-compose.bind.yml' ||
   filePath === 'docker-compose.manager.yml' ||
   filePath === '.dockerignore' ||
   filePath === 'package.json' ||

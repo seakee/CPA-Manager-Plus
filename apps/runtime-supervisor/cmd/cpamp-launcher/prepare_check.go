@@ -47,7 +47,10 @@ type PIDHandle interface {
 // checkPreparationState validates existing paths before any volume mutation.
 // Missing paths are left for preparation to create; existing untrusted paths
 // are never repaired. Check parents before children to avoid following links.
-func checkPreparationState(layout RuntimeLayout, explicitToken string, sys System) error {
+func checkPreparationState(layout RuntimeLayout, explicitToken, expectedStorageID string, sys System) error {
+	if _, err := verifyStorageID(layout.DataDir, expectedStorageID, sys); err != nil {
+		return err
+	}
 	if _, err := checkDataDirectory(layout.DataDir, sys); err != nil {
 		return err
 	}
@@ -55,6 +58,9 @@ func checkPreparationState(layout RuntimeLayout, explicitToken string, sys Syste
 		if _, err := checkRootOwnedDirectory(dir, sys); err != nil {
 			return err
 		}
+	}
+	if _, err := checkRootOwnedDirectory(layout.TokenDir, sys); err != nil {
+		return err
 	}
 	for _, dir := range layout.GatewayDirs() {
 		if _, err := checkRealGatewayDirectory(dir, sys); err != nil {
@@ -104,7 +110,7 @@ func requireRootOwnedDirectory(dir string, sys System) error {
 		return fmt.Errorf("Supervisor persisted directory is not a trusted directory: %s", dir)
 	}
 	if stat.UID != RootUID {
-		return fmt.Errorf("Supervisor persisted directory owner is not root: %s (uid %d)", dir, stat.UID)
+		return fmt.Errorf("Supervisor persisted directory owner is not root: %s (uid %d); do not pre-create subdirectories inside /data on the host as a non-root user—let cpamp-launcher initialize /data from a clean directory", dir, stat.UID)
 	}
 	return nil
 }

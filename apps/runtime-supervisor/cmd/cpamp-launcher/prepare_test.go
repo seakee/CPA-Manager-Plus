@@ -62,6 +62,14 @@ type fakeSystem struct {
 	mountIDErr    error
 	readFileErr   map[string]error
 	readDirHook   func(string)
+	dataMagic         int64
+	ignoreChown       bool
+	ignoreChmod       bool
+	ignoreChmodSticky bool
+	chownErrHook      func(cleaned string, uid, gid int) error
+	chmodErrHook      func(cleaned string, perm fs.FileMode) error
+	renameErr         error
+	flockErr          error
 	opHook        func(op, path string)
 }
 
@@ -256,6 +264,11 @@ func (f *fakeSystem) Mkdir(virtualPath string, perm fs.FileMode) error {
 func (f *fakeSystem) Chmod(virtualPath string, perm fs.FileMode) error {
 	cleaned := f.cleanPath(virtualPath)
 	f.runOpHook("chmod", cleaned)
+	if f.chmodErrHook != nil {
+		if err := f.chmodErrHook(cleaned, perm); err != nil {
+			return err
+		}
+	}
 	info, err := os.Lstat(f.hostPath(cleaned))
 	if err != nil {
 		return err
@@ -264,9 +277,15 @@ func (f *fakeSystem) Chmod(virtualPath string, perm fs.FileMode) error {
 		return fmt.Errorf("Gateway state path is not a real directory: %s", cleaned)
 	}
 	normPerm := NormalizeUnixPerm(perm)
-	m := f.meta[cleaned]
-	m.perm = normPerm
-	f.meta[cleaned] = m
+	if !f.ignoreChmod {
+		m := f.meta[cleaned]
+		if f.ignoreChmodSticky {
+			m.perm = normPerm &^ 0o1000
+		} else {
+			m.perm = normPerm
+		}
+		f.meta[cleaned] = m
+	}
 	f.chmodCalls = append(f.chmodCalls, modeRecord{Path: cleaned, Perm: normPerm})
 	f.noteMutation()
 	return nil
@@ -275,13 +294,20 @@ func (f *fakeSystem) Chmod(virtualPath string, perm fs.FileMode) error {
 func (f *fakeSystem) Chown(virtualPath string, uid, gid int) error {
 	cleaned := f.cleanPath(virtualPath)
 	f.runOpHook("chown", cleaned)
+	if f.chownErrHook != nil {
+		if err := f.chownErrHook(cleaned, uid, gid); err != nil {
+			return err
+		}
+	}
 	if _, err := os.Lstat(f.hostPath(cleaned)); err != nil {
 		return err
 	}
-	m := f.meta[cleaned]
-	m.uid = uid
-	m.gid = gid
-	f.meta[cleaned] = m
+	if !f.ignoreChown {
+		m := f.meta[cleaned]
+		m.uid = uid
+		m.gid = gid
+		f.meta[cleaned] = m
+	}
 	f.chownCalls = append(f.chownCalls, ownershipRecord{Path: cleaned, UID: uid, GID: gid})
 	f.noteMutation()
 	return nil
@@ -293,10 +319,12 @@ func (f *fakeSystem) Lchown(virtualPath string, uid, gid int) error {
 	if _, err := os.Lstat(f.hostPath(cleaned)); err != nil {
 		return err
 	}
-	m := f.meta[cleaned]
-	m.uid = uid
-	m.gid = gid
-	f.meta[cleaned] = m
+	if !f.ignoreChown {
+		m := f.meta[cleaned]
+		m.uid = uid
+		m.gid = gid
+		f.meta[cleaned] = m
+	}
 	f.lchownCalls = append(f.lchownCalls, ownershipRecord{Path: cleaned, UID: uid, GID: gid})
 	f.noteMutation()
 	return nil
@@ -380,6 +408,9 @@ func (f *fakeSystem) StatfsType(virtualPath string) (int64, error) {
 	if cleaned == DefaultProcPath {
 		return f.procfsMagic, nil
 	}
+	if f.dataMagic != 0 {
+		return f.dataMagic, nil
+	}
 	return 0xef53, nil
 }
 
@@ -396,6 +427,32 @@ func (f *fakeSystem) MountID(virtualPath string) (int, error) {
 		return f.procMountID, nil
 	}
 	return 1, nil
+}
+func (f *fakeSystem) Rename(oldpath, newpath string) error {
+	cleanOld := f.cleanPath(oldpath)
+	cleanNew := f.cleanPath(newpath)
+	f.runOpHook("rename", cleanNew)
+	if f.renameErr != nil {
+		return f.renameErr
+	}
+	if err := os.Rename(f.hostPath(cleanOld), f.hostPath(cleanNew)); err != nil {
+		return err
+	}
+	if m, ok := f.meta[cleanOld]; ok {
+		f.meta[cleanNew] = m
+		delete(f.meta, cleanOld)
+	}
+	f.noteMutation()
+	return nil
+}
+
+func (f *fakeSystem) FlockCheck(virtualPath string) error {
+	cleaned := f.cleanPath(virtualPath)
+	f.runOpHook("flock", cleaned)
+	if f.flockErr != nil {
+		return f.flockErr
+	}
+	return (osSystem{}).FlockCheck(f.hostPath(cleaned))
 }
 func (f *fakeSystem) assertNode(t *testing.T, virtualPath string, wantUID, wantGID int, wantPerm fs.FileMode, wantDir bool) {
 	t.Helper()
@@ -1549,6 +1606,166 @@ func TestPrepareCustomPrefixAndStrictBootstrapValidation(t *testing.T) {
 			if _, err := acceptsHistoricalBootstrap("official-cpa-v8-bootstrap:"+strings.Repeat("0", 64), targetPath, osSystem{}); err == nil || !strings.Contains(err.Error(), "invalid or untrusted seed lineage") {
 				t.Fatalf("non-root osSystem lineage = %v; want refusal", err)
 			}
+		}
+	})
+}
+
+func TestPrepareReadBackVerificationAndStorageID(t *testing.T) {
+	t.Run("fails when chown silently does not persist ownership", func(t *testing.T) {
+		sys := newFakeSystem(t)
+		sys.mustSeedDir(t, "/data", 1000, 1000, 0o0755)
+		sys.dataMagic = fsMagicSMB2
+		sys.ignoreChown = true
+
+		_, err := prepare(PrepareConfig{}, sys)
+		if err == nil || !strings.Contains(err.Error(), "filesystem did not persist POSIX ownership/mode") || !strings.Contains(err.Error(), "SMB2/SMB3") {
+			t.Fatalf("expected non-POSIX read-back mismatch diagnostic, got: %v", err)
+		}
+	})
+
+	t.Run("fails when chmod drops sticky bit on /data", func(t *testing.T) {
+		sys := newFakeSystem(t)
+		sys.ignoreChmodSticky = true
+
+		_, err := prepare(PrepareConfig{}, sys)
+		if err == nil || !strings.Contains(err.Error(), "filesystem did not persist POSIX ownership/mode") || !strings.Contains(err.Error(), "01771") {
+			t.Fatalf("expected sticky-bit read-back mismatch diagnostic, got: %v", err)
+		}
+	})
+
+	t.Run("surfaces NFS root-squash diagnostic on chown EPERM", func(t *testing.T) {
+		sys := newFakeSystem(t)
+		sys.dataMagic = fsMagicNFS
+		sys.chownErrHook = func(cleaned string, uid, gid int) error {
+			if cleaned == "/data" {
+				return syscall.EPERM
+			}
+			return nil
+		}
+
+		_, err := prepare(PrepareConfig{}, sys)
+		if err == nil || !strings.Contains(err.Error(), "NFS") || !strings.Contains(err.Error(), "no_root_squash") {
+			t.Fatalf("expected NFS diagnostic, got: %v", err)
+		}
+	})
+
+	t.Run("surfaces SELinux hint on EACCES", func(t *testing.T) {
+		sys := newFakeSystem(t)
+		sys.chownErrHook = func(cleaned string, uid, gid int) error {
+			if cleaned == "/data" {
+				return syscall.EACCES
+			}
+			return nil
+		}
+
+		_, err := prepare(PrepareConfig{}, sys)
+		if err == nil || !strings.Contains(err.Error(), "SELinux") {
+			t.Fatalf("expected SELinux hint, got: %v", err)
+		}
+	})
+
+	t.Run("rejects pre-created non-root token directory without mutation", func(t *testing.T) {
+		sys := newFakeSystem(t)
+		sys.mustSeedDir(t, "/data", RootUID, ManagerGID, DataDirMode)
+		sys.mustSeedDir(t, "/data/runtime-secret", 1000, 1000, 0o0750)
+		before := sys.mutations
+
+		_, err := prepare(PrepareConfig{}, sys)
+		if err == nil || !strings.Contains(err.Error(), "Supervisor persisted directory owner is not root: /data/runtime-secret (uid 1000)") {
+			t.Fatalf("expected pre-created token dir refusal, got: %v", err)
+		}
+		if sys.mutations != before {
+			t.Fatalf("expected zero mutations on refusal, got %d", sys.mutations-before)
+		}
+	})
+
+	t.Run("CPAMP_STORAGE_ID verification succeeds when matching and fails closed before mutation otherwise", func(t *testing.T) {
+		const validID = "cpamp-storage-0123456789abcdef0123456789abcdef"
+
+		sys := newFakeSystem(t)
+		sys.mustSeedDir(t, "/data", RootUID, ManagerGID, DataDirMode)
+		sys.mustSeedFile(t, "/data/.cpamp-storage-id", []byte(validID+"\n"), RootUID, RootGID, 0o0644)
+
+		got, err := prepare(PrepareConfig{ExpectedStorageID: validID}, sys)
+		if err != nil {
+			t.Fatalf("expected matching storage ID prepare to succeed, got: %v", err)
+		}
+		if got.ExpectedStorageID != validID {
+			t.Fatalf("ExpectedStorageID=%q, want %q", got.ExpectedStorageID, validID)
+		}
+
+		// Also allow mode 0600 owned by 0:0.
+		sys.mustSeedFile(t, "/data/.cpamp-storage-id", []byte(validID), RootUID, RootGID, 0o0600)
+		if _, err := prepare(PrepareConfig{ExpectedStorageID: validID}, sys); err != nil {
+			t.Fatalf("expected 0600 storage ID file to succeed, got: %v", err)
+		}
+
+		// Missing .cpamp-storage-id while ExpectedStorageID is set must fail without mutating.
+		sysMissing := newFakeSystem(t)
+		sysMissing.mustSeedDir(t, "/data", RootUID, ManagerGID, DataDirMode)
+		before := sysMissing.mutations
+		if _, err := prepare(PrepareConfig{ExpectedStorageID: validID}, sysMissing); err == nil || !strings.Contains(err.Error(), "does not exist") {
+			t.Fatalf("expected missing .cpamp-storage-id refusal, got: %v", err)
+		}
+		if sysMissing.mutations != before {
+			t.Fatalf("expected zero mutations on missing storage ID, got %d", sysMissing.mutations-before)
+		}
+
+		// Mismatched ID must fail without mutating.
+		sys.mustSeedFile(t, "/data/.cpamp-storage-id", []byte("cpamp-storage-ffffffffffffffffffffffffffffffff\n"), RootUID, RootGID, 0o0644)
+		before = sys.mutations
+		if _, err := prepare(PrepareConfig{ExpectedStorageID: validID}, sys); err == nil || !strings.Contains(err.Error(), "storage identity mismatch") {
+			t.Fatalf("expected storage ID mismatch refusal, got: %v", err)
+		}
+		if sys.mutations != before {
+			t.Fatalf("expected zero mutations on storage ID mismatch, got %d", sys.mutations-before)
+		}
+
+		// Symlinked .cpamp-storage-id must fail.
+		sys.mustSeedFile(t, "/data/other-id", []byte(validID+"\n"), RootUID, RootGID, 0o0644)
+		sys.mustSeedSymlink(t, "/data/other-id", "/data/.cpamp-storage-id", RootUID, RootGID)
+		if _, err := prepare(PrepareConfig{ExpectedStorageID: validID}, sys); err == nil || !strings.Contains(err.Error(), "not a regular file") {
+			t.Fatalf("expected symlink storage ID refusal, got: %v", err)
+		}
+
+		// Untrusted owner or mode must fail.
+		_ = sys.Remove("/data/.cpamp-storage-id")
+		sys.mustSeedFile(t, "/data/.cpamp-storage-id", []byte(validID+"\n"), 1000, RootGID, 0o0644)
+		if _, err := prepare(PrepareConfig{ExpectedStorageID: validID}, sys); err == nil || !strings.Contains(err.Error(), "untrusted owner") {
+			t.Fatalf("expected non-root storage ID refusal, got: %v", err)
+		}
+		sys.mustSeedFile(t, "/data/.cpamp-storage-id", []byte(validID+"\n"), RootUID, RootGID, 0o0666)
+		if _, err := prepare(PrepareConfig{ExpectedStorageID: validID}, sys); err == nil || !strings.Contains(err.Error(), "untrusted mode") {
+			t.Fatalf("expected writable storage ID refusal, got: %v", err)
+		}
+
+		// Unset CPAMP_STORAGE_ID skips requirement even when .cpamp-storage-id is absent or present.
+		sysNoPin := newFakeSystem(t)
+		if _, err := prepare(PrepareConfig{}, sysNoPin); err != nil {
+			t.Fatalf("expected unset ExpectedStorageID to succeed, got: %v", err)
+		}
+	})
+
+	t.Run("recursive Gateway repair verifies fchown read-back persistence", func(t *testing.T) {
+		dir := t.TempDir()
+		uid := os.Getuid()
+		gid := os.Getgid()
+		layout := ResolveRuntimeLayout(dir, filepath.Join(dir, "runtime"), filepath.Join(dir, "runtime-secret", "token"))
+		for _, gdir := range layout.GatewayDirs() {
+			if err := os.MkdirAll(gdir, 0o700); err != nil {
+				t.Fatalf("MkdirAll %s: %v", gdir, err)
+			}
+		}
+		authFile := filepath.Join(layout.GatewayDir, "auth", "cred.json")
+		if err := os.WriteFile(authFile, []byte("{}\n"), 0o600); err != nil {
+			t.Fatalf("WriteFile %s: %v", authFile, err)
+		}
+		noopChownFD := func(fd, wantUID, wantGID int) error {
+			return nil
+		}
+		err := repairGatewayTreeNoFollowFDWithChown(context.Background(), layout, uid+1, gid+1, noopChownFD)
+		if err == nil || !strings.Contains(err.Error(), "did not persist") {
+			t.Fatalf("expected recursive Gateway fchown read-back mismatch error, got: %v", err)
 		}
 	})
 }

@@ -22,6 +22,7 @@ func supervisorPreparationWithReaper(prepared *PreparedRuntime, env map[string]s
 		RuntimeCPAAddr:          prepared.RuntimeCPAAddr,
 		CPAExecutablePath:       prepared.CPAExecutablePath,
 		CPAArtifactManifestPath: prepared.CPAArtifactManifestPath,
+		ExpectedStorageID:       prepared.ExpectedStorageID,
 		ReapChildren:            reapChildren,
 	}
 	return func(ctx context.Context, spec ChildSpec) (ChildSpec, error) {
