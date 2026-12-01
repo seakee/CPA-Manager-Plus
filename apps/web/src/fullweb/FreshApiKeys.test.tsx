@@ -5837,4 +5837,121 @@ describe('Fresh client key persistence UI', () => {
     expect(readText(popoverCost)).toBe('<$0.01');
     expect(popoverCost.props.title).toBe('$0.0037');
   });
+
+  it('renders neverUsedShort only for complete zero-usage keys and withholds it under partial coverage in table and card views', async () => {
+    const lastUsedAtMs = Date.UTC(2026, 0, 2, 3, 4);
+    const completeZeroKey = {
+      ...key,
+      id: '1'.repeat(32),
+      requestId: 'a'.repeat(32),
+      maskedPreview: 'cpamp_sk_…1111',
+      name: 'Complete Zero Key',
+    };
+    const partialZeroKey = {
+      ...key,
+      id: '2'.repeat(32),
+      requestId: 'b'.repeat(32),
+      maskedPreview: 'cpamp_sk_…2222',
+      name: 'Partial Zero Key',
+    };
+    const partialUsedKey = {
+      ...key,
+      id: '3'.repeat(32),
+      requestId: 'c'.repeat(32),
+      maskedPreview: 'cpamp_sk_…3333',
+      name: 'Partial Used Key',
+    };
+    await mount(
+      vi.fn<typeof fetch>().mockImplementation(() =>
+        Promise.resolve(
+          Response.json({
+            keys: [completeZeroKey, partialZeroKey, partialUsedKey],
+            gatewayPending: false,
+            revocationAvailable: true,
+          })
+        )
+      ),
+      vi.fn(),
+      {
+        fromMs: 1,
+        toMs: 2,
+        coverage: { state: 'partial', reason: 'window_partial' },
+        items: [
+          {
+            keyId: completeZeroKey.id,
+            calls: 0,
+            success: 0,
+            failure: 0,
+            lastUsedAtMs: null,
+            recentSlots: [{ startMs: 1_000, endMs: 1_500, success: 0, failure: 0 }],
+            coverage: { state: 'complete', reason: 'observed' },
+          },
+          {
+            keyId: partialZeroKey.id,
+            calls: 0,
+            success: 0,
+            failure: 0,
+            lastUsedAtMs: null,
+            recentSlots: [{ startMs: 1_000, endMs: 1_500, success: 0, failure: 0 }],
+            coverage: { state: 'partial', reason: 'window_partial' },
+          },
+          {
+            keyId: partialUsedKey.id,
+            calls: 2,
+            success: 2,
+            failure: 0,
+            lastUsedAtMs,
+            coverage: { state: 'partial', reason: 'window_partial' },
+          },
+        ],
+      }
+    );
+
+    expect(
+      readText(renderer.root.findByProps({ 'data-testid': `key-last-used-${completeZeroKey.id}` }))
+    ).toBe(k('neverUsedShort'));
+    const partialZeroLastUsedText = readText(
+      renderer.root.findByProps({ 'data-testid': `key-last-used-${partialZeroKey.id}` })
+    );
+    expect(partialZeroLastUsedText).not.toContain(k('neverUsedShort'));
+    expect(partialZeroLastUsedText).toBe(`${k('timeActiveShort')}—`);
+    const partialUsedLastUsedText = readText(
+      renderer.root.findByProps({ 'data-testid': `key-last-used-${partialUsedKey.id}` })
+    );
+    expect(partialUsedLastUsedText).toContain(k('timeActiveShort'));
+    expect(partialUsedLastUsedText).not.toContain(k('neverUsedShort'));
+    expect(partialUsedLastUsedText).not.toContain('—');
+
+    await act(async () =>
+      renderer.root.findByProps({ 'data-testid': 'key-view-cards' }).props.onClick()
+    );
+    expect(
+      readText(renderer.root.findByProps({ 'data-testid': `key-card-${completeZeroKey.id}` }))
+    ).toContain(k('neverUsedShort'));
+    expect(
+      readText(renderer.root.findByProps({ 'data-testid': `key-card-${partialZeroKey.id}` }))
+    ).not.toContain(k('neverUsedShort'));
+    const partialUsedCardText = readText(
+      renderer.root.findByProps({ 'data-testid': `key-card-${partialUsedKey.id}` })
+    );
+    expect(partialUsedCardText).toContain(k('timeActiveShort'));
+    expect(partialUsedCardText).not.toContain(k('neverUsedShort'));
+
+    // Hovering an empty slot in card status bar shows noUsageInWindow only under complete coverage,
+    // and em-dash under partial coverage.
+    const completeCard = renderer.root.findByProps({ 'data-testid': `key-card-${completeZeroKey.id}` });
+    const completeSlot = completeCard.findAllByProps({ className: 'key-status-block-wrap' })[0]!;
+    await act(async () => {
+      completeSlot.props.onPointerEnter({ pointerType: 'mouse' });
+    });
+    expect(readText(completeCard.findByProps({ className: 'key-status-tooltip-stats' }))).toBe(
+      k('noUsageInWindow')
+    );
+    const partialCard = renderer.root.findByProps({ 'data-testid': `key-card-${partialZeroKey.id}` });
+    const partialSlot = partialCard.findAllByProps({ className: 'key-status-block-wrap' })[0]!;
+    await act(async () => {
+      partialSlot.props.onPointerEnter({ pointerType: 'mouse' });
+    });
+    expect(readText(partialCard.findByProps({ className: 'key-status-tooltip-stats' }))).toBe('—');
+  });
 });

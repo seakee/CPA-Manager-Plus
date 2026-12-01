@@ -1082,7 +1082,9 @@ function KeyCardRecentStatusSection({
                         </span>
                       </span>
                     ) : (
-                      <span className="key-status-tooltip-stats">{k('noUsageInWindow')}</span>
+                      <span className="key-status-tooltip-stats">
+                        {state === 'complete' ? k('noUsageInWindow') : '—'}
+                      </span>
                     )}
                   </div>
                 )}
@@ -1691,9 +1693,9 @@ export function FreshApiKeyListViews({
                       {k('timeActiveShort')}{' '}
                       {usageCompactTimeText(usageItem.lastUsedAtMs, 'recent')}
                     </span>
-                  ) : (
+                  ) : usageItem.coverage.state === 'complete' ? (
                     <span className="key-card-meta-pill">{k('neverUsedShort')}</span>
-                  ))}
+                  ) : null)}
               </div>
 
               {/* 2. Crisp 1x4 White Usage Mini-Cards */}
@@ -1876,12 +1878,12 @@ export function FreshApiKeyListViews({
             const usageItem = usageById.get(keyItem.id);
             const usageState: UsageState = usageItem?.coverage.state ?? 'unknown';
             const usageProven = usageState === 'complete' || usageState === 'partial';
-            const lastUsedCompactText = usageItem
-              ? usageCompactTimeText(usageItem.lastUsedAtMs, 'recent')
-              : null;
-            const lastUsedFullText = usageItem
-              ? usageTimeText(usageItem.lastUsedAtMs)
-              : null;
+            const lastUsedCompactText =
+              usageProven && usageItem
+                ? usageCompactTimeText(usageItem.lastUsedAtMs, 'recent')
+                : null;
+            const lastUsedFullText =
+              usageProven && usageItem ? usageTimeText(usageItem.lastUsedAtMs) : null;
             const isRowCopying =
               rowCopyState?.id === keyItem.id && rowCopyState.status === 'copying';
             const rowCopied =
@@ -2030,7 +2032,7 @@ export function FreshApiKeyListViews({
                         <span className="key-time-prefix">{k('timeActiveShort')}</span>
                         <span className="key-time-val">{lastUsedCompactText}</span>
                       </span>
-                    ) : usageProven ? (
+                    ) : usageState === 'complete' ? (
                       <span
                         className="key-time-primary is-unused"
                         data-testid={'key-last-used-' + keyItem.id}
