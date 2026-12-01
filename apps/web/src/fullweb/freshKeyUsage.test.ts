@@ -74,7 +74,7 @@ describe('freshKeyUsage summary parsing and compact formatters', () => {
     expect(usageCompactNumberText(999_960, 'complete')).toBe('1M');
     expect(usageCompactNumberText(1_250_000_000, 'complete')).toBe('1.3B');
     expect(usageCompactNumberText(2_400_000_000_000, 'complete')).toBe('2.4T');
-    expect(usageCompactNumberText(999_990_000, 'partial')).toBe('≥1B');
+    expect(usageCompactNumberText(999_990_000, 'partial')).toBe('1B');
     expect(usageCompactUsdText(12_340, 'complete')).toBe('$12.34K');
     expect(usageCompactUsdText(999_999.99, 'complete')).toBe('$1.00M');
   });
@@ -86,28 +86,32 @@ describe('freshKeyUsage summary parsing and compact formatters', () => {
     expect(usageCompactNumberText(0, 'complete')).toBe('0');
     expect(usageCompactUsdText(0, 'complete')).toBe('$0.00');
     expect(usageExactUsdText(0, 'complete')).toBe('$0.00');
-    expect(usageCompactNumberText(12, 'partial')).toBe('≥12');
-    expect(usageCompactUsdText(0.5, 'partial')).toBe('≥$0.50');
-    expect(usageExactUsdText(0.5, 'partial')).toBe('≥$0.50');
+    expect(usageCompactNumberText(12, 'partial')).toBe('12');
+    expect(usageCompactUsdText(0.5, 'partial')).toBe('$0.50');
+    expect(usageExactUsdText(0.5, 'partial')).toBe('$0.50');
   });
 
-  it('formats sub-cent and larger partial USD values as conservative lower bounds without dual operators or upward rounding', () => {
+  it('formats sub-cent and larger USD values cleanly without >= or >$0.00 while preserving exact hover values', () => {
     expect(usageCompactUsdText(0.0037, 'complete')).toBe('<$0.01');
-    expect(usageCompactUsdText(0.0037, 'partial')).toBe('>$0.00');
-    expect(usageCompactUsdText(0.0099, 'partial')).toBe('>$0.00');
-    expect(usageCompactUsdText(4.5e-7, 'partial')).toBe('>$0.00');
-    expect(usageCompactUsdText(0.019, 'partial')).toBe('≥$0.01');
-    expect(usageCompactUsdText(0.29, 'partial')).toBe('≥$0.29');
-    expect(usageCompactUsdText(999.999, 'partial')).toBe('≥$999.99');
-    expect(usageCompactUsdText(12_349, 'partial')).toBe('≥$12.34K');
-    expect(usageCompactUsdText(999_999.99, 'partial')).toBe('≥$999.99K');
-    expect(usageExactUsdText(0.003789, 'partial')).toBe('≥$0.003789');
-    expect(usageExactUsdText(0.0037, 'partial')).toBe('≥$0.0037');
-    expect(usageExactUsdText(4.5e-7, 'partial')).toBe('>$0.00');
-    expect(usageExactUsdText(0.019, 'partial')).toBe('≥$0.019');
-    expect(usageExactUsdText(12_349.567, 'partial')).toBe('≥$12,349.567');
+    expect(usageCompactUsdText(0.0037, 'partial')).toBe('<$0.01');
+    expect(usageCompactUsdText(0.0099, 'partial')).toBe('<$0.01');
+    expect(usageCompactUsdText(4.5e-7, 'partial')).toBe('<$0.01');
+    expect(usageCompactUsdText(0.019, 'partial')).toBe('$0.02');
+    expect(usageCompactUsdText(0.29, 'partial')).toBe('$0.29');
+    expect(usageCompactUsdText(999.999, 'partial')).toBe('$1.00K');
+    expect(usageCompactUsdText(12_349, 'partial')).toBe('$12.35K');
+    expect(usageCompactUsdText(999_999.99, 'partial')).toBe('$1.00M');
+    expect(usageExactUsdText(0.003789, 'partial')).toBe('$0.003789');
+    expect(usageExactUsdText(0.0037, 'partial')).toBe('$0.0037');
+    expect(usageExactUsdText(0.0099999, 'partial')).toBe('$0.0099999');
+    expect(usageExactUsdText(0.0099999, 'complete')).toBe('$0.0099999');
+    expect(usageExactUsdText(0.009999999999999998, 'partial')).toBe('$0.009999999999999998');
+    expect(usageExactUsdText(0.009999999999999998, 'complete')).toBe('$0.009999999999999998');
+    expect(usageExactUsdText(4.5e-7, 'partial')).toBe('$0.00000045');
+    expect(usageExactUsdText(0.019, 'partial')).toBe('$0.019');
+    expect(usageExactUsdText(12_349.567, 'partial')).toBe('$12,349.567');
     expect(usageExactUsdText(0.0037, 'complete')).toBe('$0.0037');
-    expect(usageExactUsdText(4.5e-7, 'complete')).toBe('<$0.01');
+    expect(usageExactUsdText(4.5e-7, 'complete')).toBe('$0.00000045');
   });
   it('parses valid reasoningTokens in parseKeyUsage and fails closed when present and not isCount', () => {
     const keyId = 'a'.repeat(32);

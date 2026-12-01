@@ -169,9 +169,12 @@ type SupervisorConfig struct {
 	BeforeSupervisorStart func(context.Context, ChildSpec) (ChildSpec, error)
 	SlotControl           *SlotControlServer
 	SlotStore             *SlotStore
+	DestinationRoot       string
+	GatewayAuthDir        string
 	BaseInstallRoot       string
 	BaseVersion           string
 	ActiveSlot            string
+	CurrentLauncherPath   string
 	LauncherArgs          []string
 	BaseEnviron           []string
 	Trial                 *TrialWatchdogConfig
@@ -229,6 +232,8 @@ func NewSupervisorConfig(prepared *PreparedRuntime, environ []string) Supervisor
 		Stdout:                os.Stdout,
 		Stderr:                os.Stderr,
 		SetCredentials:        os.Geteuid() == 0,
+		DestinationRoot:       filepath.Join(prepared.SupervisorDir, "destination"),
+		GatewayAuthDir:        prepared.GatewayAuthDir,
 		BeforeSupervisorStart: supervisorPreparation(prepared, envMap, DefaultSystem()),
 	}
 }
@@ -1350,6 +1355,25 @@ func RunSupervisorWithSlotTransition(ctx context.Context, cfg SupervisorConfig) 
 			cfg.OnBeforeExec()
 		}
 		if cfg.SlotStore != nil {
+			if action.Kind == SlotSwitchRollback && isPluginDirRollbackBlocked(cfg.SlotStore, cfg.BaseVersion, action.RollbackTargetSlot, cfg.DestinationRoot, cfg.GatewayAuthDir) {
+				relaunchPath := resolveCurrentLauncherPath(cfg)
+				_, _ = fmt.Fprintf(
+					syncLineIoWriter{w: stderrW},
+					"[launcher] WARN: aborting rollback (%s): destination plugins.dir migrated to <gatewayDir>/plugins while rollback was in flight; relaunching active slot %q via %s\n",
+					SlotCodePluginDirRollbackIncompatible,
+					cfg.ActiveSlot,
+					relaunchPath,
+				)
+				sink.flushAndStop(cfg.Timings.SIGKILLReapWait)
+				if relaunchPath == "" {
+					return nil, fmt.Errorf("%s: destination plugins.dir migrated to <gatewayDir>/plugins while rollback was in flight and current launcher path is unavailable", SlotCodePluginDirRollbackIncompatible)
+				}
+				return &ExecTransition{
+					Path: relaunchPath,
+					Args: cloneArgsOrDefault(cfg.LauncherArgs, relaunchPath),
+					Env:  buildLauncherExecEnv(cfg.BaseEnviron, cfg.BaseInstallRoot, cfg.BaseVersion, cfg.ActiveSlot),
+				}, nil
+			}
 			if err := WriteSwitchSlotState(cfg.SlotStore, cfg.BaseVersion, cfg.ActiveSlot, action); err != nil {
 				return nil, fmt.Errorf("failed writing slot-state for transition: %w", err)
 			}
@@ -1374,6 +1398,35 @@ func RunSupervisorWithSlotTransition(ctx context.Context, cfg SupervisorConfig) 
 	case <-ctx.Done():
 		return shutdownAndReturn()
 	}
+}
+
+func planCurrentLauncherPath(plan *ArbitratedExecutionPlan) string {
+	if plan == nil {
+		return ""
+	}
+	if plan.ActiveSlot != "" && strings.TrimSpace(plan.SlotRoot) != "" {
+		return filepath.Join(plan.SlotRoot, "bin", "cpamp-launcher")
+	}
+	return strings.TrimSpace(plan.Base.LauncherExecutable)
+}
+
+func resolveCurrentLauncherPath(cfg SupervisorConfig) string {
+	if p := strings.TrimSpace(cfg.CurrentLauncherPath); p != "" {
+		return p
+	}
+	if cfg.SlotStore != nil && strings.TrimSpace(cfg.ActiveSlot) != "" && strings.TrimSpace(cfg.SlotStore.SlotsDir) != "" {
+		cand := filepath.Join(cfg.SlotStore.SlotsDir, cfg.ActiveSlot, "bin", "cpamp-launcher")
+		if fileExistsRegular(cand) {
+			return cand
+		}
+	}
+	if exe, err := os.Executable(); err == nil && strings.TrimSpace(exe) != "" {
+		return exe
+	}
+	if len(cfg.LauncherArgs) > 0 && strings.TrimSpace(cfg.LauncherArgs[0]) != "" {
+		return cfg.LauncherArgs[0]
+	}
+	return ""
 }
 
 func superviseService(

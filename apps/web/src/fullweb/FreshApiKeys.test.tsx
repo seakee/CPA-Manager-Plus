@@ -798,7 +798,8 @@ describe('Fresh client key persistence UI', () => {
     });
     expect(view()).toContain(k('usageColumn'));
     renderer.root.findByProps({ 'data-testid': 'key-usage-' + key.id });
-    expect(view()).toContain('≥3');
+    expect(view()).toContain('3');
+    expect(view()).not.toContain('≥');
     expect(view()).not.toContain(k('usageStatePartial'));
     const partialTrigger = renderer.root.findByProps({ 'data-testid': 'open-key-usage-' + key.id });
     await act(async () => {
@@ -4723,7 +4724,8 @@ describe('Fresh client key persistence UI', () => {
     expect(pcts).toEqual([34, 33, 33]);
     expect(pcts.reduce((sum, n) => sum + n, 0)).toBeLessThanOrEqual(100);
     const cardModelsText = readText(cardModelsSection);
-    expect(cardModelsText).toContain('1 other model · ≥5 calls');
+    expect(cardModelsText).toContain('1 other model · 5 calls');
+    expect(cardModelsText).not.toContain('≥');
     expect(cardModelsText).not.toContain('(0%)');
   });
 
@@ -5773,7 +5775,7 @@ describe('Fresh client key persistence UI', () => {
     expect(summaryCalls).toBe(2);
   });
 
-  it('renders partial sub-cent cost as >$0.00 in compact cell and ≥$0.0037 in exact title/popover without dual operators', async () => {
+  it('renders partial sub-cent cost as <$0.01 in compact views and $0.0037 in exact title/popover without >= or >$0.00', async () => {
     const fetchMock = vi.fn<typeof fetch>().mockResolvedValueOnce(
       Response.json({
         keys: [key],
@@ -5805,13 +5807,14 @@ describe('Fresh client key persistence UI', () => {
 
     const usageCell = renderer.root.findByProps({ 'data-testid': `key-usage-${key.id}` });
     const usageText = readText(usageCell);
-    expect(usageText).toContain('>$0.00');
-    expect(usageText).not.toContain('≥<$0.01');
-    expect(view()).not.toContain('≥<$0.01');
+    expect(usageText).toContain('<$0.01');
+    expect(usageText).not.toContain('>$0.00');
+    expect(view()).not.toContain('≥');
 
     const costMetric = usageCell.findByProps({ className: 'key-history-metric is-cost' });
-    expect(costMetric.props['aria-label']).toContain('≥$0.0037');
-    expect(costMetric.props.title).toContain('≥$0.0037');
+    expect(costMetric.props['aria-label']).toContain('$0.0037');
+    expect(costMetric.props.title).toContain('$0.0037');
+    expect(costMetric.props.title).not.toContain('≥');
 
     const trigger = renderer.root.findByProps({ 'data-testid': `open-key-usage-${key.id}` });
     await act(async () => {
@@ -5820,8 +5823,19 @@ describe('Fresh client key persistence UI', () => {
     const popoverText = readText(
       renderer.root.findByProps({ 'data-testid': `key-usage-popover-${key.id}` })
     );
-    expect(popoverText).toContain('≥$0.0037');
-    expect(popoverText).not.toContain('≥<$0.01');
+    expect(popoverText).toContain('$0.0037');
+    expect(popoverText).not.toContain('≥');
+    expect(popoverText).not.toContain('>$0.00');
+
+    // Hovering models popover also exposes exact USD cost in title while keeping compact <$0.01 text.
+    const modelsBtn = renderer.root.findByProps({ 'data-testid': `key-models-trigger-${key.id}` });
+    await act(async () => {
+      modelsBtn.props.onMouseEnter({ currentTarget: null });
+    });
+    const modelsPopover = renderer.root.findByProps({ 'data-testid': `key-models-popover-${key.id}` });
+    const popoverCost = modelsPopover.findByProps({ className: 'key-models-popover-cost' });
+    expect(readText(popoverCost)).toBe('<$0.01');
+    expect(popoverCost.props.title).toBe('$0.0037');
   });
 
   it('renders neverUsedShort only for complete zero-usage keys and withholds it under partial coverage in table and card views', async () => {

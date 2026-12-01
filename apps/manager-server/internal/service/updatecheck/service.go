@@ -123,6 +123,12 @@ func (s *Service) load(ctx context.Context) error {
 	if st.ReleaseDigests == nil {
 		st.ReleaseDigests = map[string]string{}
 	}
+	if cur, parseErr := ParseVersion(s.current); parseErr == nil && cur.Stage != "" &&
+		(st.LastErrorCode == "unknown_version" || st.LastError == "unknown running version") {
+		st.LastError = ""
+		st.LastErrorCode = ""
+		st.LastAttempt = time.Time{}
+	}
 	s.state = st
 	s.loaded = true
 	return nil
@@ -264,6 +270,7 @@ func (s *Service) snapshot() Status {
 	cur, err := ParseVersion(s.current)
 	if err != nil || cur.Stage == "" {
 		out.State = "unknown_version"
+		out.Stale = false
 		return out
 	}
 	if s.state.Index == nil {

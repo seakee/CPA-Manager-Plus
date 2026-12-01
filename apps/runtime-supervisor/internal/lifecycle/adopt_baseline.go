@@ -219,6 +219,9 @@ func (e *Executor) switchBaselineLocked(ctx context.Context, state *artifactAcqu
 				return fail(err)
 			}
 			if staged != nil {
+				if err := e.destination.migrateLegacyPluginsIfNeeded(); err != nil {
+					return fail(err)
+				}
 				spec.Args = []string{"-config", filepath.Join(e.destination.root, "config.yaml")}
 			}
 		}
