@@ -4,6 +4,7 @@ import {
   parseUsageSummary,
   usageCompactNumberText,
   usageCompactUsdText,
+  usageExactUsdText,
 } from './freshKeyUsage';
 
 describe('freshKeyUsage summary parsing and compact formatters', () => {
@@ -81,12 +82,33 @@ describe('freshKeyUsage summary parsing and compact formatters', () => {
   it('returns em-dash for zero under partial coverage and zero/dollar-zero under complete coverage', () => {
     expect(usageCompactNumberText(0, 'partial')).toBe('—');
     expect(usageCompactUsdText(0, 'partial')).toBe('—');
+    expect(usageExactUsdText(0, 'partial')).toBe('—');
     expect(usageCompactNumberText(0, 'complete')).toBe('0');
     expect(usageCompactUsdText(0, 'complete')).toBe('$0.00');
+    expect(usageExactUsdText(0, 'complete')).toBe('$0.00');
     expect(usageCompactNumberText(12, 'partial')).toBe('≥12');
     expect(usageCompactUsdText(0.5, 'partial')).toBe('≥$0.50');
+    expect(usageExactUsdText(0.5, 'partial')).toBe('≥$0.50');
   });
 
+  it('formats sub-cent and larger partial USD values as conservative lower bounds without dual operators or upward rounding', () => {
+    expect(usageCompactUsdText(0.0037, 'complete')).toBe('<$0.01');
+    expect(usageCompactUsdText(0.0037, 'partial')).toBe('>$0.00');
+    expect(usageCompactUsdText(0.0099, 'partial')).toBe('>$0.00');
+    expect(usageCompactUsdText(4.5e-7, 'partial')).toBe('>$0.00');
+    expect(usageCompactUsdText(0.019, 'partial')).toBe('≥$0.01');
+    expect(usageCompactUsdText(0.29, 'partial')).toBe('≥$0.29');
+    expect(usageCompactUsdText(999.999, 'partial')).toBe('≥$999.99');
+    expect(usageCompactUsdText(12_349, 'partial')).toBe('≥$12.34K');
+    expect(usageCompactUsdText(999_999.99, 'partial')).toBe('≥$999.99K');
+    expect(usageExactUsdText(0.003789, 'partial')).toBe('≥$0.003789');
+    expect(usageExactUsdText(0.0037, 'partial')).toBe('≥$0.0037');
+    expect(usageExactUsdText(4.5e-7, 'partial')).toBe('>$0.00');
+    expect(usageExactUsdText(0.019, 'partial')).toBe('≥$0.019');
+    expect(usageExactUsdText(12_349.567, 'partial')).toBe('≥$12,349.567');
+    expect(usageExactUsdText(0.0037, 'complete')).toBe('$0.0037');
+    expect(usageExactUsdText(4.5e-7, 'complete')).toBe('<$0.01');
+  });
   it('parses valid reasoningTokens in parseKeyUsage and fails closed when present and not isCount', () => {
     const keyId = 'a'.repeat(32);
     const base = {

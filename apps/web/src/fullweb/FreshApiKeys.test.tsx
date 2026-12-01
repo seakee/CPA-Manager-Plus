@@ -5772,4 +5772,55 @@ describe('Fresh client key persistence UI', () => {
     expect(unauthorized).not.toHaveBeenCalled();
     expect(summaryCalls).toBe(2);
   });
+
+  it('renders partial sub-cent cost as >$0.00 in compact cell and ≥$0.0037 in exact title/popover without dual operators', async () => {
+    const fetchMock = vi.fn<typeof fetch>().mockResolvedValueOnce(
+      Response.json({
+        keys: [key],
+        gatewayPending: false,
+        revocationAvailable: true,
+      })
+    );
+    await mount(fetchMock, vi.fn(), {
+      fromMs: 1_000,
+      toMs: 2_000,
+      coverage: { state: 'partial', reason: 'projection_catching_up' },
+      items: [
+        {
+          keyId: key.id,
+          calls: 1,
+          success: 1,
+          failure: 0,
+          totalTokens: 983,
+          inputTokens: 800,
+          outputTokens: 183,
+          estimatedCostUsd: 0.0037,
+          topModels: [{ model: 'MiniMax-M3.1-Flash', calls: 1, totalTokens: 983, estimatedCostUsd: 0.0037 }],
+          modelCount: 1,
+          lastUsedAtMs: 1_500,
+          coverage: { state: 'partial', reason: 'projection_catching_up' },
+        },
+      ],
+    });
+
+    const usageCell = renderer.root.findByProps({ 'data-testid': `key-usage-${key.id}` });
+    const usageText = readText(usageCell);
+    expect(usageText).toContain('>$0.00');
+    expect(usageText).not.toContain('≥<$0.01');
+    expect(view()).not.toContain('≥<$0.01');
+
+    const costMetric = usageCell.findByProps({ className: 'key-history-metric is-cost' });
+    expect(costMetric.props['aria-label']).toContain('≥$0.0037');
+    expect(costMetric.props.title).toContain('≥$0.0037');
+
+    const trigger = renderer.root.findByProps({ 'data-testid': `open-key-usage-${key.id}` });
+    await act(async () => {
+      trigger.props.onMouseEnter({ currentTarget: null });
+    });
+    const popoverText = readText(
+      renderer.root.findByProps({ 'data-testid': `key-usage-popover-${key.id}` })
+    );
+    expect(popoverText).toContain('≥$0.0037');
+    expect(popoverText).not.toContain('≥<$0.01');
+  });
 });

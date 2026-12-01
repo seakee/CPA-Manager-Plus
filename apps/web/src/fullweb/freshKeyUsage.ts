@@ -441,6 +441,21 @@ export function usageCompactNumberText(
   return `${prefix}${formatBoundedCompactMagnitude(Math.max(0, value))}`;
 }
 
+function floorToDecimals(value: number, decimals: number): number {
+  const scale = 10 ** decimals;
+  // Relative epsilon avoids mis-flooring exact binary-float representations (e.g. 0.29 * 100 = 28.999999999999996)
+  // while never bumping real lower-bound values like 0.019999 up to 0.02.
+  return Math.floor(value * scale * (1 + 1e-12)) / scale;
+}
+
+function formatSubCentUsdFloor(safe: number): string | null {
+  const floored = floorToDecimals(safe, 6);
+  if (floored < 1e-6) {
+    return null;
+  }
+  return floored.toFixed(6).replace(/0+$/, '');
+}
+
 export function usageCompactUsdText(
   value: number | null | undefined,
   state: UsageState
@@ -458,25 +473,75 @@ export function usageCompactUsdText(
   if (state === 'partial' && safe === 0) {
     return '—';
   }
-  const prefix = state === 'partial' && safe > 0 ? '≥' : '';
   if (safe > 0 && safe < 0.01) {
-    return `${prefix}<$0.01`;
+    // Under partial coverage, observed cost is a strict lower bound (> $0),
+    // never a proven upper bound (< $0.01).
+    return state === 'partial' ? '>$0.00' : '<$0.01';
+  }
+  if (state === 'partial') {
+    if (safe < 1_000) {
+      return `≥$${floorToDecimals(safe, 2).toFixed(2)}`;
+    }
+    const unitIndex = COMPACT_NUMBER_UNITS.findIndex((item) => safe >= item.threshold);
+    if (unitIndex < 0) {
+      return `≥$${floorToDecimals(safe, 2).toFixed(2)}`;
+    }
+    const unit = COMPACT_NUMBER_UNITS[unitIndex]!;
+    return `≥$${floorToDecimals(safe / unit.threshold, 2).toFixed(2)}${unit.suffix}`;
   }
   const rounded = Number(safe.toFixed(2));
   if (rounded < 1_000) {
-    return `${prefix}$${safe.toFixed(2)}`;
+    return `$${safe.toFixed(2)}`;
   }
   const unitIndex = COMPACT_NUMBER_UNITS.findIndex((item) => rounded >= item.threshold);
   if (unitIndex < 0) {
-    return `${prefix}$${safe.toFixed(2)}`;
+    return `$${safe.toFixed(2)}`;
   }
   const unit = COMPACT_NUMBER_UNITS[unitIndex]!;
   const formatted = (safe / unit.threshold).toFixed(2);
   const nextUnit = unitIndex > 0 ? COMPACT_NUMBER_UNITS[unitIndex - 1] : undefined;
   if (nextUnit && Number(formatted) >= 1_000) {
-    return `${prefix}$${(safe / nextUnit.threshold).toFixed(2)}${nextUnit.suffix}`;
+    return `$${(safe / nextUnit.threshold).toFixed(2)}${nextUnit.suffix}`;
   }
-  return `${prefix}$${formatted}${unit.suffix}`;
+  return `$${formatted}${unit.suffix}`;
+}
+
+export function usageExactUsdText(
+  value: number | null | undefined,
+  state: UsageState
+): string {
+  if (
+    state === 'unknown' ||
+    state === 'unavailable' ||
+    value === null ||
+    value === undefined ||
+    !Number.isFinite(value)
+  ) {
+    return '—';
+  }
+  const safe = Math.max(0, value);
+  if (safe === 0) {
+    return state === 'partial' ? '—' : '$0.00';
+  }
+  if (state === 'partial') {
+    if (safe < 0.01) {
+      const subCent = formatSubCentUsdFloor(safe);
+      return subCent ? `≥$${subCent}` : '>$0.00';
+    }
+    const floored = floorToDecimals(safe, 6);
+    return `≥$${floored.toLocaleString('en-US', {
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 6,
+    })}`;
+  }
+  if (safe < 0.01) {
+    const subCent = formatSubCentUsdFloor(safe);
+    return subCent ? `$${subCent}` : '<$0.01';
+  }
+  return `$${safe.toLocaleString('en-US', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 6,
+  })}`;
 }
 
 // Timestamps in the workspace follow the selected UI language, like the detail

@@ -37,6 +37,7 @@ import {
   usageCompactUsdText,
   usageCountText,
   usageCoveragePill,
+  usageExactUsdText,
   usageReasonText,
   usageStateText,
   usageTimeText,
@@ -81,6 +82,17 @@ function formatUsageCostText(
   if (state === 'unknown' || state === 'unavailable') return null;
   if (cost === 0) return state === 'complete' ? '$0.00' : null;
   const formatted = usageCompactUsdText(cost, state);
+  return formatted === '—' ? null : formatted;
+}
+
+function formatUsageExactCostText(
+  cost: number | undefined,
+  state: UsageState
+): string | null {
+  if (cost === undefined || !Number.isFinite(cost) || cost < 0) return null;
+  if (state === 'unknown' || state === 'unavailable') return null;
+  if (cost === 0) return state === 'complete' ? '$0.00' : null;
+  const formatted = usageExactUsdText(cost, state);
   return formatted === '—' ? null : formatted;
 }
 
@@ -471,8 +483,7 @@ function KeyUsageBreakdownPopover({
   const inputTokens = item.inputTokens;
   const outputTokens = item.outputTokens;
   const cachedTokens = item.cachedTokens ?? 0;
-  const costText = formatUsageCostText(item.estimatedCostUsd, state);
-
+  const costText = formatUsageExactCostText(item.estimatedCostUsd, state);
   return (
     <KeyFloatingPopover
       open={open}
@@ -577,13 +588,19 @@ function buildKeyHistoryMetrics(
     hasCalls && totalTokens !== undefined ? usageCountText(totalTokens, state) : emptySymbol;
 
   const formattedCost = hasCalls ? formatUsageCostText(estimatedCostUsd, state) : null;
+  const formattedCostExact = hasCalls ? formatUsageExactCostText(estimatedCostUsd, state) : null;
   const costValue =
     formattedCost !== null
       ? formattedCost
       : hasCalls && state === 'partial' && estimatedCostUsd === 0
         ? '—'
         : emptySymbol;
-  const costExact = costValue;
+  const costExact =
+    formattedCostExact !== null
+      ? formattedCostExact
+      : hasCalls && state === 'partial' && estimatedCostUsd === 0
+        ? '—'
+        : emptySymbol;
   const successRatio = hasCalls ? success / calls : 0;
   const successValue = hasCalls
     ? successRatio >= 0.9995
