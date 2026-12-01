@@ -838,24 +838,22 @@ export function OAuthModelAliasEditorModal({
                       disabled={disabled || saving || !resolvedProviderKey}
                     />
                     <div className={styles.mappingToggles}>
-                      <div className={styles.mappingFork}>
-                        <ToggleSwitch
-                          label={t('oauth_model_alias.alias_fork_label')}
-                          labelPosition="left"
-                          checked={Boolean(entry.fork)}
-                          onChange={(value) => updateMappingEntry(index, 'fork', value)}
-                          disabled={disabled || saving || !resolvedProviderKey}
-                        />
-                      </div>
-                      <div className={styles.mappingFork}>
-                        <ToggleSwitch
-                          label={t('oauth_model_alias.alias_force_mapping_label')}
-                          labelPosition="left"
-                          checked={Boolean(entry.forceMapping)}
-                          onChange={(value) => updateMappingEntry(index, 'forceMapping', value)}
-                          disabled={disabled || saving || !resolvedProviderKey}
-                        />
-                      </div>
+                      <ToggleSwitch
+                        size="sm"
+                        label={t('oauth_model_alias.alias_fork_label')}
+                        labelPosition="left"
+                        checked={Boolean(entry.fork)}
+                        onChange={(value) => updateMappingEntry(index, 'fork', value)}
+                        disabled={disabled || saving || !resolvedProviderKey}
+                      />
+                      <ToggleSwitch
+                        size="sm"
+                        label={t('oauth_model_alias.alias_force_mapping_label')}
+                        labelPosition="left"
+                        checked={Boolean(entry.forceMapping)}
+                        onChange={(value) => updateMappingEntry(index, 'forceMapping', value)}
+                        disabled={disabled || saving || !resolvedProviderKey}
+                      />
                     </div>
                   </div>
                 </div>

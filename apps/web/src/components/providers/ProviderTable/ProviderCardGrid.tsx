@@ -488,6 +488,7 @@ export function ProviderCardGrid({
                   {statusInfo.label}
                 </span>
                 <ToggleSwitch
+                  size="sm"
                   ariaLabel={t('ai_providers.config_toggle_label')}
                   checked={row.enabled}
                   disabled={resolvedToggleDisabled}

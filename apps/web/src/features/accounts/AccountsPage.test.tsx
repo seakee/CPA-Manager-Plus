@@ -1,6 +1,10 @@
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from 'react-test-renderer';
 import { isValidElement, StrictMode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import enLocale from '@/i18n/locales/en.json';
+import ruLocale from '@/i18n/locales/ru.json';
+import zhCNLocale from '@/i18n/locales/zh-CN.json';
+import zhTWLocale from '@/i18n/locales/zh-TW.json';
 import { Button } from '@/components/ui/Button';
 import { Drawer } from '@/components/ui/Drawer';
 import { DropdownMenu } from '@/components/ui/DropdownMenu';
@@ -20535,12 +20539,31 @@ describe('AccountsPage replacement flows', () => {
       const renderer = await renderAccountsPage();
       await flushPromises();
 
+      expect(zhCNLocale.accounts.view_oauth).toBe('OAuth 配置');
+      expect(zhTWLocale.accounts.view_oauth).toBe('OAuth 設定');
+      expect(enLocale.accounts.view_oauth).toBe('OAuth Rules');
+      expect(ruLocale.accounts.view_oauth).toBe('Настройки OAuth');
+      expect(zhCNLocale.accounts.view_oauth).toBe(zhCNLocale.accounts.tab_oauth);
+      expect(zhTWLocale.accounts.view_oauth).toBe(zhTWLocale.accounts.tab_oauth);
+      expect(enLocale.accounts.view_oauth).toBe(enLocale.accounts.tab_oauth);
+      expect(ruLocale.accounts.view_oauth).toBe(ruLocale.accounts.tab_oauth);
+
       const emptyStoreText = readText(renderer.root);
       expect(emptyStoreText).toContain('accounts.empty_no_credentials_title');
       expect(emptyStoreText).toContain('accounts.empty_no_credentials_desc');
+      expect(emptyStoreText).toContain('accounts.view_oauth');
       expect(emptyStoreText).not.toContain('accounts.empty_title');
       expect(emptyStoreText).not.toContain('accounts.batch_hint');
 
+      const viewOauthBtn = renderer.root
+        .findAllByType('button')
+        .find((node) => readText(node).includes('accounts.view_oauth'));
+      expect(viewOauthBtn).toBeDefined();
+      await act(async () => {
+        viewOauthBtn?.props.onClick();
+        await Promise.resolve();
+      });
+      expect(findHostButtonByText(renderer, 'accounts.tab_oauth').props['aria-selected']).toBe(true);
       mocks.files = [makeCodexFile('codex-only.json', 'auth-only', 'only@example.com')];
       mocks.location = {
         pathname: '/accounts',

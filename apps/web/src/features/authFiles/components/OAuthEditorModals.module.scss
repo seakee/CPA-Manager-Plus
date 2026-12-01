@@ -315,12 +315,3 @@
 .mappingDisplayNameInput {
   width: 100%;
 }
-
-.mappingFork {
-  display: flex;
-  align-items: center;
-
-  @include mobile {
-    justify-content: flex-start;
-  }
-}

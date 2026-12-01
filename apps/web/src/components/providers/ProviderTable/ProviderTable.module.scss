@@ -1107,11 +1107,6 @@ $table-columns-with-selection:
   align-items: center;
   justify-content: center;
   height: var(--control-height-xs);
-
-  :global(label) {
-    transform: scale(0.9);
-    transform-origin: center;
-  }
 }
 
 // 1280px–1380px 笔记本视口（侧边栏展开时可用约 1020px）：同步收紧 6 列最小宽度与间距，避免操作列开关被右缘裁切

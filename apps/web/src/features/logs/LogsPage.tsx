@@ -846,19 +846,20 @@ function LogsPageContent({ authorityClient }: LogsPageProps) {
   const headerActions =
     activeTab === 'logs' ? (
       <>
-        <div className={styles.toggleFrame}>
-          <ToggleSwitch
-            checked={autoRefresh}
-            onChange={(value) => setAutoRefresh(value)}
-            disabled={disableLogFileControls}
-            label={
-              <span className={styles.switchLabel}>
-                <IconTimer size={15} />
-                {t('logs.auto_refresh')}
-              </span>
-            }
-          />
-        </div>
+        <ToggleSwitch
+          size="sm"
+          labelPosition="left"
+          className={styles.toolbarToggle}
+          checked={autoRefresh}
+          onChange={(value) => setAutoRefresh(value)}
+          disabled={disableLogFileControls}
+          label={
+            <span className={styles.switchLabel}>
+              <IconTimer size={15} />
+              {t('logs.auto_refresh')}
+            </span>
+          }
+        />
         <Button
           variant="secondary"
           size="sm"
@@ -1016,35 +1017,37 @@ function LogsPageContent({ authorityClient }: LogsPageProps) {
           </div>
 
           <div className={styles.inlineToggleGroup}>
-            <div className={styles.toggleFrame}>
-              <ToggleSwitch
-                checked={hideManagementLogs}
-                onChange={setHideManagementLogs}
-                label={
-                  <span className={styles.switchLabel}>
-                    <IconEyeOff size={15} />
-                    {t('logs.hide_management_logs', { prefix: MANAGEMENT_API_PREFIX })}
-                  </span>
-                }
-              />
-            </div>
-            <div className={styles.toggleFrame}>
-              <ToggleSwitch
-                checked={showRawLogs}
-                onChange={setShowRawLogs}
-                label={
-                  <span
-                    className={styles.switchLabel}
-                    title={t('logs.show_raw_logs_hint', {
-                      defaultValue: 'Show original log text for easier multi-line copy',
-                    })}
-                  >
-                    <IconCode size={15} />
-                    {t('logs.show_raw_logs', { defaultValue: 'Show raw logs' })}
-                  </span>
-                }
-              />
-            </div>
+            <ToggleSwitch
+              size="sm"
+              labelPosition="left"
+              className={styles.toolbarToggle}
+              checked={hideManagementLogs}
+              onChange={setHideManagementLogs}
+              label={
+                <span className={styles.switchLabel}>
+                  <IconEyeOff size={15} />
+                  {t('logs.hide_management_logs', { prefix: MANAGEMENT_API_PREFIX })}
+                </span>
+              }
+            />
+            <ToggleSwitch
+              size="sm"
+              labelPosition="left"
+              className={styles.toolbarToggle}
+              checked={showRawLogs}
+              onChange={setShowRawLogs}
+              label={
+                <span
+                  className={styles.switchLabel}
+                  title={t('logs.show_raw_logs_hint', {
+                    defaultValue: 'Show original log text for easier copy',
+                  })}
+                >
+                  <IconCode size={15} />
+                  {t('logs.show_raw_logs')}
+                </span>
+              }
+            />
           </div>
 
           {fileLogsAvailable && logState.buffer.length > 0 ? (
@@ -1717,17 +1720,18 @@ function LogsPageContent({ authorityClient }: LogsPageProps) {
                   </>
                 ) : null}
               </div>
-              <div className={styles.toggleFrame}>
-                <ToggleSwitch
-                  checked={errorLogPreviewWrap}
-                  onChange={setErrorLogPreviewWrap}
-                  label={
-                    <span className={styles.switchLabel}>
-                      {t('logs.error_logs_preview_wrap')}
-                    </span>
-                  }
-                />
-              </div>
+              <ToggleSwitch
+                size="sm"
+                labelPosition="left"
+                className={styles.toolbarToggle}
+                checked={errorLogPreviewWrap}
+                onChange={setErrorLogPreviewWrap}
+                label={
+                  <span className={styles.switchLabel}>
+                    {t('logs.error_logs_preview_wrap')}
+                  </span>
+                }
+              />
             </div>
 
             {errorLogPreview.truncated ? (

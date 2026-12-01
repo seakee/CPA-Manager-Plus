@@ -8417,6 +8417,7 @@ export function AccountsPage() {
             <div className={styles.accountSideActions}>
               <div className={styles.accountStatusSwitch}>
                 <ToggleSwitch
+                  size="sm"
                   checked={!row.disabled}
                   onChange={(enabled) => void handleBatchStatus(enabled, [row])}
                   disabled={disableControls || statusUpdating || row.runtimeOnly}
@@ -9089,6 +9090,7 @@ export function AccountsPage() {
                         {t(ctx.item.health.labelKey)}
                       </span>
                       <ToggleSwitch
+                        size="sm"
                         checked={!row.disabled}
                         onChange={(enabled) => void handleBatchStatus(enabled, [row])}
                         disabled={disableControls || statusUpdating || row.runtimeOnly}

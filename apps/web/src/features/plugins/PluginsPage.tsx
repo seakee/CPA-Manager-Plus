@@ -1085,6 +1085,7 @@ function InstalledPluginsView({
                 <div className={`${styles.cell} ${styles.toggleCell}`} role="cell">
                   <span className={styles.cellCaption}>{t('plugin_management.enabled_col')}</span>
                   <ToggleSwitch
+                    size="sm"
                     checked={plugin.enabled}
                     onChange={(enabled) => handleTogglePlugin(plugin, enabled)}
                     disabled={!connected || actionBusy}
