@@ -1433,14 +1433,23 @@ func (r *Repository) DeleteBatch(ctx context.Context, runID string, limit int, n
 	where id = ?`, lastID, len(candidates), nowMS, ProgressDeletingRecords, len(candidates), nowMS, runID); err != nil {
 		return DeleteBatchResult{}, err
 	}
-	var remaining, missingRaw int
-	if err := tx.QueryRowContext(ctx, `select
-		exists(
-			select 1 from usage_archive_event_refs
-			where run_id = ? and raw_deleted_at_ms is null
-			limit 1
-		),
-		exists(
+	var remaining int
+	if err := tx.QueryRowContext(ctx, `select exists(
+		select 1 from usage_archive_event_refs
+		where run_id = ? and raw_deleted_at_ms is null
+		limit 1
+	)`, runID).Scan(&remaining); err != nil {
+		return DeleteBatchResult{}, err
+	}
+	// The anti-join visits every not-yet-deleted ref. Repeating it on each
+	// committed batch made a million-row cleanup spend minutes per thousand
+	// rows. Per-row RowsAffected already proves this batch. Scan once before
+	// any progress, again when this batch finishes the run or cannot find a
+	// deletable row. Completion still fails if a raw row disappeared outside
+	// this delete.
+	if run.DeletedEventCount == 0 || len(candidates) == 0 || remaining == 0 {
+		var missingRaw int
+		if err := tx.QueryRowContext(ctx, `select exists(
 			select 1
 			from usage_archive_event_refs archived
 			left join usage_events e
@@ -1448,11 +1457,12 @@ func (r *Repository) DeleteBatch(ctx context.Context, runID string, limit int, n
 			where archived.run_id = ? and archived.raw_deleted_at_ms is null
 				and e.id is null
 			limit 1
-		)`, runID, runID).Scan(&remaining, &missingRaw); err != nil {
-		return DeleteBatchResult{}, err
-	}
-	if missingRaw != 0 {
-		return DeleteBatchResult{}, fmt.Errorf("%w: an archived raw event disappeared outside bounded delete", ErrCoverageIncomplete)
+		)`, runID).Scan(&missingRaw); err != nil {
+			return DeleteBatchResult{}, err
+		}
+		if missingRaw != 0 {
+			return DeleteBatchResult{}, fmt.Errorf("%w: an archived raw event disappeared outside bounded delete", ErrCoverageIncomplete)
+		}
 	}
 	if len(candidates) == 0 && remaining != 0 {
 		return DeleteBatchResult{}, fmt.Errorf("%w: archived raw events are not deletable", ErrCoverageIncomplete)

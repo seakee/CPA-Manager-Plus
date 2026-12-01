@@ -1338,6 +1338,45 @@ func TestRepositoryDeleteRejectsRawRowsRemovedOutsideMaintenance(t *testing.T) {
 	}
 }
 
+func TestRepositoryDeleteRejectsRawRowsRemovedAfterProgressWithoutCompleting(t *testing.T) {
+	db, repository, run := prepareVerifiedArchiveRun(t, "missing-raw-after-progress")
+	ctx := context.Background()
+	if _, err := repository.BeginDelete(ctx, run.ID, 31_000); err != nil {
+		t.Fatalf("begin delete: %v", err)
+	}
+	first, err := repository.DeleteBatch(ctx, run.ID, 1, 31_001)
+	if err != nil || first.Deleted != 1 || first.Completed || first.Run.DeletedEventCount != 1 {
+		t.Fatalf("first delete batch = %#v err=%v", first, err)
+	}
+	if _, err := db.Exec(`delete from usage_events where id = 2`); err != nil {
+		t.Fatalf("remove later archived raw event outside maintenance: %v", err)
+	}
+	if _, err := repository.DeleteBatch(ctx, run.ID, 10, 31_002); !errors.Is(err, ErrCoverageIncomplete) {
+		t.Fatalf("delete after later raw loss error = %v, want coverage incomplete", err)
+	}
+	var rawCount, deletedCount, deletedRefCount int64
+	if err := db.QueryRow(`select count(*) from usage_events`).Scan(&rawCount); err != nil {
+		t.Fatalf("count remaining raw events: %v", err)
+	}
+	if err := db.QueryRow(`select deleted_event_count from usage_archive_runs where id = ?`, run.ID).Scan(&deletedCount); err != nil {
+		t.Fatalf("read recorded delete count: %v", err)
+	}
+	if err := db.QueryRow(`select count(*) from usage_archive_event_refs
+		where run_id = ? and raw_deleted_at_ms is not null`, run.ID).Scan(&deletedRefCount); err != nil {
+		t.Fatalf("count deleted archive references: %v", err)
+	}
+	if rawCount != 0 || deletedCount != 1 || deletedRefCount != 1 {
+		t.Fatalf("later raw loss changed committed progress raw=%d deleted=%d refs=%d", rawCount, deletedCount, deletedRefCount)
+	}
+	var status string
+	if err := db.QueryRow(`select status from usage_archive_runs where id = ?`, run.ID).Scan(&status); err != nil {
+		t.Fatalf("read run status: %v", err)
+	}
+	if status == StatusCompleted {
+		t.Fatal("archive run completed after a raw event disappeared outside delete")
+	}
+}
+
 func TestRepositoryDeleteDoesNotRewriteHealthyRetainedProjection(t *testing.T) {
 	db, repository, run := prepareVerifiedArchiveRun(t, "healthy-retained-projection-no-rewrite")
 	ctx := context.Background()
