@@ -384,7 +384,11 @@ describe('GitHub Actions workflow integrity', () => {
     atLeast('zod', '4.6.6');
     // The runtime and build stack the workspace audit covers.
     atLeast('axios', '1.20.0');
-    atLeast('react-router-dom', '7.18.2');
+    // GHSA-2rq8-3rm6-2w8f & GHSA-qhgm-jj2j-75wj (react-router / react-router-dom <= 7.18.4)
+    // and GHSA-ghv9-86vm-4v8m (cross-spawn <= 7.0.6).
+    atLeast('cross-spawn', '7.1.2');
+    atLeast('react-router', '7.18.7');
+    atLeast('react-router-dom', '7.18.7');
     atLeast('vite', '8.1.6');
     atLeast('vite-plugin-singlefile', '2.3.4');
     atLeast('vitest', '4.1.12');
