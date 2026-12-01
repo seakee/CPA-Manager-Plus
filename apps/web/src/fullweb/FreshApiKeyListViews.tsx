@@ -433,6 +433,7 @@ function KeyModelsInteractive({
           {topModels.map((entry, idx) => {
             const sharePct = popoverPcts[idx] ?? 0;
             const entryCost = formatUsageCostText(entry.estimatedCostUsd, state);
+            const entryExactCost = formatUsageExactCostText(entry.estimatedCostUsd, state);
             return (
               <div key={entry.model} className="key-models-popover-row">
                 <code className="key-models-popover-name">{entry.model}</code>
@@ -441,7 +442,14 @@ function KeyModelsInteractive({
                     {usageCountText(entry.calls, state)} {k('callsUnit')}
                   </strong>
                   <small>({sharePct}%)</small>
-                  {entryCost && <span className="key-models-popover-cost">{entryCost}</span>}
+                  {entryCost && (
+                    <span
+                      className="key-models-popover-cost"
+                      title={entryExactCost ?? undefined}
+                    >
+                      {entryCost}
+                    </span>
+                  )}
                 </span>
               </div>
             );
@@ -1074,7 +1082,9 @@ function KeyCardRecentStatusSection({
                         </span>
                       </span>
                     ) : (
-                      <span className="key-status-tooltip-stats">{k('noUsageInWindow')}</span>
+                      <span className="key-status-tooltip-stats">
+                        {state === 'complete' ? k('noUsageInWindow') : '—'}
+                      </span>
                     )}
                   </div>
                 )}
@@ -1199,6 +1209,14 @@ function KeyCardModelsSection({
               pct: otherSharePct,
             })
       : null;
+  const otherSummaryExactTitle =
+    extraCount > 0 && rankByCost && otherCost > 0
+      ? formatKeyOtherModelsSummary({
+          count: extraCount,
+          amount: formatUsageExactCostText(otherCost, state),
+          pct: otherSharePct,
+        })
+      : null;
   const handleOpenPopover = (target: HTMLElement | null) => {
     if (rankedModels.length === 0) return;
     clearCloseTimer();
@@ -1318,6 +1336,7 @@ function KeyCardModelsSection({
             {visibleModels.map((entry, idx) => {
               const sharePct = visibleSharePcts[idx] ?? 0;
               const entryCost = formatUsageCostText(entry.estimatedCostUsd, state);
+              const entryExactCost = formatUsageExactCostText(entry.estimatedCostUsd, state);
               const subMetaParts: string[] = [
                 `${usageCompactNumberText(entry.calls, state)} ${k('callsUnit')}`,
               ];
@@ -1337,7 +1356,12 @@ function KeyCardModelsSection({
                     {entryCost !== null ? (
                       <>
                         <span className="key-model-mix-sub">{subMetaParts.join(' · ')}</span>
-                        <strong className="key-model-mix-primary">{entryCost}</strong>
+                        <strong
+                          className="key-model-mix-primary"
+                          title={entryExactCost ?? undefined}
+                        >
+                          {entryCost}
+                        </strong>
                       </>
                     ) : (
                       <>
@@ -1359,7 +1383,10 @@ function KeyCardModelsSection({
           </div>
 
           {otherSummaryText && (
-            <div className="key-model-mix-other">
+            <div
+              className="key-model-mix-other"
+              title={otherSummaryExactTitle ?? undefined}
+            >
               <span className="key-model-mix-dot is-seg-other" aria-hidden="true" />
               <span>{otherSummaryText}</span>
             </div>
@@ -1387,6 +1414,7 @@ function KeyCardModelsSection({
             {rankedModels.map((entry, idx) => {
               const sharePct = popoverPcts[idx] ?? 0;
               const entryCost = formatUsageCostText(entry.estimatedCostUsd, state);
+              const entryExactCost = formatUsageExactCostText(entry.estimatedCostUsd, state);
               return (
                 <div key={entry.model} className="key-models-popover-row">
                   <code className="key-models-popover-name">{entry.model}</code>
@@ -1395,7 +1423,14 @@ function KeyCardModelsSection({
                       {usageCountText(entry.calls, state)} {k('callsUnit')}
                     </strong>
                     <small>({sharePct}%)</small>
-                    {entryCost && <span className="key-models-popover-cost">{entryCost}</span>}
+                    {entryCost && (
+                      <span
+                        className="key-models-popover-cost"
+                        title={entryExactCost ?? undefined}
+                      >
+                        {entryCost}
+                      </span>
+                    )}
                   </span>
                 </div>
               );
@@ -1658,9 +1693,9 @@ export function FreshApiKeyListViews({
                       {k('timeActiveShort')}{' '}
                       {usageCompactTimeText(usageItem.lastUsedAtMs, 'recent')}
                     </span>
-                  ) : (
+                  ) : usageItem.coverage.state === 'complete' ? (
                     <span className="key-card-meta-pill">{k('neverUsedShort')}</span>
-                  ))}
+                  ) : null)}
               </div>
 
               {/* 2. Crisp 1x4 White Usage Mini-Cards */}
@@ -1843,12 +1878,12 @@ export function FreshApiKeyListViews({
             const usageItem = usageById.get(keyItem.id);
             const usageState: UsageState = usageItem?.coverage.state ?? 'unknown';
             const usageProven = usageState === 'complete' || usageState === 'partial';
-            const lastUsedCompactText = usageItem
-              ? usageCompactTimeText(usageItem.lastUsedAtMs, 'recent')
-              : null;
-            const lastUsedFullText = usageItem
-              ? usageTimeText(usageItem.lastUsedAtMs)
-              : null;
+            const lastUsedCompactText =
+              usageProven && usageItem
+                ? usageCompactTimeText(usageItem.lastUsedAtMs, 'recent')
+                : null;
+            const lastUsedFullText =
+              usageProven && usageItem ? usageTimeText(usageItem.lastUsedAtMs) : null;
             const isRowCopying =
               rowCopyState?.id === keyItem.id && rowCopyState.status === 'copying';
             const rowCopied =
@@ -1997,7 +2032,7 @@ export function FreshApiKeyListViews({
                         <span className="key-time-prefix">{k('timeActiveShort')}</span>
                         <span className="key-time-val">{lastUsedCompactText}</span>
                       </span>
-                    ) : usageProven ? (
+                    ) : usageState === 'complete' ? (
                       <span
                         className="key-time-primary is-unused"
                         data-testid={'key-last-used-' + keyItem.id}

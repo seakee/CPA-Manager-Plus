@@ -307,6 +307,20 @@ func TestStatusNeverPerformsDiscoveryNetwork(t *testing.T) {
 	if source.requests.Load() != 0 {
 		t.Fatalf("Status() discovery requests = %d, want 0", source.requests.Load())
 	}
+
+	unknownSvc := New(
+		&memoryStore{},
+		&observationOnlyRuntime{status: embeddedObservation("8.3.4-custom")},
+		model.RuntimeModeEmbedded,
+	)
+	unknownSvc.source = source
+	unknownStatus, err := unknownSvc.Status(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if unknownStatus.State != StateUnknownVersion || unknownStatus.Stale || unknownStatus.Actionable {
+		t.Fatalf("unknown-version Status() = %#v, want state=%q stale=false actionable=false", unknownStatus, StateUnknownVersion)
+	}
 }
 
 func TestCheckCooldownUsesOneDiscoveryAndFreshRuntimeObservation(t *testing.T) {

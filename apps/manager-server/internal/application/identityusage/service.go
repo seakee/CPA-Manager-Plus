@@ -240,13 +240,14 @@ type evidence struct {
 	// incompleteDays are the Upgrade marks overlapping the read range. They are
 	// permanent, so they bound the window for the life of the store.
 	incompleteDays []ports.IncompleteDay
-	// requestedFromMS is the window the caller asked for; windowFromMS is the
-	// earliest instant Manager can actually prove. A window that starts before
-	// the latter is a lower bound, never a complete observation.
-	requestedFromMS   int64
-	windowFromMS      int64
-	windowToMS        int64
-	adoptedPreBinding bool
+	// requestedFromMS is the window the caller asked for; dataFromMS is the
+	// key's attributed visibility floor; completenessFromMS is the continuous
+	// gap-free collection proof floor.
+	requestedFromMS    int64
+	dataFromMS         int64
+	completenessFromMS int64
+	windowToMS         int64
+	adoptedPreBinding  bool
 }
 
 func isNativeOrigin(origin string) bool {
@@ -305,17 +306,27 @@ func evaluate(in evidence) (ports.State, string) {
 			return ports.StatePartial, "projection_catching_up"
 		}
 		return ports.StateUnknown, "projection_catching_up"
-	case in.windowFromMS >= in.windowToMS:
+	case in.dataFromMS >= in.windowToMS:
 		if preBindingProven && isNativeOrigin(in.binding.Origin) {
 			return ports.StateComplete, "observed"
 		}
-		// Nothing inside the requested range was ever observed. Publishing a
+		// Nothing inside the requested range was ever attributable. Publishing a
 		// zero here would claim a proven quiet window that does not exist.
 		return ports.StateUnknown, "window_unobserved"
-	case in.windowFromMS > in.requestedFromMS && !preBindingProven:
-		// Collection started inside the requested window, or a non-native key
-		// was bound after the requested window opened, so the numbers are a
-		// lower bound for it.
+	case in.completenessFromMS >= in.windowToMS:
+		if in.window.Totals.Calls > 0 {
+			return ports.StatePartial, "window_partial"
+		}
+		if preBindingProven && isNativeOrigin(in.binding.Origin) {
+			return ports.StateComplete, "observed"
+		}
+		// No continuous collection covers the requested range and zero calls were
+		// recorded, so Manager withholds unproven zeroes.
+		return ports.StateUnknown, "window_unobserved"
+	case in.completenessFromMS > in.requestedFromMS && !preBindingProven:
+		// Collection started or restarted inside the requested window, or a
+		// non-native key was bound after the requested window opened, so the
+		// numbers are a lower bound for it.
 		return ports.StatePartial, "window_partial"
 	case in.window.UnmappedEvents > 0:
 		return ports.StatePartial, "identity_unmapped"
@@ -347,7 +358,13 @@ func (s *Service) Detail(ctx context.Context, id identity.APIKeyID, fromMS, toMS
 	if fromMS <= 0 || toMS <= fromMS || toMS-fromMS > MaxWindowMS {
 		return DetailResponse{}, ErrWindow
 	}
-	in := evidence{phase: s.phase(), requestedFromMS: fromMS, windowFromMS: fromMS, windowToMS: toMS}
+	in := evidence{
+		phase:              s.phase(),
+		requestedFromMS:    fromMS,
+		dataFromMS:         fromMS,
+		completenessFromMS: fromMS,
+		windowToMS:         toMS,
+	}
 	var err error
 	if in.collectingAt, err = s.repo.CollectionStartedAtMS(ctx); err != nil {
 		return DetailResponse{}, err
@@ -357,17 +374,16 @@ func (s *Service) Detail(ctx context.Context, id identity.APIKeyID, fromMS, toMS
 		return DetailResponse{}, in.bindingErr
 	}
 	in.adoptedPreBinding = in.bindingErr == nil && in.binding.Origin == "adopted" && s.allowAdoptedPreBinding(ctx)
-	// Manager can only prove a window from the later of the proven collection
-	// start and the key's own attribution start.
-	if in.collectingAt > in.windowFromMS {
-		in.windowFromMS = in.collectingAt
+	// Attributed visibility starts at the later of the requested window and the
+	// key's own attribution start; continuous completeness additionally requires
+	// the unbroken collection start.
+	if in.bindingErr == nil && in.binding.FirstSeenAtMS > in.dataFromMS {
+		in.dataFromMS = in.binding.FirstSeenAtMS
 	}
-	if in.bindingErr == nil && in.binding.FirstSeenAtMS > in.windowFromMS {
-		in.windowFromMS = in.binding.FirstSeenAtMS
-	}
+	in.completenessFromMS = max(in.dataFromMS, in.collectingAt)
 	responseFromMS := fromMS
-	if in.windowFromMS > fromMS && in.windowFromMS < toMS {
-		responseFromMS = in.windowFromMS
+	if in.dataFromMS > fromMS && in.dataFromMS < toMS {
+		responseFromMS = in.dataFromMS
 	}
 	bucketMS := bucketFor(toMS - responseFromMS)
 	response := DetailResponse{KeyID: string(id), FromMS: responseFromMS, ToMS: toMS, BucketMS: bucketMS, Series: []SeriesPoint{}}
@@ -375,22 +391,22 @@ func (s *Service) Detail(ctx context.Context, id identity.APIKeyID, fromMS, toMS
 	// only meaningful once the key itself is attributable.
 	if in.collectingAt > 0 && in.bindingErr == nil {
 		in.projection, in.projectionOK = s.projection(ctx)
-		if in.windowFromMS < toMS {
-			windows, err := s.repo.Windows(ctx, []ports.KeyRange{{APIKeyID: id, FromMS: in.windowFromMS}}, toMS)
+		if in.dataFromMS < toMS {
+			windows, err := s.repo.Windows(ctx, []ports.KeyRange{{APIKeyID: id, FromMS: in.dataFromMS}}, toMS)
 			if err != nil {
 				return DetailResponse{}, err
 			}
 			in.window = windows[id]
-			if in.rawDeleted, err = s.repo.RawDeletedIn(ctx, in.windowFromMS, toMS); err != nil {
+			if in.rawDeleted, err = s.repo.RawDeletedIn(ctx, in.dataFromMS, toMS); err != nil {
 				return DetailResponse{}, err
 			}
-			incompleteDays, err := s.repo.IncompleteDaysIn(ctx, in.windowFromMS, toMS)
+			incompleteDays, err := s.repo.IncompleteDaysIn(ctx, in.dataFromMS, toMS)
 			if err != nil {
 				return DetailResponse{}, err
 			}
 			// The mark bounds this window only when it falls inside it: a day
 			// before the key existed says nothing about the key's numbers.
-			in.incompleteDays = daysWithin(incompleteDays, in.windowFromMS, toMS)
+			in.incompleteDays = daysWithin(incompleteDays, in.dataFromMS, toMS)
 		}
 	}
 	state, reason := evaluate(in)
@@ -405,13 +421,13 @@ func (s *Service) Detail(ctx context.Context, id identity.APIKeyID, fromMS, toMS
 	// stand in for "not measured".
 	if state == ports.StateComplete || state == ports.StatePartial {
 		lastUsedAtMS := in.window.Totals.LastUsedAtMS
-		if explicitWindow && lastUsedAtMS != nil && *lastUsedAtMS < in.windowFromMS {
+		if explicitWindow && lastUsedAtMS != nil && *lastUsedAtMS < in.dataFromMS {
 			lastUsedAtMS = nil
-		} else if !explicitWindow && in.window.Totals.Calls == 0 && lastUsedAtMS != nil && *lastUsedAtMS < in.windowFromMS {
-			if *lastUsedAtMS < in.collectingAt {
+		} else if !explicitWindow && in.window.Totals.Calls == 0 && lastUsedAtMS != nil && *lastUsedAtMS < in.dataFromMS {
+			if in.rawDeleted || len(in.incompleteDays) > 0 {
 				lastUsedAtMS = nil
 			} else {
-				blindSpot, err := s.priorLastUsedBlindSpot(ctx, *lastUsedAtMS, in.windowFromMS)
+				blindSpot, err := s.priorLastUsedBlindSpot(ctx, *lastUsedAtMS, in.dataFromMS)
 				if err != nil {
 					return DetailResponse{}, err
 				}
@@ -435,8 +451,8 @@ func (s *Service) Detail(ctx context.Context, id identity.APIKeyID, fromMS, toMS
 		response.Totals = &totals
 		response.TopModels = in.window.TopModels
 		response.ModelCount = in.window.ModelCount
-		if in.windowFromMS < toMS {
-			buckets, err := s.repo.Series(ctx, id, in.windowFromMS, toMS, bucketMS)
+		if in.dataFromMS < toMS {
+			buckets, err := s.repo.Series(ctx, id, in.dataFromMS, toMS, bucketMS)
 			if err != nil {
 				return DetailResponse{}, err
 			}
@@ -491,9 +507,9 @@ func (s *Service) SummaryWindow(ctx context.Context, ids []identity.APIKeyID, fr
 	}
 	bindings := make(map[identity.APIKeyID]ports.Binding, len(ids))
 	bindingErrs := make(map[identity.APIKeyID]error, len(ids))
-	windowFromByID := make(map[identity.APIKeyID]int64, len(ids))
+	dataFromByID := make(map[identity.APIKeyID]int64, len(ids))
 	ranges := make([]ports.KeyRange, 0, len(ids))
-	var earliestWindowFromMS int64
+	var earliestDataFromMS int64
 	adoptedPreBindingChecked := false
 	adoptedPreBinding := false
 	allowAdoptedFor := func(binding ports.Binding) bool {
@@ -515,23 +531,20 @@ func (s *Service) SummaryWindow(ctx context.Context, ids []identity.APIKeyID, fr
 		if err != nil {
 			continue
 		}
-		windowFromMS := fromMS
-		if collectingAt > windowFromMS {
-			windowFromMS = collectingAt
+		dataFromMS := fromMS
+		if binding.FirstSeenAtMS > dataFromMS {
+			dataFromMS = binding.FirstSeenAtMS
 		}
-		if binding.FirstSeenAtMS > windowFromMS {
-			windowFromMS = binding.FirstSeenAtMS
-		}
-		windowFromByID[id] = windowFromMS
-		if collectingAt > 0 && windowFromMS < toMS {
-			if len(ranges) == 0 || windowFromMS < earliestWindowFromMS {
-				earliestWindowFromMS = windowFromMS
+		dataFromByID[id] = dataFromMS
+		if collectingAt > 0 && dataFromMS < toMS {
+			if len(ranges) == 0 || dataFromMS < earliestDataFromMS {
+				earliestDataFromMS = dataFromMS
 			}
-			slotsFromMS := windowFromMS
+			slotsFromMS := dataFromMS
 			if isPreBindingProven(binding, nil, collectingAt, fromMS, toMS, allowAdoptedFor(binding)) {
 				slotsFromMS = fromMS
 			}
-			ranges = append(ranges, ports.KeyRange{APIKeyID: id, FromMS: windowFromMS, SlotsFromMS: slotsFromMS})
+			ranges = append(ranges, ports.KeyRange{APIKeyID: id, FromMS: dataFromMS, SlotsFromMS: slotsFromMS})
 		}
 	}
 	windows := map[identity.APIKeyID]ports.Window{}
@@ -542,10 +555,10 @@ func (s *Service) SummaryWindow(ctx context.Context, ids []identity.APIKeyID, fr
 		if windows, err = s.repo.Windows(ctx, ranges, toMS); err != nil {
 			return SummaryResponse{}, err
 		}
-		if latestRawDeletedMS, anyRawDeleted, err = s.repo.LatestRawDeletedIn(ctx, earliestWindowFromMS, toMS); err != nil {
+		if latestRawDeletedMS, anyRawDeleted, err = s.repo.LatestRawDeletedIn(ctx, earliestDataFromMS, toMS); err != nil {
 			return SummaryResponse{}, err
 		}
-		if incompleteDays, err = s.repo.IncompleteDaysIn(ctx, earliestWindowFromMS, toMS); err != nil {
+		if incompleteDays, err = s.repo.IncompleteDaysIn(ctx, earliestDataFromMS, toMS); err != nil {
 			return SummaryResponse{}, err
 		}
 	}
@@ -559,19 +572,19 @@ func (s *Service) SummaryWindow(ctx context.Context, ids []identity.APIKeyID, fr
 			if bindingErrs[id] != nil {
 				continue
 			}
-			windowFromMS, ok := windowFromByID[id]
+			dataFromMS, ok := dataFromByID[id]
 			if !ok {
 				continue
 			}
 			w := windows[id]
-			if w.Totals.Calls == 0 && w.Totals.LastUsedAtMS != nil && *w.Totals.LastUsedAtMS >= collectingAt && *w.Totals.LastUsedAtMS < windowFromMS {
+			if w.Totals.Calls == 0 && w.Totals.LastUsedAtMS != nil && *w.Totals.LastUsedAtMS < dataFromMS {
 				scanFrom := *w.Totals.LastUsedAtMS + 1
-				if scanFrom < windowFromMS {
+				if scanFrom < dataFromMS {
 					if !hasPriorScan || scanFrom < minPriorScanMS {
 						minPriorScanMS = scanFrom
 					}
-					if !hasPriorScan || windowFromMS > maxPriorScanMS {
-						maxPriorScanMS = windowFromMS
+					if !hasPriorScan || dataFromMS > maxPriorScanMS {
+						maxPriorScanMS = dataFromMS
 					}
 					hasPriorScan = true
 				}
@@ -594,41 +607,43 @@ func (s *Service) SummaryWindow(ctx context.Context, ids []identity.APIKeyID, fr
 	hasPublished := false
 	for _, id := range ids {
 		item := SummaryItem{KeyID: string(id)}
-		windowFromMS, hasWindowFrom := windowFromByID[id]
-		if !hasWindowFrom {
-			windowFromMS = fromMS
+		dataFromMS, hasDataFrom := dataFromByID[id]
+		if !hasDataFrom {
+			dataFromMS = fromMS
 		}
+		completenessFromMS := max(dataFromMS, collectingAt)
 		window := windows[id]
-		keyRawDeleted := anyRawDeleted && bindingErrs[id] == nil && windowFromMS < toMS && windowFromMS <= latestRawDeletedMS
+		keyRawDeleted := anyRawDeleted && bindingErrs[id] == nil && dataFromMS < toMS && dataFromMS <= latestRawDeletedMS
 		in := evidence{
 			phase: phase, collectingAt: collectingAt,
 			binding: bindings[id], bindingErr: bindingErrs[id],
 			window: window, rawDeleted: keyRawDeleted,
-			// Only the days inside this key's provable window bound it: a mark
-			// before the key existed says nothing about its numbers.
-			incompleteDays:  daysWithin(incompleteDays, windowFromMS, toMS),
-			projection:      projection,
-			projectionOK:    projectionOK,
-			requestedFromMS:   fromMS,
-			windowFromMS:      windowFromMS,
-			windowToMS:        toMS,
-			adoptedPreBinding: bindingErrs[id] == nil && allowAdoptedFor(bindings[id]),
+			// Only the days inside this key's attributable window bound it: a
+			// mark before the key existed says nothing about its numbers.
+			incompleteDays:     daysWithin(incompleteDays, dataFromMS, toMS),
+			projection:         projection,
+			projectionOK:       projectionOK,
+			requestedFromMS:    fromMS,
+			dataFromMS:         dataFromMS,
+			completenessFromMS: completenessFromMS,
+			windowToMS:         toMS,
+			adoptedPreBinding:  bindingErrs[id] == nil && allowAdoptedFor(bindings[id]),
 		}
 		state, reason := evaluate(in)
 		item.Coverage = CoverageState{State: string(state), Reason: reason}
 		if state == ports.StateComplete || state == ports.StatePartial {
 			lastUsedAtMS := window.Totals.LastUsedAtMS
-			if explicitWindow && lastUsedAtMS != nil && *lastUsedAtMS < windowFromMS {
+			if explicitWindow && lastUsedAtMS != nil && *lastUsedAtMS < dataFromMS {
 				lastUsedAtMS = nil
-			} else if !explicitWindow && window.Totals.Calls == 0 && lastUsedAtMS != nil && *lastUsedAtMS < windowFromMS {
-				if *lastUsedAtMS < collectingAt {
+			} else if !explicitWindow && window.Totals.Calls == 0 && lastUsedAtMS != nil && *lastUsedAtMS < dataFromMS {
+				if keyRawDeleted || len(in.incompleteDays) > 0 {
 					lastUsedAtMS = nil
 				} else {
 					scanFrom := *lastUsedAtMS + 1
-					if scanFrom < windowFromMS && len(daysWithin(priorIncompleteDays, scanFrom, windowFromMS)) > 0 {
+					if scanFrom < dataFromMS && len(daysWithin(priorIncompleteDays, scanFrom, dataFromMS)) > 0 {
 						lastUsedAtMS = nil
-					} else if scanFrom < windowFromMS && anyPriorRawDeleted {
-						deletedInGap, err := s.repo.RawDeletedIn(ctx, scanFrom, windowFromMS)
+					} else if scanFrom < dataFromMS && anyPriorRawDeleted {
+						deletedInGap, err := s.repo.RawDeletedIn(ctx, scanFrom, dataFromMS)
 						if err != nil {
 							return SummaryResponse{}, err
 						}
@@ -650,8 +665,8 @@ func (s *Service) SummaryWindow(ctx context.Context, ids []identity.APIKeyID, fr
 			item.ModelCount = window.ModelCount
 			item.RecentSlots = window.RecentSlots
 			item.LastUsedAtMS = lastUsedAtMS
-			if windowFromMS < toMS && (!hasPublished || windowFromMS < publishedFromMS) {
-				publishedFromMS = windowFromMS
+			if dataFromMS < toMS && (!hasPublished || dataFromMS < publishedFromMS) {
+				publishedFromMS = dataFromMS
 				hasPublished = true
 			}
 		}
@@ -740,23 +755,23 @@ func (s *Service) projection(ctx context.Context) (ports.ProjectionState, bool) 
 	return state, true
 }
 
-func (s *Service) priorLastUsedBlindSpot(ctx context.Context, priorTS, windowFromMS int64) (bool, error) {
+func (s *Service) priorLastUsedBlindSpot(ctx context.Context, priorTS, dataFromMS int64) (bool, error) {
 	scanFrom := priorTS + 1
-	if scanFrom >= windowFromMS {
+	if scanFrom >= dataFromMS {
 		return false, nil
 	}
-	deleted, err := s.repo.RawDeletedIn(ctx, scanFrom, windowFromMS)
+	deleted, err := s.repo.RawDeletedIn(ctx, scanFrom, dataFromMS)
 	if err != nil {
 		return false, err
 	}
 	if deleted {
 		return true, nil
 	}
-	days, err := s.repo.IncompleteDaysIn(ctx, scanFrom, windowFromMS)
+	days, err := s.repo.IncompleteDaysIn(ctx, scanFrom, dataFromMS)
 	if err != nil {
 		return false, err
 	}
-	return len(daysWithin(days, scanFrom, windowFromMS)) > 0, nil
+	return len(daysWithin(days, scanFrom, dataFromMS)) > 0, nil
 }
 
 // daysWithin keeps the marks whose UTC day overlaps [fromMS, toMS). Stored

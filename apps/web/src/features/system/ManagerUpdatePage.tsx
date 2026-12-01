@@ -2233,7 +2233,11 @@ export function ManagerUpdatePage({
     failed && !error && checkErrorKind === 'index_not_found' && !checkedTime
   );
   const actionableCPAMPStale = Boolean(
-    stale && (state !== 'never_checked' || Boolean(checkedTime)) && !isBenignChannelUnpublished
+    stale &&
+      state !== 'unknown_version' &&
+      !isUnknownVersionFailure &&
+      (state !== 'never_checked' || Boolean(checkedTime)) &&
+      !isBenignChannelUnpublished
   );
   const actionableCPAMPFailure = Boolean(
     (failed && !isBenignChannelUnpublished) || actionableCPAMPStale
@@ -2250,6 +2254,7 @@ export function ManagerUpdatePage({
   const actionableCPAStale = Boolean(
     cpa.status?.mode !== 'external' &&
       cpa.status?.stale &&
+      cpa.status?.state !== 'unknown_version' &&
       (cpa.status?.state !== 'never_checked' || hasCPAPriorCache)
   );
   const cpaHasWarning = Boolean(

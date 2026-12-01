@@ -798,7 +798,8 @@ describe('Fresh client key persistence UI', () => {
     });
     expect(view()).toContain(k('usageColumn'));
     renderer.root.findByProps({ 'data-testid': 'key-usage-' + key.id });
-    expect(view()).toContain('≥3');
+    expect(view()).toContain('3');
+    expect(view()).not.toContain('≥');
     expect(view()).not.toContain(k('usageStatePartial'));
     const partialTrigger = renderer.root.findByProps({ 'data-testid': 'open-key-usage-' + key.id });
     await act(async () => {
@@ -4723,7 +4724,8 @@ describe('Fresh client key persistence UI', () => {
     expect(pcts).toEqual([34, 33, 33]);
     expect(pcts.reduce((sum, n) => sum + n, 0)).toBeLessThanOrEqual(100);
     const cardModelsText = readText(cardModelsSection);
-    expect(cardModelsText).toContain('1 other model · ≥5 calls');
+    expect(cardModelsText).toContain('1 other model · 5 calls');
+    expect(cardModelsText).not.toContain('≥');
     expect(cardModelsText).not.toContain('(0%)');
   });
 
@@ -5773,7 +5775,7 @@ describe('Fresh client key persistence UI', () => {
     expect(summaryCalls).toBe(2);
   });
 
-  it('renders partial sub-cent cost as >$0.00 in compact cell and ≥$0.0037 in exact title/popover without dual operators', async () => {
+  it('renders partial sub-cent cost as <$0.01 in compact views and $0.0037 in exact title/popover without >= or >$0.00', async () => {
     const fetchMock = vi.fn<typeof fetch>().mockResolvedValueOnce(
       Response.json({
         keys: [key],
@@ -5805,13 +5807,14 @@ describe('Fresh client key persistence UI', () => {
 
     const usageCell = renderer.root.findByProps({ 'data-testid': `key-usage-${key.id}` });
     const usageText = readText(usageCell);
-    expect(usageText).toContain('>$0.00');
-    expect(usageText).not.toContain('≥<$0.01');
-    expect(view()).not.toContain('≥<$0.01');
+    expect(usageText).toContain('<$0.01');
+    expect(usageText).not.toContain('>$0.00');
+    expect(view()).not.toContain('≥');
 
     const costMetric = usageCell.findByProps({ className: 'key-history-metric is-cost' });
-    expect(costMetric.props['aria-label']).toContain('≥$0.0037');
-    expect(costMetric.props.title).toContain('≥$0.0037');
+    expect(costMetric.props['aria-label']).toContain('$0.0037');
+    expect(costMetric.props.title).toContain('$0.0037');
+    expect(costMetric.props.title).not.toContain('≥');
 
     const trigger = renderer.root.findByProps({ 'data-testid': `open-key-usage-${key.id}` });
     await act(async () => {
@@ -5820,7 +5823,135 @@ describe('Fresh client key persistence UI', () => {
     const popoverText = readText(
       renderer.root.findByProps({ 'data-testid': `key-usage-popover-${key.id}` })
     );
-    expect(popoverText).toContain('≥$0.0037');
-    expect(popoverText).not.toContain('≥<$0.01');
+    expect(popoverText).toContain('$0.0037');
+    expect(popoverText).not.toContain('≥');
+    expect(popoverText).not.toContain('>$0.00');
+
+    // Hovering models popover also exposes exact USD cost in title while keeping compact <$0.01 text.
+    const modelsBtn = renderer.root.findByProps({ 'data-testid': `key-models-trigger-${key.id}` });
+    await act(async () => {
+      modelsBtn.props.onMouseEnter({ currentTarget: null });
+    });
+    const modelsPopover = renderer.root.findByProps({ 'data-testid': `key-models-popover-${key.id}` });
+    const popoverCost = modelsPopover.findByProps({ className: 'key-models-popover-cost' });
+    expect(readText(popoverCost)).toBe('<$0.01');
+    expect(popoverCost.props.title).toBe('$0.0037');
+  });
+
+  it('renders neverUsedShort only for complete zero-usage keys and withholds it under partial coverage in table and card views', async () => {
+    const lastUsedAtMs = Date.UTC(2026, 0, 2, 3, 4);
+    const completeZeroKey = {
+      ...key,
+      id: '1'.repeat(32),
+      requestId: 'a'.repeat(32),
+      maskedPreview: 'cpamp_sk_…1111',
+      name: 'Complete Zero Key',
+    };
+    const partialZeroKey = {
+      ...key,
+      id: '2'.repeat(32),
+      requestId: 'b'.repeat(32),
+      maskedPreview: 'cpamp_sk_…2222',
+      name: 'Partial Zero Key',
+    };
+    const partialUsedKey = {
+      ...key,
+      id: '3'.repeat(32),
+      requestId: 'c'.repeat(32),
+      maskedPreview: 'cpamp_sk_…3333',
+      name: 'Partial Used Key',
+    };
+    await mount(
+      vi.fn<typeof fetch>().mockImplementation(() =>
+        Promise.resolve(
+          Response.json({
+            keys: [completeZeroKey, partialZeroKey, partialUsedKey],
+            gatewayPending: false,
+            revocationAvailable: true,
+          })
+        )
+      ),
+      vi.fn(),
+      {
+        fromMs: 1,
+        toMs: 2,
+        coverage: { state: 'partial', reason: 'window_partial' },
+        items: [
+          {
+            keyId: completeZeroKey.id,
+            calls: 0,
+            success: 0,
+            failure: 0,
+            lastUsedAtMs: null,
+            recentSlots: [{ startMs: 1_000, endMs: 1_500, success: 0, failure: 0 }],
+            coverage: { state: 'complete', reason: 'observed' },
+          },
+          {
+            keyId: partialZeroKey.id,
+            calls: 0,
+            success: 0,
+            failure: 0,
+            lastUsedAtMs: null,
+            recentSlots: [{ startMs: 1_000, endMs: 1_500, success: 0, failure: 0 }],
+            coverage: { state: 'partial', reason: 'window_partial' },
+          },
+          {
+            keyId: partialUsedKey.id,
+            calls: 2,
+            success: 2,
+            failure: 0,
+            lastUsedAtMs,
+            coverage: { state: 'partial', reason: 'window_partial' },
+          },
+        ],
+      }
+    );
+
+    expect(
+      readText(renderer.root.findByProps({ 'data-testid': `key-last-used-${completeZeroKey.id}` }))
+    ).toBe(k('neverUsedShort'));
+    const partialZeroLastUsedText = readText(
+      renderer.root.findByProps({ 'data-testid': `key-last-used-${partialZeroKey.id}` })
+    );
+    expect(partialZeroLastUsedText).not.toContain(k('neverUsedShort'));
+    expect(partialZeroLastUsedText).toBe(`${k('timeActiveShort')}—`);
+    const partialUsedLastUsedText = readText(
+      renderer.root.findByProps({ 'data-testid': `key-last-used-${partialUsedKey.id}` })
+    );
+    expect(partialUsedLastUsedText).toContain(k('timeActiveShort'));
+    expect(partialUsedLastUsedText).not.toContain(k('neverUsedShort'));
+    expect(partialUsedLastUsedText).not.toContain('—');
+
+    await act(async () =>
+      renderer.root.findByProps({ 'data-testid': 'key-view-cards' }).props.onClick()
+    );
+    expect(
+      readText(renderer.root.findByProps({ 'data-testid': `key-card-${completeZeroKey.id}` }))
+    ).toContain(k('neverUsedShort'));
+    expect(
+      readText(renderer.root.findByProps({ 'data-testid': `key-card-${partialZeroKey.id}` }))
+    ).not.toContain(k('neverUsedShort'));
+    const partialUsedCardText = readText(
+      renderer.root.findByProps({ 'data-testid': `key-card-${partialUsedKey.id}` })
+    );
+    expect(partialUsedCardText).toContain(k('timeActiveShort'));
+    expect(partialUsedCardText).not.toContain(k('neverUsedShort'));
+
+    // Hovering an empty slot in card status bar shows noUsageInWindow only under complete coverage,
+    // and em-dash under partial coverage.
+    const completeCard = renderer.root.findByProps({ 'data-testid': `key-card-${completeZeroKey.id}` });
+    const completeSlot = completeCard.findAllByProps({ className: 'key-status-block-wrap' })[0]!;
+    await act(async () => {
+      completeSlot.props.onPointerEnter({ pointerType: 'mouse' });
+    });
+    expect(readText(completeCard.findByProps({ className: 'key-status-tooltip-stats' }))).toBe(
+      k('noUsageInWindow')
+    );
+    const partialCard = renderer.root.findByProps({ 'data-testid': `key-card-${partialZeroKey.id}` });
+    const partialSlot = partialCard.findAllByProps({ className: 'key-status-block-wrap' })[0]!;
+    await act(async () => {
+      partialSlot.props.onPointerEnter({ pointerType: 'mouse' });
+    });
+    expect(readText(partialCard.findByProps({ className: 'key-status-tooltip-stats' }))).toBe('—');
   });
 });

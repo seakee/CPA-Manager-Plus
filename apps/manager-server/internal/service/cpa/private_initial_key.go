@@ -499,12 +499,11 @@ func (p proofPosture) validAuthDir(dir string) bool {
 // privatePluginDir is the private S1 seed's plugin root.
 const privatePluginDir = "/runtime/gateway/plugins"
 
-// validPluginDir accepts the private fixed path, or the canonical
-// Supervisor-owned plugin root (<supervisorRoot>/plugins) of this installation.
-// The immutable destination is <supervisorRoot>/destination, which publish
-// replaces whole, so the plugin root is its sibling <supervisorRoot>/plugins:
-// it survives every re-staged destination and a Runtime restart, and no request
-// can point it elsewhere.
+// validPluginDir accepts the private fixed path for S1 seed posture, or the
+// installation's canonical managed plugin roots: <runtimeRoot>/gateway/plugins
+// (sibling of <runtimeRoot>/supervisor, where CPA 8.0.x cwd/data and CPA 8.1.x
+// dirname(plugins.dir)/data converge) and legacy <supervisorRoot>/plugins (for
+// pre-migration destinations and CPAMP slot rollback compatibility).
 func (p proofPosture) validPluginDir(dir string) bool {
 	if !p.managed {
 		return dir == privatePluginDir
@@ -514,6 +513,10 @@ func (p proofPosture) validPluginDir(dir string) bool {
 	}
 	for _, root := range p.effectiveSupervisorRoots() {
 		if dir == root+"/plugins" {
+			return true
+		}
+		runtimeRoot := path.Dir(root)
+		if runtimeRoot != "/" && runtimeRoot != "." && dir == path.Join(runtimeRoot, "gateway", "plugins") {
 			return true
 		}
 	}

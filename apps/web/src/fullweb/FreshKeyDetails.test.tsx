@@ -2287,7 +2287,7 @@ describe('Canonical key detail and rename', () => {
       renderer.root.findByProps({ 'data-testid': 'key-detail-tab-usage' }).props.onClick();
     });
 
-    // Partial totals have >=, but avg ratios do NOT have >=
+    // Neither partial totals nor avg ratios include >= prefixes
     const kpiMetas = renderer.root
       .findByProps({ 'data-testid': 'key-usage-totals' })
       .findAllByProps({ 'data-metric-summary-meta': 'true' })
@@ -3583,5 +3583,139 @@ describe('Canonical key detail and rename', () => {
     });
     expect(usageUrls.some((url) => url.includes('from_ms='))).toBe(true);
     expect(usageUrls.some((url) => url.endsWith(`/api-keys/${adoptedKey.id}/usage`))).toBe(true);
+  });
+
+  it('renders noUsageInWindow only for complete coverage without lastUsedAtMs and withholds it under partial coverage', async () => {
+    const readText = (node: unknown): string => {
+      if (typeof node === 'string' || typeof node === 'number') return String(node);
+      if (Array.isArray(node)) return node.map(readText).join('');
+      if (!node || typeof node !== 'object' || !('children' in node)) return '';
+      return readText(node.children);
+    };
+    const zeroTotals = {
+      calls: 0,
+      success: 0,
+      failure: 0,
+      inputTokens: 0,
+      outputTokens: 0,
+      totalTokens: 0,
+      lastUsedAtMs: null,
+    };
+
+    await mount(vi.fn<typeof fetch>().mockResolvedValue(Response.json(key)), key.id, {
+      keyId: key.id,
+      fromMs: 1_000,
+      toMs: 2_000,
+      bucketMs: 1_000,
+      coverage: {
+        state: 'partial',
+        reason: 'window_partial',
+        collectingSinceMs: 1_500,
+        lastProcessedEventId: 0,
+        targetEventId: 0,
+      },
+      totals: zeroTotals,
+      series: [],
+    });
+    expect(
+      readText(renderer.root.findByProps({ 'data-testid': 'detail-last-active' }))
+    ).toBe('—');
+    expect(
+      readText(renderer.root.findByProps({ 'data-testid': 'key-overview-kpi-strip' }))
+    ).not.toContain(k('noUsageInWindow'));
+    expect(
+      readText(renderer.root.findByProps({ 'data-testid': 'key-usage-totals' }))
+    ).not.toContain(k('noUsageInWindow'));
+    const partialEmpty = renderer.root.findByProps({ 'data-testid': 'key-usage-empty' });
+    expect(readText(partialEmpty)).toBe('—');
+    expect(readText(partialEmpty)).not.toContain(k('usageNoCalls'));
+
+    await act(async () => renderer.unmount());
+    await mount(vi.fn<typeof fetch>().mockResolvedValue(Response.json(key)), key.id, {
+      keyId: key.id,
+      fromMs: 1_000,
+      toMs: 2_000,
+      bucketMs: 1_000,
+      coverage: {
+        state: 'complete',
+        reason: 'observed',
+        collectingSinceMs: 1_000,
+        lastProcessedEventId: 0,
+        targetEventId: 0,
+      },
+      totals: zeroTotals,
+      series: [],
+    });
+    expect(
+      readText(renderer.root.findByProps({ 'data-testid': 'detail-last-active' }))
+    ).toBe(k('noUsageInWindow'));
+    expect(
+      readText(renderer.root.findByProps({ 'data-testid': 'key-overview-kpi-strip' }))
+    ).toContain(k('noUsageInWindow'));
+    expect(
+      readText(renderer.root.findByProps({ 'data-testid': 'key-usage-totals' }))
+    ).toContain(k('noUsageInWindow'));
+    const completeEmpty = renderer.root.findByProps({ 'data-testid': 'key-usage-empty' });
+    expect(readText(completeEmpty)).toBe(k('usageNoCalls'));
+  });
+
+  it('displays <$0.01 for sub-cent costs while exposing exact USD values on hover across KPI, avg-cost meta, and model breakdown', async () => {
+    const readNodeText = (node: unknown): string => {
+      if (typeof node === 'string' || typeof node === 'number') return String(node);
+      if (Array.isArray(node)) return node.map(readNodeText).join('');
+      if (!node || typeof node !== 'object' || !('children' in node)) return '';
+      return readNodeText(node.children);
+    };
+    const now = 1_700_000_000_000;
+    await mount(vi.fn<typeof fetch>().mockResolvedValue(Response.json(key)), key.id, {
+      keyId: key.id,
+      fromMs: now - 3_600_000,
+      toMs: now,
+      bucketMs: 300_000,
+      coverage: {
+        state: 'partial',
+        reason: 'window_partial',
+        collectingSinceMs: now - 1_800_000,
+        lastProcessedEventId: 10,
+        targetEventId: 10,
+      },
+      totals: {
+        calls: 2,
+        success: 2,
+        failure: 0,
+        inputTokens: 400,
+        outputTokens: 100,
+        totalTokens: 500,
+        estimatedCostUsd: 0.0037,
+        lastUsedAtMs: now - 1_000,
+      },
+      topModels: [
+        { model: 'MiniMax-M3.1-Flash', calls: 2, totalTokens: 500, estimatedCostUsd: 0.0037 },
+      ],
+      modelCount: 1,
+      series: [{ bucketMs: now - 300_000, calls: 2, failure: 0, totalTokens: 500 }],
+    });
+
+    await act(async () => {
+      renderer.root.findByProps({ 'data-testid': 'key-detail-tab-usage' }).props.onClick();
+    });
+
+    const totalsNode = renderer.root.findByProps({ 'data-testid': 'key-usage-totals' });
+    const costCard = totalsNode.findByProps({ 'data-summary-icon': 'cost' });
+    const costValue = costCard.findByProps({ 'data-metric-summary-value': 'true' });
+    const costMeta = costCard.findByProps({ 'data-metric-summary-meta': 'true' });
+    expect(readNodeText(costValue)).toBe('<$0.01');
+    expect(costValue.props.title).toBe('$0.0037');
+    expect(readNodeText(costMeta)).toContain('<$0.01');
+    expect(costMeta.props.title).toContain('$0.00185');
+
+    const modelsNode = renderer.root.findByProps({ 'data-testid': 'key-usage-models' });
+    const modelCostStrong = modelsNode.findByType('strong');
+    expect(readNodeText(modelCostStrong)).toBe('<$0.01');
+    expect(modelCostStrong.props.title).toBe('$0.0037');
+
+    const usageText = readNodeText(renderer.root);
+    expect(usageText).not.toContain('≥');
+    expect(usageText).not.toContain('>$0.00');
   });
 });

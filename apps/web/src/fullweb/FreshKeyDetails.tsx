@@ -90,6 +90,7 @@ function buildKeySummaryKpiCards(
   state: UsageState
 ) {
   const proven = (state === 'complete' || state === 'partial') && Boolean(totals);
+  const complete = state === 'complete' && Boolean(totals);
   const calls = totals?.calls;
   const success = totals?.success ?? 0;
   const failure = totals?.failure ?? 0;
@@ -102,7 +103,7 @@ function buildKeySummaryKpiCards(
       : null;
   const callsMeta = lastUsedCompact
     ? `${k('usageLastUsed')} ${lastUsedCompact}`
-    : proven
+    : complete
       ? k('noUsageInWindow')
       : '—';
   const successMeta = proven
@@ -116,6 +117,10 @@ function buildKeySummaryKpiCards(
     proven && estimatedCostUsd !== undefined && (calls ?? 0) > 0
       ? `${k('usageAvgPerCall')} ${usageCompactUsdText(estimatedCostUsd / (calls ?? 1), 'complete')} / ${k('callsUnit')}`
       : '—';
+  const avgCostMetaTitle =
+    proven && estimatedCostUsd !== undefined && (calls ?? 0) > 0
+      ? `${k('usageAvgPerCall')} ${usageExactUsdText(estimatedCostUsd / (calls ?? 1), 'complete')} / ${k('callsUnit')}`
+      : undefined;
 
   return [
     {
@@ -165,6 +170,7 @@ function buildKeySummaryKpiCards(
           ? usageExactUsdText(estimatedCostUsd, state)
           : undefined,
       meta: avgCostMeta,
+      metaTitle: avgCostMetaTitle,
       icon: 'cost' as const,
       accent: 'amber' as const,
     },
@@ -2125,6 +2131,8 @@ export function FreshKeyDetails({
   const overviewCoverageState: UsageState = overviewUsage?.coverage.state ?? 'unknown';
   const overviewProven =
     overviewCoverageState === 'complete' || overviewCoverageState === 'partial';
+  const overviewComplete =
+    overviewCoverageState === 'complete' && Boolean(overviewUsage?.totals);
   const overviewLastActiveTime =
     overviewProven && overviewUsage?.totals?.lastUsedAtMs
       ? detailTime(overviewUsage.totals.lastUsedAtMs)
@@ -2539,14 +2547,14 @@ export function FreshKeyDetails({
                       </DrawerDlRow>
                       <DrawerDlRow
                         label={k('overviewLastActiveLabel')}
-                        muted={overviewProven && !overviewLastActiveTime}
+                        muted={overviewComplete && !overviewLastActiveTime}
                         valueTestId="detail-last-active"
                       >
                         {overviewLastActiveTime ? (
                           <time dateTime={overviewLastActiveTime.iso}>
                             {overviewLastActiveTime.label}
                           </time>
-                        ) : overviewProven ? (
+                        ) : overviewComplete ? (
                           k('noUsageInWindow')
                         ) : (
                           '—'
@@ -2727,7 +2735,7 @@ export function FreshKeyDetails({
                                   className="key-usage-empty-state"
                                   data-testid="key-usage-empty"
                                 >
-                                  {k('usageNoCalls')}
+                                  {usage.coverage.state === 'complete' ? k('usageNoCalls') : '—'}
                                 </p>
                               )}
                           </>
@@ -2742,7 +2750,7 @@ export function FreshKeyDetails({
                         <DrawerSectionCard
                           variant="default"
                           icon={<FullWebIcon name="trendingUp" size={15} />}
-                          title={`${k('usageTrendTitle')}${isZeroSeries ? ` · ${k('usageNoCalls')}` : ''}`}
+                          title={`${k('usageTrendTitle')}${isZeroSeries && usage.coverage.state === 'complete' ? ` · ${k('usageNoCalls')}` : ''}`}
                           testId="key-usage-series"
                           metaActions={
                             <span className="key-usage-legend">
@@ -2953,7 +2961,9 @@ export function FreshKeyDetails({
                                           {m.estimatedCostUsd !== undefined && (
                                             <>
                                               <span className="key-usage-model-sep">·</span>
-                                              <strong>
+                                              <strong
+                                                title={usageExactUsdText(m.estimatedCostUsd, state)}
+                                              >
                                                 {usageCompactUsdText(m.estimatedCostUsd, state)}
                                               </strong>
                                             </>

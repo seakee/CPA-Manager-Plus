@@ -266,19 +266,24 @@ func TestProveAdoptedDestinationRunsTheProductionRules(t *testing.T) {
 	if got, err := ProveAdoptedDestination(t.Context(), server.URL, testManagement()); err != nil || len(got) != 2 {
 		t.Fatalf("the adopted destination with file logging enabled did not prove: %v %v", got, err)
 	}
+	served.Store(strings.Replace(root, `"/runtime/supervisor/plugins"`, `"/runtime/gateway/plugins"`, 1))
+	if got, err := ProveAdoptedDestination(t.Context(), server.URL, testManagement()); err != nil || len(got) != 2 {
+		t.Fatalf("the adopted destination with canonical gateway plugins dir did not prove: %v %v", got, err)
+	}
 	served.Store(root)
 	for name, document := range map[string]string{
 		// Every one of these passes the record-independent subset the harness used
 		// to apply; each is a destination the product refuses.
-		"loopback host":               strings.Replace(root, `"host":"0.0.0.0"`, `"host":"127.0.0.1"`, 1),
-		"panel enabled":               strings.Replace(root, `"disable-control-panel":true`, `"disable-control-panel":false`, 1),
-		"foreign auth":                strings.Replace(root, `"/runtime/supervisor/destination/auth"`, `"/runtime/gateway/auth"`, 1),
-		"gateway destination auth":    strings.Replace(root, `"/runtime/supervisor/destination/auth"`, `"/runtime/gateway/destination/auth"`, 1),
-		"same suffix temp auth":       strings.Replace(root, `"/runtime/supervisor/destination/auth"`, `"/tmp/x/supervisor/destination/auth"`, 1),
-		"foreign plugins":             strings.Replace(root, `"/runtime/supervisor/plugins"`, `"/runtime/gateway/plugins"`, 1),
-		"same suffix temp plugin":     strings.Replace(root, `"/runtime/supervisor/plugins"`, `"/tmp/x/supervisor/plugins"`, 1),
-		"non-boolean logging-to-file": strings.Replace(root, `"logging-to-file":false`, `"logging-to-file":"true"`, 1),
-		"unknown log key":             strings.Replace(root, `"logging-to-file":false`, `"logging-to-file":true,"log-dir":"/tmp/logs"`, 1),
+		"loopback host":                   strings.Replace(root, `"host":"0.0.0.0"`, `"host":"127.0.0.1"`, 1),
+		"panel enabled":                   strings.Replace(root, `"disable-control-panel":true`, `"disable-control-panel":false`, 1),
+		"foreign auth":                    strings.Replace(root, `"/runtime/supervisor/destination/auth"`, `"/runtime/gateway/auth"`, 1),
+		"gateway destination auth":        strings.Replace(root, `"/runtime/supervisor/destination/auth"`, `"/runtime/gateway/destination/auth"`, 1),
+		"same suffix temp auth":           strings.Replace(root, `"/runtime/supervisor/destination/auth"`, `"/tmp/x/supervisor/destination/auth"`, 1),
+		"foreign plugins":                 strings.Replace(root, `"/runtime/supervisor/plugins"`, `"/tmp/plugins"`, 1),
+		"same suffix temp plugin":         strings.Replace(root, `"/runtime/supervisor/plugins"`, `"/tmp/x/supervisor/plugins"`, 1),
+		"same suffix temp gateway plugin": strings.Replace(root, `"/runtime/supervisor/plugins"`, `"/tmp/x/gateway/plugins"`, 1),
+		"non-boolean logging-to-file":     strings.Replace(root, `"logging-to-file":false`, `"logging-to-file":"true"`, 1),
+		"unknown log key":                 strings.Replace(root, `"logging-to-file":false`, `"logging-to-file":true,"log-dir":"/tmp/logs"`, 1),
 		"port moved":                  strings.Replace(root, `"port":8317`, `"port":8318`, 1),
 		"plugin store":                strings.Replace(root, `"enabled":false`, `"enabled":false,"store":{}`, 1),
 	} {

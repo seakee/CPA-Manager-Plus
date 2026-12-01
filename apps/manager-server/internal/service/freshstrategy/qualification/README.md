@@ -14,11 +14,11 @@ The single build-bound `consumer.json` controls authorization. No fixture, CI
 job, request, environment variable or Runtime observation can change it in a
 running Manager.
 
-The current [CPA v8-only scoped acceptance](evidence/0368995912a8905784ac3ede6dd4900028da8737bba25f7b5e0891e01883bbd9.md)
+The current [CPA v8-only scoped acceptance](evidence/50f91f00332cc9d4abb71d5451851d7ac7d6e0a6a7bd9eb9b8599e39fd203c22.md)
 binds the actual source and destination executions to official CPA `v8.0.55`.
 Both real-process producers passed from immutable implementation
-`0c3a678d8b9e3013a7a1bba39203d2b7044db3ec`
-(tree `6e2c1f4b2e1b3e2e9dab77184bed306d9e27ab51`). The build read a clean
+`9c452dfb52a993dc044ed63d5476fc7e4b11cd6e`
+(tree `371ab37763a0a8fb0dee8e1e683737cbd86fc350`). The build read a clean
 `git archive` of that commit rather than host scratch directories. Race-enabled
 Linux/amd64 test tools and the Runtime Supervisor were newly compiled under an
 unprivileged identity in `golang:1.26.11-bookworm`, then executed in a throwaway
@@ -32,26 +32,26 @@ The private `legacy_managed` class now denotes a constrained legacy-layout v0
 safe read on CPA v8, not a supported pre-v8 runtime or public Fresh admission.
 
 The current consumer implementation SHA-256 is
-`55190f6d5a3edb0d825d55bb69fc2d7874669dea5986b93b0c516785a68d4d2e`.
+`ae45cef953490090be88fcfe15a1be9a88db67df5e5c40009f8bd4621aa91ec3`.
 The independently audited 11-file Runtime execution-chain pin is
-`598260a2127acff39b9e202f508325363aabc26a4392cb1952dd25ca05f41431` (updated from
-`340686a6ad37b2a6843c943f6beb2a1339edc5abcf441f1ae2483ddaa63941d6` after
-independent read-only Carbon audit of `1272db0214b33ae86bbef1908f66c9fe8c055d21`
-with GO and 0 findings).
+`d4d63b6042e210c76e5bbf918be0a51f30ee4713118e7eeaebd1de2ea40d4d46` (updated from
+`598260a2127acff39b9e202f508325363aabc26a4392cb1952dd25ca05f41431` for
+`apps/runtime-supervisor/internal/lifecycle/destination.go` relocating canonical
+`plugins.dir` to `<gatewayDir>/plugins` with pre-spawn idempotent legacy plugin
+migration).
 
 | Current chain | Report SHA-256 | Executed source |
 | --- | --- | --- |
-| network resources | `a61fb8b3ab99a8fefe7fbe3a0b053780caaf06971d670f5c4045b32c54d6d00d` | `0c3a678d8b9e3013a7a1bba39203d2b7044db3ec` |
-| legacy-layout v8 resources | `49f421112429cea6a22763214c7c571aa60fbf952a444f815b19d4186083598a` | `0c3a678d8b9e3013a7a1bba39203d2b7044db3ec` |
-| legacy-managed v8 transition | `d4581e55286c2398e0b996286e620476724fdc2667446958238a240071971a00` | `0c3a678d8b9e3013a7a1bba39203d2b7044db3ec` |
+| network resources | `4304e100459d3b64b59c79e537503262c772701bf72454e7ccb9aef5fc78ca3b` | `9c452dfb52a993dc044ed63d5476fc7e4b11cd6e` |
+| legacy-layout v8 resources | `dc8b4d38dc6cf7e9c392114466ad802bd339ba43805c13923a95804df48fd9a2` | `9c452dfb52a993dc044ed63d5476fc7e4b11cd6e` |
+| legacy-managed v8 transition | `86f746906423673a40a9ef47e06a8caf9dcda467bed130ac8c382a2a628f662c` | `9c452dfb52a993dc044ed63d5476fc7e4b11cd6e` |
 
 Thirteen raw producer outputs were byte-verified; all three manifests were
-already identical and ten report/trace/observation files are new. All 115
+already identical and ten report/trace/observation files are new. All 126
 existing `v2` evidence files remain unchanged. The previous
-[acceptance](evidence/a8230400f8defdb46d7adb38b6be0872f7b7d337d6d69b63af56f341ad5e30a1.md)
-and its [final audit](evidence/17363ecbbe981be8798f5376aa6a74a3f629f2eb2394366e4d38fb443b31500b.md)
-(along with earlier records) are superseded historical records, not current
-v8-only support evidence. Historical v7 evidence is neither relabeled nor
+[acceptance](evidence/0368995912a8905784ac3ede6dd4900028da8737bba25f7b5e0891e01883bbd9.md)
+and earlier historical records are retained unchanged as superseded history, not
+current support evidence. Historical v7 evidence is neither relabeled nor
 executed as a current positive.
 
 The three original fixed-CPA8 AQ reports retain their selected traces, original
@@ -59,9 +59,9 @@ runner `8935bce5ea7ce994185ee97acb8a4fdbd9cdd6cc` and tree
 `b636fae617e9fb19eea938bfe3b6e1fb54af3ac5`. The six AQ tools were byte-compared
 with that revision and are unchanged. Their original limited, unknown, failed
 and aborted boundaries are not promoted. The separate [independent byte/provenance
-audit](evidence/757f21faca53c7f04b11bb881b8740c8029e9ca55d22f3a93856b1367fdb4c43.md)
-completed with GO and no findings (audited by read-only `QualByteAuditArgon`,
-actual runtime model `oracle-cpa/gemini-4-neon-xhigh`).
+audit](evidence/485a8c68a9fd573f2179d2ea8cdf79605adea74ecdb14fb27c59a78bcd7248e8.md)
+completed with GO and no findings (audited by read-only `QualByteAuditCarbon`,
+actual runtime model `oracle-cpa/gemini-4-carbon-high`).
 
 This private renewal does not certify public Gateway activation, five-mode UI,
 SSE/WebSocket, live provider/OAuth accounts, Native installation, arm64, other

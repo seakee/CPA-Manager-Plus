@@ -478,6 +478,9 @@ func WriteSwitchSlotState(store *SlotStore, baseVersion, currentActiveSlot strin
 
 	switch action.Kind {
 	case SlotSwitchActivate:
+		if err := store.RecordGatewayPluginDirSupport(SlotCapabilityTargetKey(baseVersion, currentActiveSlot)); err != nil {
+			return fmt.Errorf("record gateway plugin dir support for outgoing slot: %w", err)
+		}
 		attemptID := strings.TrimSpace(action.AttemptID)
 		if attemptID == "" {
 			suffix, err := randomHexToken(8)

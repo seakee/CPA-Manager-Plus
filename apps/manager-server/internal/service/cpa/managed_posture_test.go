@@ -33,11 +33,19 @@ func TestManagedPostureAllowsOperatorEditsWhileEnforcingSecurityInvariants(t *te
 			body: strings.Replace(managedDestinationConfig, `"enabled":false`, `"enabled":true`, 1),
 		},
 		{
+			name: "canonical gateway plugins dir under /runtime",
+			body: strings.Replace(managedDestinationConfig, `"dir":"/runtime/supervisor/plugins"`, `"dir":"/runtime/gateway/plugins"`, 1),
+		},
+		{
+			name: "canonical gateway plugins dir under /data/runtime",
+			body: strings.Replace(managedDestinationConfig, `"dir":"/runtime/supervisor/plugins"`, `"dir":"/data/runtime/gateway/plugins"`, 1),
+		},
+		{
 			name: "plugins enabled with installed plugin config and store sources",
 			body: strings.Replace(
 				managedDestinationConfig,
 				`"enabled":false,"dir":"/runtime/supervisor/plugins"`,
-				`"enabled":true,"dir":"/runtime/supervisor/plugins","configs":{"sample":{"enabled":true}},"store-sources":["https://plugins.example.com/index.json"]`,
+				`"enabled":true,"dir":"/runtime/gateway/plugins","configs":{"sample":{"enabled":true}},"store-sources":["https://plugins.example.com/index.json"]`,
 				1,
 			),
 		},
@@ -220,6 +228,10 @@ func TestManagedPostureAllowsOperatorEditsWhileEnforcingSecurityInvariants(t *te
 		{
 			name: "plugin dir suffix under arbitrary temp prefix",
 			body: strings.Replace(managedDestinationConfig, `"dir":"/runtime/supervisor/plugins"`, `"dir":"/tmp/x/supervisor/plugins"`, 1),
+		},
+		{
+			name: "plugin dir suffix under arbitrary temp prefix (gateway)",
+			body: strings.Replace(managedDestinationConfig, `"dir":"/runtime/supervisor/plugins"`, `"dir":"/tmp/x/gateway/plugins"`, 1),
 		},
 		{
 			name: "plugin dir unclean repeated slash",
@@ -504,10 +516,16 @@ func TestKeySnapshotBindsManagedAndAdoptedPosturesToConfiguredSupervisorRoot(t *
 				return PostureForWithSupervisorRoots(tc.strategy, []string{customSupervisorRoot})
 			})
 
-			// Admits the instance's own configured Supervisor root.
+			// Admits the instance's own configured Supervisor root (both legacy
+			// supervisor/plugins and canonical sibling gateway/plugins).
 			snap, err := transport.KeySnapshot(t.Context(), testManagement())
 			if err != nil || len(snap.Keys) != len(tc.keys) {
 				t.Fatalf("configured custom Supervisor root rejected on %s: err=%v snap=%+v", tc.strategy, err, snap)
+			}
+			served.Store(buildDoc(customSupervisorRoot+"/destination/auth", customDataDir+"/runtime/gateway/plugins"))
+			snap, err = transport.KeySnapshot(t.Context(), testManagement())
+			if err != nil || len(snap.Keys) != len(tc.keys) {
+				t.Fatalf("configured custom Gateway plugin root rejected on %s: err=%v snap=%+v", tc.strategy, err, snap)
 			}
 
 			// Rejects same-suffix untrusted prefixes, child-writable gateway/destination/auth,
@@ -517,9 +535,17 @@ func TestKeySnapshotBindsManagedAndAdoptedPosturesToConfiguredSupervisorRoot(t *
 					"/tmp/foreign/runtime/supervisor/destination/auth",
 					customSupervisorRoot+"/plugins",
 				),
-				"same suffix untrusted plugin prefix": buildDoc(
+				"same suffix untrusted plugin prefix (supervisor)": buildDoc(
 					customSupervisorRoot+"/destination/auth",
 					"/tmp/foreign/runtime/supervisor/plugins",
+				),
+				"same suffix untrusted plugin prefix (gateway)": buildDoc(
+					customSupervisorRoot+"/destination/auth",
+					"/tmp/foreign/runtime/gateway/plugins",
+				),
+				"unconfigured /runtime/gateway/plugins": buildDoc(
+					customSupervisorRoot+"/destination/auth",
+					"/runtime/gateway/plugins",
 				),
 				"gateway destination auth under instance runtime root": buildDoc(
 					customDataDir+"/runtime/gateway/destination/auth",
@@ -532,6 +558,102 @@ func TestKeySnapshotBindsManagedAndAdoptedPosturesToConfiguredSupervisorRoot(t *
 				"unconfigured /runtime/supervisor root": buildDoc(
 					"/runtime/supervisor/destination/auth",
 					"/runtime/supervisor/plugins",
+				),
+			} {
+				served.Store(badDoc)
+				if _, err := transport.KeySnapshot(t.Context(), testManagement()); err == nil {
+					t.Fatalf("%s unexpectedly passed KeySnapshot on %s", name, tc.strategy)
+				}
+			}
+		})
+	}
+}
+
+func TestKeySnapshotAcceptsSiblingGatewayPluginsForCustomSupervisorBasename(t *testing.T) {
+	canonicalManagedKey := "cpamp_sk_" + strings.Repeat("b", 64)
+	customRootParent := filepath.ToSlash(t.TempDir())
+	customSupervisorRoot := customRootParent + "/custom-sup"
+	siblingGatewayPlugins := customRootParent + "/gateway/plugins"
+
+	for _, tc := range []struct {
+		strategy string
+		baseDoc  string
+		keys     []string
+	}{
+		{
+			strategy: "new_managed",
+			baseDoc:  managedDestinationConfig,
+			keys:     []string{canonicalManagedKey},
+		},
+		{
+			strategy: "adopt_existing",
+			baseDoc:  adoptDestinationConfig,
+			keys:     []string{"source-key-one", "source-key-two"},
+		},
+	} {
+		t.Run(tc.strategy, func(t *testing.T) {
+			keyListJSON, err := json.Marshal(tc.keys)
+			if err != nil {
+				t.Fatal(err)
+			}
+			buildDoc := func(authDir, pluginDir string) string {
+				return strings.NewReplacer(
+					`"api-keys":[]`, `"api-keys":`+string(keyListJSON),
+					`"/runtime/supervisor/destination/auth"`, `"`+authDir+`"`,
+					`"/runtime/supervisor/plugins"`, `"`+pluginDir+`"`,
+				).Replace(tc.baseDoc)
+			}
+
+			var served atomic.Value
+			served.Store(buildDoc(customSupervisorRoot+"/destination/auth", siblingGatewayPlugins))
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Header.Get("Authorization") != "Bearer "+testManagement() {
+					w.WriteHeader(http.StatusUnauthorized)
+					return
+				}
+				switch r.URL.Path {
+				case "/v8/management/config":
+					_, _ = w.Write([]byte(served.Load().(string)))
+				case "/v8/management/config/access/api-keys":
+					_ = json.NewEncoder(w).Encode(tc.keys)
+				case "/v8/management/config.yaml":
+					_, _ = w.Write([]byte("config-version: 8\n"))
+				default:
+					w.WriteHeader(http.StatusNotFound)
+				}
+			}))
+			defer server.Close()
+
+			transport := NewTransportForEndpoint(server.URL)
+			transport.SetTrustedSupervisorRoots([]string{customSupervisorRoot})
+			transport.SetPostureSelector(func() (DestinationPosture, bool) {
+				return PostureForWithSupervisorRoots(tc.strategy, []string{customSupervisorRoot})
+			})
+
+			// Non-"supervisor" basename still admits its sibling gateway/plugins and legacy <root>/plugins.
+			snap, err := transport.KeySnapshot(t.Context(), testManagement())
+			if err != nil || len(snap.Keys) != len(tc.keys) {
+				t.Fatalf("custom-sup sibling gateway/plugins rejected on %s: err=%v snap=%+v", tc.strategy, err, snap)
+			}
+			served.Store(buildDoc(customSupervisorRoot+"/destination/auth", customSupervisorRoot+"/plugins"))
+			snap, err = transport.KeySnapshot(t.Context(), testManagement())
+			if err != nil || len(snap.Keys) != len(tc.keys) {
+				t.Fatalf("custom-sup legacy plugins rejected on %s: err=%v snap=%+v", tc.strategy, err, snap)
+			}
+
+			// Foreign gateway/plugins roots and default /runtime/gateway/plugins remain rejected.
+			for name, badDoc := range map[string]string{
+				"unconfigured /runtime/gateway/plugins": buildDoc(
+					customSupervisorRoot+"/destination/auth",
+					"/runtime/gateway/plugins",
+				),
+				"foreign sibling gateway/plugins": buildDoc(
+					customSupervisorRoot+"/destination/auth",
+					"/tmp/foreign/gateway/plugins",
+				),
+				"sibling gateway/destination/auth": buildDoc(
+					customRootParent+"/gateway/destination/auth",
+					siblingGatewayPlugins,
 				),
 			} {
 				served.Store(badDoc)

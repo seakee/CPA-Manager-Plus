@@ -456,13 +456,15 @@ func (d *destination) publish(r DestinationRequest, supersedes string) error {
 	// stages — New Managed and both adopted classes — because Key usage and the
 	// Key workspace read the destination's own aggregation. A source CPA that is
 	// not staged here is never rebuilt, so its posture is never touched.
-	// The plugin root belongs to this Supervisor, never to the source or the
-	// caller: CPA discovers native code there, so a template that let a request
-	// name the directory would be a code-loading path. It sits in the Supervisor
-	// root rather than inside the destination, because publish replaces the
-	// whole destination directory while an installed plugin must survive both a
-	// re-stage and a Runtime restart. It is child-owned so CPA can install into it.
-	pluginDir := filepath.Join(filepath.Dir(d.root), "plugins")
+	// The plugin root belongs to the Supervisor-managed Gateway directory
+	// (<gatewayDir>/plugins), never to the source or the HTTP caller: CPA
+	// discovers native code there, so a caller can never direct discovery
+	// elsewhere. Placing it under child-owned <gatewayDir> keeps it outside the
+	// destination directory (so plugins survive re-staging and restarts) while
+	// ensuring CPA 8.0.x (cwd/data) and CPA 8.1.x (dirname(plugins.dir)/data)
+	// both resolve plugin data to <gatewayDir>/data without granting CPA write
+	// access to /runtime/supervisor.
+	pluginDir := d.pluginDir()
 	if err = ensurePluginDir(pluginDir, d.child); err != nil {
 		return err
 	}
@@ -527,42 +529,6 @@ func (d *destination) publish(r DestinationRequest, supersedes string) error {
 	return syncDestinationDirectory(parent)
 }
 
-// ensurePluginDir creates the Supervisor-owned plugin root if it is absent and
-// proves an existing one is a real, trusted directory. It never removes a
-// plugin: the directory outlives a re-staged destination and a Runtime restart,
-// and the child owns it so CPA can install into it. A directory a previous
-// publish already handed to the child therefore stays admissible; anything else
-// (a symlink, a file, a foreign owner) is refused instead of adopted.
-func ensurePluginDir(name string, child *cpaprocess.ChildIdentity) error {
-	info, err := os.Lstat(name)
-	if errors.Is(err, os.ErrNotExist) {
-		if err = os.Mkdir(name, 0o700); err != nil {
-			return err
-		}
-		if info, err = os.Lstat(name); err != nil {
-			return err
-		}
-	} else if err != nil {
-		return err
-	}
-	if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
-		return ErrPersistenceUnavailable
-	}
-	// The directory is either ours or already handed to the child by an earlier
-	// publish. A foreign owner is refused only when there is no child: with a
-	// child identity the chown below reassigns it, so the child's own directory
-	// from a previous publish is adopted rather than rejected. The parent
-	// directory is private (checked earlier), so nothing else can have planted it.
-	if filetrust.RequireCurrentProcessOwner(info) != nil && child == nil {
-		return ErrPersistenceUnavailable
-	}
-	if child != nil {
-		if err = os.Chown(name, int(child.UID), int(child.GID)); err != nil {
-			return errors.Join(ErrPersistenceUnavailable, err)
-		}
-	}
-	return os.Chmod(name, 0o700)
-}
 
 func writeDestinationFile(name string, data []byte, mode os.FileMode) error {
 	f, err := os.OpenFile(name, os.O_CREATE|os.O_EXCL|os.O_WRONLY, mode)
@@ -603,6 +569,9 @@ func (e *Executor) startProcess(ctx context.Context, executable string) (cpaproc
 			closeErr := f.Close()
 			if hashErr != nil || closeErr != nil || "sha256:"+hex.EncodeToString(h.Sum(nil)) != string(staged.ExpectedActiveArtifactID) {
 				return cpaprocess.Observation{}, ErrActiveArtifactMismatch
+			}
+			if err := e.destination.migrateLegacyPluginsIfNeeded(); err != nil {
+				return cpaprocess.Observation{}, err
 			}
 			spec.Args = []string{"-config", filepath.Join(e.destination.root, "config.yaml")}
 		}

@@ -515,7 +515,7 @@ func knownLauncherErrorHTTPStatus(code string) (int, bool) {
 		return http.StatusBadRequest, true
 	case "slot_not_found":
 		return http.StatusNotFound, true
-	case "slot_busy", "slot_conflict", "slot_not_staged", "version_conflict", "schema_rollback_forbidden", "recovery_required":
+	case "slot_busy", "slot_conflict", "slot_not_staged", "version_conflict", "schema_rollback_forbidden", "plugin_dir_rollback_incompatible", "recovery_required":
 		return http.StatusConflict, true
 	case "archive_too_large":
 		return http.StatusRequestEntityTooLarge, true
