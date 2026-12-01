@@ -532,7 +532,7 @@ func buildSignedSlotArchive(t *testing.T, opts slotArchiveBuildOptions) ([]byte,
 	}
 
 	var archiveBuf bytes.Buffer
-	gz, _ := gzip.NewWriterLevel(&archiveBuf, gzip.BestSpeed)
+	gz, _ := gzip.NewWriterLevel(&archiveBuf, gzip.NoCompression)
 	tw := tar.NewWriter(gz)
 
 	writeReg := func(name string, content []byte, mode int64) {

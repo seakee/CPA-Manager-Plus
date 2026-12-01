@@ -26,6 +26,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/seakee/cpa-manager-plus/apps/runtime-supervisor/internal/lifecycle"
 	"github.com/seakee/cpa-manager-plus/apps/runtime-supervisor/internal/update"
 )
 
@@ -172,6 +173,8 @@ type SlotControlConfig struct {
 	TrialHold         bool
 	TrialTimeout      time.Duration
 	Store             *SlotStore
+	DestinationRoot   string
+	GatewayAuthDir    string
 	ArchiveAddrPolicy func(netip.Addr) bool
 	ArchiveTLSRootCAs *x509.CertPool
 	ArchiveLookupIP   func(ctx context.Context, network, host string) ([]netip.Addr, error)
@@ -252,6 +255,12 @@ func StartSlotControlServer(cfg SlotControlConfig) (*SlotControlServer, error) {
 	ln, err := listenLoopbackWithRetry(normAddr, 2*time.Second)
 	if err != nil {
 		return nil, fmt.Errorf("failed to bind launcher control listener %s: %w", normAddr, err)
+	}
+
+	if cfg.Store != nil {
+		// Best-effort record so compatible rollbacks back to this running
+		// launcher know it accepts canonical <gatewayDir>/plugins.
+		_ = cfg.Store.RecordGatewayPluginDirSupport(SlotCapabilityTargetKey(cfg.Base.BaseVersion, cfg.RunningSlot))
 	}
 
 	s := &SlotControlServer{
@@ -494,6 +503,8 @@ func (s *SlotControlServer) buildStatusResponse() (slotStatusResponse, error) {
 	if !hasPending && (state.State == SlotStateCommitted || state.State == SlotStateRolledBack) && state.ActiveSlot != "" {
 		if !sameSchema {
 			rollbackBlockedReason = SlotCodeSchemaRollbackForbidden
+		} else if s.isRollbackBlockedByMigratedPluginDir(state) {
+			rollbackBlockedReason = SlotCodePluginDirRollbackIncompatible
 		} else if state.PreviousSlot != "" {
 			if _, statErr := os.Lstat(filepath.Join(s.cfg.Store.SlotsDir, state.PreviousSlot)); statErr == nil {
 				rollbackAvailable = true
@@ -1135,7 +1146,15 @@ func (s *SlotControlServer) handleRollback(w http.ResponseWriter, r *http.Reques
 		)
 		return
 	}
-
+	if s.isRollbackBlockedByMigratedPluginDir(state) {
+		writeSlotJSONError(
+			w,
+			http.StatusConflict,
+			SlotCodePluginDirRollbackIncompatible,
+			"online rollback to a pre-relocation slot/base is forbidden after plugins.dir migrated to <gatewayDir>/plugins",
+		)
+		return
+	}
 	var (
 		targetLauncher string
 		targetVersion  string
@@ -1195,6 +1214,57 @@ func (s *SlotControlServer) handleRollback(w http.ResponseWriter, r *http.Reques
 	case s.switchCh <- action:
 	default:
 	}
+}
+
+// isRollbackBlockedByMigratedPluginDir checks whether destination/config.yaml
+// already points to canonical <gatewayDir>/plugins while the rollback target
+// has not recorded support for <gatewayDir>/plugins in slot-capabilities.json.
+func (s *SlotControlServer) isRollbackBlockedByMigratedPluginDir(state SlotState) bool {
+	if s == nil {
+		return false
+	}
+	return isPluginDirRollbackBlocked(
+		s.cfg.Store,
+		s.cfg.Base.BaseVersion,
+		state.PreviousSlot,
+		s.cfg.DestinationRoot,
+		s.cfg.GatewayAuthDir,
+	)
+}
+
+// isPluginDirRollbackBlocked returns true when destination/config.yaml (at the
+// resolved PreparedRuntime destinationRoot/gatewayAuth, or the CPAMPRoot-derived
+// default when unset) already points to canonical <gatewayDir>/plugins (or
+// cannot be safely read) and the rollback target (PreviousSlot or Base) has not
+// recorded support for <gatewayDir>/plugins in slot-capabilities.json.
+//
+// Compatible targets (>= PR A) return false and roll back without reverting
+// plugins.dir, preserving live plugin inventory and CPA 8.1.x data continuity.
+func isPluginDirRollbackBlocked(store *SlotStore, baseVersion, rollbackTargetSlot, destRoot, gatewayAuth string) bool {
+	if store == nil || strings.TrimSpace(store.CPAMPRoot) == "" {
+		return false
+	}
+	runtimeRoot := filepath.Dir(filepath.Clean(store.CPAMPRoot))
+	if strings.TrimSpace(destRoot) == "" {
+		destRoot = filepath.Join(runtimeRoot, "supervisor", "destination")
+	}
+	if strings.TrimSpace(gatewayAuth) == "" {
+		gatewayAuth = filepath.Join(runtimeRoot, "gateway", "auth")
+	}
+
+	usesGatewayDir, err := lifecycle.DestinationUsesGatewayPluginDir(destRoot, gatewayAuth)
+	if err != nil {
+		return true
+	}
+	if !usesGatewayDir {
+		return false
+	}
+	targetKey := SlotCapabilityTargetKey(baseVersion, rollbackTargetSlot)
+	supported, err := store.SupportsGatewayPluginDir(targetKey)
+	if err != nil {
+		return true
+	}
+	return !supported
 }
 
 func (s *SlotControlServer) handleDeleteStaged(w http.ResponseWriter, r *http.Request) {

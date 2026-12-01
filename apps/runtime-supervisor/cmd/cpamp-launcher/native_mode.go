@@ -411,6 +411,8 @@ func runNativeLauncher(opts LauncherCLIOptions, args []string, environ []string,
 		TrialHold:         plan.TrialHold,
 		TrialTimeout:      timings.TrialWatchdogTimeout,
 		Store:             store,
+		DestinationRoot:   filepath.Join(prepared.SupervisorDir, "destination"),
+		GatewayAuthDir:    prepared.GatewayAuthDir,
 		ArchiveAddrPolicy: hooks.archiveAddrPolicy,
 		ArchiveTLSRootCAs: hooks.archiveTLSRootCAs,
 	})
@@ -523,9 +525,12 @@ func runNativeLauncher(opts LauncherCLIOptions, args []string, environ []string,
 		SetCredentials:       false,
 		SlotControl:          ctrlSrv,
 		SlotStore:            store,
+		DestinationRoot:      filepath.Join(prepared.SupervisorDir, "destination"),
+		GatewayAuthDir:       prepared.GatewayAuthDir,
 		BaseInstallRoot:      plan.Base.InstallRoot,
 		BaseVersion:          plan.Base.BaseVersion,
 		ActiveSlot:           plan.ActiveSlot,
+		CurrentLauncherPath:  planCurrentLauncherPath(plan),
 		LauncherArgs:         args,
 		BaseEnviron:          environ,
 		OnChildStart: func(name string, pid int) {
@@ -885,13 +890,12 @@ func prepareNativeSecretToken(tokenFile, explicitToken string, expectedOwnerUID 
 }
 
 var (
-	reYAMLPort        = regexp.MustCompile(`(?m)^port:\s*8317\s*$`)
-	reYAMLHost        = regexp.MustCompile(`(?m)^host:\s*""\s*$`)
-	reYAMLAuthDir     = regexp.MustCompile(`(?m)^auth-dir:\s*"/runtime/gateway/auth"\s*$`)
-	reYAMLPluginDir   = regexp.MustCompile(`(?m)^(\s*)plugin-dir:\s*"/runtime/gateway/plugins"\s*$`)
-	reYAMLEmptyAPIKey = regexp.MustCompile(`(?m)^api-keys:\s*\[\]\s*$`)
+	reYAMLPort        = regexp.MustCompile(`(?m)^(\s*)port:\s*8317\s*$`)
+	reYAMLHost        = regexp.MustCompile(`(?m)^(\s*)host:\s*"(?:127\.0\.0\.1)?"\s*$`)
+	reYAMLAuthDir     = regexp.MustCompile(`(?m)^(\s*)auth-dir:\s*"/runtime/gateway/auth"\s*$`)
+	reYAMLPluginDir   = regexp.MustCompile(`(?m)^(\s*)(plugin-dir|dir):\s*"/runtime/gateway/plugins"\s*$`)
+	reYAMLEmptyAPIKey = regexp.MustCompile(`(?m)^(\s*)api-keys:\s*\[\]\s*$`)
 )
-
 func seedNativeGatewayConfig(configPath, seedPath, gatewayDir, cpaAddr, bootstrapKeyFile string) error {
 	if st, err := os.Lstat(configPath); err == nil {
 		if st.Mode()&fs.ModeSymlink != 0 || !st.Mode().IsRegular() {
@@ -924,11 +928,36 @@ func seedNativeGatewayConfig(configPath, seedPath, gatewayDir, cpaAddr, bootstra
 	}
 
 	rendered := string(seedRaw)
-	rendered = reYAMLPort.ReplaceAllString(rendered, "port: "+cpaPort)
-	rendered = reYAMLHost.ReplaceAllString(rendered, "host: "+escapeYAMLQuoted(cpaHost))
-	rendered = reYAMLAuthDir.ReplaceAllString(rendered, "auth-dir: "+escapeYAMLQuoted(filepath.Join(gatewayDir, "auth")))
-	rendered = reYAMLPluginDir.ReplaceAllString(rendered, "${1}plugin-dir: "+escapeYAMLQuoted(filepath.Join(gatewayDir, "plugins")))
-	rendered = reYAMLEmptyAPIKey.ReplaceAllString(rendered, "api-keys:\n  - "+escapeYAMLQuoted(bootstrapKey))
+	replaceLeadingIndent := func(re *regexp.Regexp, src string, build func(indent string) string) string {
+		return re.ReplaceAllStringFunc(src, func(match string) string {
+			parts := re.FindStringSubmatch(match)
+			indent := ""
+			if len(parts) > 1 {
+				indent = parts[1]
+			}
+			return build(indent)
+		})
+	}
+	rendered = replaceLeadingIndent(reYAMLPort, rendered, func(indent string) string {
+		return indent + "port: " + cpaPort
+	})
+	rendered = replaceLeadingIndent(reYAMLHost, rendered, func(indent string) string {
+		return indent + "host: " + escapeYAMLQuoted(cpaHost)
+	})
+	rendered = replaceLeadingIndent(reYAMLAuthDir, rendered, func(indent string) string {
+		return indent + "auth-dir: " + escapeYAMLQuoted(filepath.Join(gatewayDir, "auth"))
+	})
+	rendered = reYAMLPluginDir.ReplaceAllStringFunc(rendered, func(match string) string {
+		parts := reYAMLPluginDir.FindStringSubmatch(match)
+		indent, key := "", "dir"
+		if len(parts) > 2 {
+			indent, key = parts[1], parts[2]
+		}
+		return indent + key + ": " + escapeYAMLQuoted(filepath.Join(gatewayDir, "plugins"))
+	})
+	rendered = replaceLeadingIndent(reYAMLEmptyAPIKey, rendered, func(indent string) string {
+		return indent + "api-keys:\n" + indent + "  - " + escapeYAMLQuoted(bootstrapKey)
+	})
 
 	return writeAtomicPrivateFile(configPath, []byte(rendered), 0o600)
 }
