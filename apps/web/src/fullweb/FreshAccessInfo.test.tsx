@@ -598,5 +598,58 @@ describe('FreshAccessInfo', () => {
     expect(hasID('access-info-copy-feedback')).toBe(false);
   });
 
+  it('suppresses the duplicate pending-restart warning only when hideRestartNotice is true and state is pending restart', async () => {
+    const fetchMock = vi.fn();
+    const restartInfo: AccessInfo = {
+      ...managedInfo,
+      ready: false,
+      code: 'upgrade_restart_required',
+    };
+    await mount(
+      fetchMock,
+      { kind: 'admin', value: 'k1' },
+      {
+        info: restartInfo,
+        clientOnly: true,
+        drawerEmbed: true,
+        completionRecovery: true,
+        pendingRestart: true,
+      }
+    );
+    expect(hasID('access-info-not-ready')).toBe(true);
+
+    await act(async () => {
+      renderer.update(
+        <AccessInfoSummary
+          client={createPublicApiClient(() => context, fetchMock)}
+          auth={{ kind: 'admin', value: 'k1' }}
+          info={restartInfo}
+          clientOnly
+          drawerEmbed
+          completionRecovery
+          pendingRestart
+          hideRestartNotice
+        />
+      );
+    });
+    expect(hasID('access-info-not-ready')).toBe(false);
+
+    // Non-restart availability blockers remain visible even when hideRestartNotice is true.
+    await act(async () => {
+      renderer.update(
+        <AccessInfoSummary
+          client={createPublicApiClient(() => context, fetchMock)}
+          auth={{ kind: 'admin', value: 'k1' }}
+          info={{ ...externalInfo, ready: false, code: 'external_target_unavailable' }}
+          clientOnly
+          drawerEmbed
+          completionRecovery
+          hideRestartNotice
+        />
+      );
+    });
+    expect(hasID('access-info-not-ready')).toBe(true);
+  });
+
 
 });

@@ -9,6 +9,7 @@ interface ToggleSwitchProps {
   disabled?: boolean;
   labelPosition?: 'left' | 'right';
   size?: 'sm' | 'md';
+  className?: string;
 }
 
 export function ToggleSwitch({
@@ -19,6 +20,7 @@ export function ToggleSwitch({
   disabled = false,
   labelPosition = 'right',
   size = 'md',
+  className: extraClassName,
 }: ToggleSwitchProps) {
   const handleChange = (event: ChangeEvent<HTMLInputElement>) => {
     onChange(event.target.checked);
@@ -29,11 +31,16 @@ export function ToggleSwitch({
     size === 'sm' ? styles.sizeSm : '',
     labelPosition === 'left' ? styles.labelLeft : '',
     disabled ? styles.disabled : '',
+    extraClassName ?? '',
   ]
     .filter(Boolean)
     .join(' ');
   return (
-    <label className={className}>
+    <label
+      className={className}
+      data-checked={checked ? 'true' : undefined}
+      data-disabled={disabled ? 'true' : undefined}
+    >
       <input
         type="checkbox"
         checked={checked}

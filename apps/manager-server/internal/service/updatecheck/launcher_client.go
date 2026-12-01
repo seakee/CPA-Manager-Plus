@@ -30,6 +30,7 @@ const (
 	launcherActivatePath      = "/v1/launcher/slot/activate"
 	launcherAbortAttemptPath  = "/v1/launcher/slot/abort-attempt"
 	launcherRollbackPath      = "/v1/launcher/slot/rollback"
+	launcherStagedPath        = "/v1/launcher/slot/staged"
 
 	LauncherAbortOutcomeAccepted = "accepted"
 	LauncherAbortOutcomeAborted  = "aborted"
@@ -92,6 +93,7 @@ type LauncherSlotStatus struct {
 	State                    string                `json:"state"`
 	ActiveAttemptID          string                `json:"active_attempt_id,omitempty"`
 	LastAttemptID            string                `json:"last_attempt_id,omitempty"`
+	TrialDeadlineAt          string                `json:"trial_deadline_at,omitempty"`
 	StagedSlots              []string              `json:"staged_slots"`
 	PrepareOperation         *SlotPrepareOperation `json:"prepare_operation"`
 	LastFailureCode          string                `json:"last_failure_code"`
@@ -115,6 +117,7 @@ type LauncherActivateRequest struct {
 type LauncherRollbackRequest struct {
 	ExpectedActiveSlot      string `json:"expected_active_slot"`
 	CurrentSchemaGeneration int    `json:"current_schema_generation"`
+	AttemptID               string `json:"attempt_id,omitempty"`
 }
 
 type LauncherAbortAttemptRequest struct {
@@ -132,6 +135,8 @@ type SlotActionAccepted struct {
 	TrialTimeoutSeconds int    `json:"trial_timeout_seconds,omitempty"`
 	AttemptID           string `json:"attempt_id,omitempty"`
 }
+
+type LauncherRollbackResponse = SlotActionAccepted
 
 type launcherErrorEnvelope struct {
 	Code    string `json:"code"`
@@ -347,6 +352,19 @@ func (c *LauncherClient) Rollback(ctx context.Context, req LauncherRollbackReque
 	return out, err
 }
 
+func (c *LauncherClient) DeleteStagedSlot(ctx context.Context, version string) (LauncherSlotStatus, error) {
+	query := url.Values{}
+	query.Set("version", strings.TrimSpace(version))
+	var out LauncherSlotStatus
+	if err := c.doJSON(ctx, c.actionClient, http.MethodDelete, launcherStagedPath+"?"+query.Encode(), nil, &out, http.StatusOK); err != nil {
+		return LauncherSlotStatus{}, err
+	}
+	if out.StagedSlots == nil {
+		out.StagedSlots = []string{}
+	}
+	return out, nil
+}
+
 func (c *LauncherClient) doJSON(
 	ctx context.Context,
 	client *http.Client,
@@ -495,6 +513,8 @@ func knownLauncherErrorHTTPStatus(code string) (int, bool) {
 	switch code {
 	case "invalid_request":
 		return http.StatusBadRequest, true
+	case "slot_not_found":
+		return http.StatusNotFound, true
 	case "slot_busy", "slot_conflict", "slot_not_staged", "version_conflict", "schema_rollback_forbidden", "recovery_required":
 		return http.StatusConflict, true
 	case "archive_too_large":
@@ -516,6 +536,8 @@ func defaultCodeForStatus(statusCode int) string {
 	switch statusCode {
 	case http.StatusBadRequest:
 		return "invalid_request"
+	case http.StatusNotFound:
+		return "slot_not_found"
 	case http.StatusConflict:
 		return "version_conflict"
 	case http.StatusRequestEntityTooLarge:

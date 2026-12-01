@@ -86,7 +86,7 @@ async function setup(
     rejectExternal?: boolean;
     externalRefusal?: string;
     loseIdentity?: boolean;
-    partialRoute?: boolean;
+    partialRoute?: boolean | 'intent_persisted' | 'route_activated' | 'health_verified';
     routeRefusal?: string;
     verifyPending?: boolean;
   } = {}
@@ -285,10 +285,12 @@ async function setup(
       }
       if (options.partialRoute && !lost) {
         lost = true;
+        const partialStage =
+          typeof options.partialRoute === 'string' ? options.partialRoute : 'route_activated';
         operation = {
           ...operation,
           revision: operation.revision + 1,
-          routing: { ...operation.routing, stage: 'route_activated' },
+          routing: { ...operation.routing, stage: partialStage },
         };
         return new Response('', { status: 503 });
       }
@@ -579,6 +581,15 @@ it('allows explicit same-operation route recovery only after reading the persist
   await input('confirm-key-saved-checkbox', true);
   await click('setup-execute');
   expect(byID('setup-resume').props.disabled).toBe(true);
+  expect(renderer.root.findAllByProps({ role: 'alert' })).toHaveLength(0);
+  const stalledTree = JSON.stringify(renderer.toJSON());
+  expect(stalledTree).toContain(j('execUnknownHelp'));
+  expect(stalledTree).not.toContain(j('setupError'));
+  expect(
+    renderer.root.findAll(
+      (node) => node.type === 'li' && String(node.props.className ?? '') === 'warn'
+    )
+  ).toHaveLength(1);
   expect(
     transport.mock.calls.filter(([url]) => String(url).endsWith('/routing/activate'))
   ).toHaveLength(1);
@@ -601,6 +612,37 @@ it('allows explicit same-operation route recovery only after reading the persist
   expect(
     transport.mock.calls.filter(([url]) => String(url).endsWith('/admin/commit'))
   ).toHaveLength(1);
+});
+
+it('keeps health_verified partial routing in warning state after refresh and scopes Step 4 button instructions away from Step 1 Adopt admin loss', async () => {
+  await setup({ external: true, partialRoute: 'health_verified' });
+  await click('setup-review');
+  await input('confirm-key-saved-checkbox', true);
+  await click('setup-execute');
+  expect(byID('setup-resume').props.disabled).toBe(true);
+  await click('setup-refresh');
+  expect(byID('setup-resume').props.disabled).toBe(false);
+  expect(
+    renderer.root.findAll(
+      (node) => node.type === 'li' && String(node.props.className ?? '') === 'warn'
+    )
+  ).toHaveLength(1);
+  await click('setup-resume');
+  expect(byID('enter-console').props.href).toBe('/private');
+
+  await act(async () => renderer.unmount());
+  const { recover } = await setup({ adopt: true, lost: 'admin/commit', unresolved: true });
+  await click('setup-review');
+  expect(renderer.root.findAllByProps({ 'data-testid': 'setup-refresh' })).toHaveLength(0);
+  expect(renderer.root.findAllByProps({ 'data-testid': 'setup-resume' })).toHaveLength(0);
+  const step1Alert = String(renderer.root.findByProps({ role: 'alert' }).props.children);
+  expect(step1Alert).toBe(j('setupError'));
+  expect(step1Alert).not.toMatch(/Sync|同步|Синхронизируйте/i);
+  const step1UnknownTree = JSON.stringify(renderer.toJSON());
+  expect(step1UnknownTree).toContain(s('unknownHelp'));
+  expect(step1UnknownTree).not.toContain(j('execUnknownHelp'));
+  expect(step1UnknownTree).not.toContain(s('refresh'));
+  recover();
 });
 
 it('keeps a named routing verification refusal resumable and does not call it a lost reply', async () => {

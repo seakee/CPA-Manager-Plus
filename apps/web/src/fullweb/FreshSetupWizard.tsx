@@ -917,11 +917,12 @@ export function FreshSetupWizard({
               </p>
             </div>
           </div>
-          {error && (
-            <p role="alert" className="alert alert-warn">
-              {wizardMessageText(error)}
-            </p>
-          )}
+          {error &&
+            !(step === 3 && unknown && error.from === 'journey' && error.key === 'setupError') && (
+              <p role="alert" className="alert alert-warn">
+                {wizardMessageText(error)}
+              </p>
+            )}
           {note &&
             (step === 1 &&
             note.from === 'journey' &&
@@ -936,7 +937,7 @@ export function FreshSetupWizard({
             ))}
           {unknown && (
             <p role="status" className="alert alert-warn">
-              {s('unknownHelp')}
+              {step === 3 ? j('execUnknownHelp') : s('unknownHelp')}
             </p>
           )}
           {step === 0 && (
@@ -1682,25 +1683,69 @@ export function FreshSetupWizard({
           )}
           {step === 3 && !complete && (
             <ol className="journey-stages journey-exec-stages" aria-live="polite">
-              {[
-                [j('administrator'), operation.adminInitialized],
+              {(
                 [
-                  strategy === 'new_managed' ? s('newManaged') : s('external'),
-                  operation.strategy?.stage === 'committed',
-                ],
-                [j('routeTitle'), operation.routing.committed],
-                [s('complete'), complete],
-              ].map(([label, done]) => (
-                <li key={String(label)} className={done ? 'done' : ''}>
+                  [
+                    j('administrator'),
+                    operation.adminInitialized ? 'done' : busy ? 'active' : 'pending',
+                  ],
+                  [
+                    strategy === 'new_managed' ? j('execStageManaged') : s('external'),
+                    operation.strategy?.stage === 'committed'
+                      ? 'done'
+                      : operation.adminInitialized &&
+                          !busy &&
+                          (unknown || Boolean(operation.strategy?.stage))
+                        ? 'warn'
+                        : busy && operation.adminInitialized
+                          ? 'active'
+                          : 'pending',
+                  ],
+                  [
+                    j('execStageRouting'),
+                    operation.routing.committed
+                      ? 'done'
+                      : operation.strategy?.stage === 'committed' &&
+                          !busy &&
+                          (unknown ||
+                            operation.routing.stage === 'intent_persisted' ||
+                            operation.routing.stage === 'route_activated' ||
+                            operation.routing.stage === 'health_verified')
+                        ? 'warn'
+                        : busy && operation.strategy?.stage === 'committed'
+                          ? 'active'
+                          : 'pending',
+                  ],
+                  [s('complete'), complete ? 'done' : 'pending'],
+                ] as const
+              ).map(([label, stageState]) => (
+                <li
+                  key={label}
+                  className={stageState === 'pending' ? '' : stageState}
+                >
                   <span
                     className={`adopt-stage-mark ${
-                      done ? 'adopt-stage-mark-emerald' : 'adopt-stage-mark-neutral'
+                      stageState === 'done'
+                        ? 'adopt-stage-mark-emerald'
+                        : stageState === 'warn'
+                          ? 'adopt-stage-mark-amber'
+                          : 'adopt-stage-mark-neutral'
                     }`}
                   >
-                    <FullWebIcon name={done ? 'check' : 'clock'} size={15} />
+                    <FullWebIcon name={stageState === 'done' ? 'check' : 'clock'} size={15} />
                   </span>
                   <strong>{label}</strong>
-                  <small>{s(done ? 'done' : 'pending')}</small>
+                  <small>
+                    {s(
+                      stageState === 'done'
+                        ? 'done'
+                        : stageState === 'active'
+                          ? 'active'
+                          : stageState === 'warn'
+                            ? 'unknown'
+                            : 'pending'
+                    )}
+                  </small>
                 </li>
               ))}
             </ol>

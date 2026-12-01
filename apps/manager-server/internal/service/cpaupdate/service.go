@@ -18,7 +18,7 @@ import (
 
 const (
 	discoverySchemaVersion       = 1
-	discoveryCooldown            = time.Minute
+	discoveryCooldown            = 5 * time.Second
 	discoveryFreshness           = 7 * time.Hour
 	maxPersistedErrorBytes       = 512
 	maxAppliedActivationReceipts = 64

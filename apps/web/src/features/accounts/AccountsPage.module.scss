@@ -1918,10 +1918,6 @@
   justify-content: center;
   width: 54px;
   height: var(--control-height-xs);
-  :global(label) {
-    transform: scale(0.9);
-    transform-origin: center;
-  }
 }
 
 .accountIconButton:global(.btn.btn-sm),

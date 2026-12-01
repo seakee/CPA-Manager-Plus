@@ -381,4 +381,83 @@ describe('one-time update notification', () => {
       key: 'test',
     });
   });
+
+  it('preserves structured HTTP 503 persistence_failed errorCode through useManagerUpdates', async () => {
+    const err503 = Object.assign(new Error('Request failed with status code 503'), {
+      isAxiosError: true,
+      response: {
+        status: 503,
+        data: { code: 'persistence_failed', error: 'update state unavailable' },
+      },
+    });
+    mocks.request.mockRejectedValueOnce(err503);
+    await mount();
+    expect(controls.error).toBe(true);
+    expect(controls.errorCode).toBe('persistence_failed');
+  });
+
+  it('prevents a delayed provider GET returning terminal attempt A from overwriting newer pending attempt B published by a direct observation', async () => {
+    const attemptA = 'attempt-aaaaaaaaaaaaaaaa';
+    const attemptB = 'attempt-bbbbbbbbbbbbbbbb';
+    const baseSelf = {
+      supported: true,
+      state: 'committed' as const,
+      active_slot: 'v2.0.0-beta.2',
+      base_version: 'v2.0.0-beta.1',
+      rollback_available: false,
+      rollback_target_version: 'v2.0.0-beta.1',
+      rollback_same_schema: true,
+      rollback_blocked_reason: '',
+      staged_slots: ['v2.0.0-beta.2'],
+      prepare_operation: null,
+      last_failure_code: '',
+      last_rolled_back_slot: '',
+      active_attempt_id: '',
+      last_attempt_id: attemptA,
+      cdn_presets: ['https://ghfast.top/', 'https://gh-proxy.com/'],
+    };
+    await mount();
+
+    let resolveDelayedProviderGet!: (value: UpdateStatus) => void;
+    mocks.request.mockImplementationOnce(
+      () =>
+        new Promise<UpdateStatus>((resolve) => {
+          resolveDelayedProviderGet = resolve;
+        })
+    );
+
+    // 1) Provider refresh starts first and is delayed in flight (will return terminal attempt A).
+    let refreshPromise!: Promise<void>;
+    await act(async () => {
+      refreshPromise = controls.refresh();
+    });
+
+    // 2) Direct observation (e.g. standalone poll) starts afterward and publishes pending attempt B first.
+    await act(async () => {
+      const token = controls.beginSelfUpdateObservation!();
+      const accepted = controls.commitSelfUpdateObservation!(token, {
+        ...baseSelf,
+        active_attempt_id: attemptB,
+      });
+      expect(accepted).toBe(true);
+    });
+    expect(controls.status?.self_update?.active_attempt_id).toBe(attemptB);
+
+    // 3) Delayed provider GET finally arrives with older terminal attempt A -> MUST preserve pending attempt B!
+    await act(async () => {
+      resolveDelayedProviderGet({
+        state: 'up_to_date',
+        stale: false,
+        channel_preference: 'beta',
+        self_update: {
+          ...baseSelf,
+          active_attempt_id: '',
+          last_attempt_id: attemptA,
+        },
+      } as UpdateStatus);
+      await refreshPromise;
+    });
+    expect(controls.status?.self_update?.active_attempt_id).toBe(attemptB);
+    expect(controls.getLatestVerifiedSelfUpdate!()?.active_attempt_id).toBe(attemptB);
+  });
 });

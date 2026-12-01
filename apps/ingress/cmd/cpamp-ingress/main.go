@@ -45,8 +45,12 @@ func main() {
 	}
 	logger := log.New(os.Stderr, "cpamp-ingress: ", log.LstdFlags)
 	fresh := &ingress.FreshRoutes{}
-	authority := managerFreshAuthority(cfg.managerURL)
-	posture := managerPreFreshPosture(authority)
+	authoritySignal := managerFreshAuthoritySignal(cfg.managerURL)
+	authority := func(ctx context.Context) (ingress.FreshAuthority, error) {
+		reply, _, err := authoritySignal(ctx)
+		return reply, err
+	}
+	posture := managerPreFreshPosture(authoritySignal)
 	handler := ingress.NewFreshHandler(fresh, cfg.managerURL, cfg.gatewayURL, logger, func(ctx context.Context) bool {
 		return posture(ctx) == ingress.PreFreshLegacyGateway
 	})
@@ -276,26 +280,29 @@ var (
 // an Ingress restart must obtain it again. Fresh admission cannot replace an
 // initialized legacy store through normal startup.
 func managerLegacyGateway(authority func(context.Context) (ingress.FreshAuthority, error)) func(context.Context) bool {
-	posture := managerPreFreshPosture(authority)
+	posture := managerPreFreshPosture(func(ctx context.Context) (ingress.FreshAuthority, bool, error) {
+		reply, err := authority(ctx)
+		return reply, false, err
+	})
 	return func(ctx context.Context) bool {
 		return posture(ctx) == ingress.PreFreshLegacyGateway
 	}
 }
 
-func managerPreFreshPosture(authority func(context.Context) (ingress.FreshAuthority, error)) func(context.Context) ingress.PreFreshPosture {
+func managerPreFreshPosture(authority func(context.Context) (ingress.FreshAuthority, bool, error)) func(context.Context) ingress.PreFreshPosture {
 	var confirmed atomic.Bool
 	return func(ctx context.Context) ingress.PreFreshPosture {
 		if confirmed.Load() {
 			return ingress.PreFreshLegacyGateway
 		}
-		reply, err := authority(ctx)
+		reply, bootstrapUI, err := authority(ctx)
 		switch {
 		case errors.Is(err, errLegacyManager):
 			confirmed.Store(true)
 			return ingress.PreFreshLegacyGateway
 		case errors.Is(err, errPreCommitAuthority):
 			return ingress.PreFreshBootstrap
-		case err == nil && reply.FreshRouteState.Valid() && !reply.Committed:
+		case err == nil && reply.FreshRouteState.Valid() && !reply.Committed && bootstrapUI:
 			return ingress.PreFreshBootstrap
 		default:
 			return ingress.PreFreshPendingClosed
@@ -314,6 +321,14 @@ func freshRoutingOnly(authority func(context.Context) (ingress.FreshAuthority, e
 }
 
 func managerFreshAuthority(managerURL *url.URL) func(context.Context) (ingress.FreshAuthority, error) {
+	signal := managerFreshAuthoritySignal(managerURL)
+	return func(ctx context.Context) (ingress.FreshAuthority, error) {
+		reply, _, err := signal(ctx)
+		return reply, err
+	}
+}
+
+func managerFreshAuthoritySignal(managerURL *url.URL) func(context.Context) (ingress.FreshAuthority, bool, error) {
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	transport.Proxy = nil
 	client := &http.Client{
@@ -328,40 +343,44 @@ func managerFreshAuthority(managerURL *url.URL) func(context.Context) (ingress.F
 	endpoint.RawPath = ""
 	endpoint.RawQuery = ""
 	endpoint.Fragment = ""
-	return func(ctx context.Context) (ingress.FreshAuthority, error) {
-		var reply ingress.FreshAuthority
+	return func(ctx context.Context) (ingress.FreshAuthority, bool, error) {
+		var payload struct {
+			ingress.FreshAuthority
+			BootstrapUI *bool `json:"bootstrapUI,omitempty"`
+		}
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint.String(), nil)
 		if err != nil {
-			return reply, err
+			return ingress.FreshAuthority{}, false, err
 		}
 		req.Header.Set("Cache-Control", "no-store")
 		res, err := client.Do(req)
 		if err != nil {
-			return reply, err
+			return ingress.FreshAuthority{}, false, err
 		}
 		defer res.Body.Close()
 		if res.StatusCode == http.StatusNoContent {
-			return reply, errLegacyManager
+			return ingress.FreshAuthority{}, false, errLegacyManager
 		}
 		if res.StatusCode == http.StatusNotFound {
 			if decodesPreCommitBootstrapSignal(res) {
-				return reply, errPreCommitAuthority
+				return ingress.FreshAuthority{}, false, errPreCommitAuthority
 			}
-			return reply, errors.New("Manager routing authority not found")
+			return ingress.FreshAuthority{}, false, errors.New("Manager routing authority not found")
 		}
 		if res.StatusCode != http.StatusOK {
-			return reply, fmt.Errorf("Manager routing authority unavailable: status %d", res.StatusCode)
+			return ingress.FreshAuthority{}, false, fmt.Errorf("Manager routing authority unavailable: status %d", res.StatusCode)
 		}
 		decoder := json.NewDecoder(io.LimitReader(res.Body, 8192))
 		decoder.DisallowUnknownFields()
-		if err := decoder.Decode(&reply); err != nil {
-			return ingress.FreshAuthority{}, err
+		if err := decoder.Decode(&payload); err != nil {
+			return ingress.FreshAuthority{}, false, err
 		}
 		var trailing any
 		if decoder.Decode(&trailing) != io.EOF {
-			return ingress.FreshAuthority{}, errors.New("Manager routing authority returned trailing data")
+			return ingress.FreshAuthority{}, false, errors.New("Manager routing authority returned trailing data")
 		}
-		return reply, nil
+		bootstrapUI := payload.BootstrapUI != nil && *payload.BootstrapUI
+		return payload.FreshAuthority, bootstrapUI, nil
 	}
 }
 

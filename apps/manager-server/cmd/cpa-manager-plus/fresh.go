@@ -319,6 +319,7 @@ type freshApplication struct {
 	bodyReadTimeout                time.Duration
 	earlyCloseDrainTimeout         time.Duration
 	shutdownWriteGrace             time.Duration
+	routingCommitted               atomic.Bool
 }
 
 var (
@@ -339,6 +340,9 @@ func newFreshApplication(opened *fresh.Opened, cfg config.Config, driver freshro
 		usageDB:     opened.DB,
 		closeCtx:    closeCtx,
 		closeCancel: closeCancel,
+	}
+	if opened != nil && opened.Record.Operation.Routing.Committed {
+		a.routingCommitted.Store(true)
 	}
 	opened.BeforeClose(a.Close)
 	// Fresh owns the SQLite admission and keeps the old app bootstrap bypassed,
@@ -1005,6 +1009,9 @@ func (a *freshApplication) Close() {
 
 func (a *freshApplication) current(ctx context.Context) (bootstrap.FreshOperation, error) {
 	r, err := a.store.Load(ctx)
+	if err == nil && r.Operation.Routing.Committed {
+		a.routingCommitted.Store(true)
+	}
 	return r.Operation, err
 }
 
@@ -1116,11 +1123,44 @@ func (a *freshApplication) serve(w http.ResponseWriter, r *http.Request) {
 		a.legacy.ServeHTTP(w, r)
 		return
 	}
+	if isDecodedLegacyEntryAlias(r) {
+		a.serveLegacyEntryAlias(w, r)
+		return
+	}
 	protect := routing.ProtectFixedBootstrap(http.HandlerFunc(a.canonical), a.fixed)
 	// The canonical surface is Full Web's admin API. A sandboxed plugin document
 	// is a cross-site fetch client, so it is refused here as well as in the
 	// legacy router that serves the Foundation-era pages.
 	httpapi.ProtectBrandResources(middleware.RejectCrossSiteAdmin(protect, proxysvc.IsCanonicalPluginResourceRequest)).ServeHTTP(w, r)
+	if r != nil && r.Method == http.MethodPost && r.URL != nil && r.URL.Path == bootstrap.FixedBootstrapAPIPath+"routing/activate" && !a.routingCommitted.Load() {
+		_, _ = a.current(r.Context())
+	}
+}
+
+func (a *freshApplication) serveLegacyEntryAlias(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	if !isPreCommitEntryPath(r) || !isPreCommitBrowserNavigation(r) || a.routingCommitted.Load() {
+		http.NotFound(w, r)
+		return
+	}
+	op, err := a.current(r.Context())
+	if err != nil {
+		if errors.Is(err, freshstore.ErrNotFresh) {
+			http.NotFound(w, r)
+			return
+		}
+		writeFreshCanonicalStoreUnavailable(w, r)
+		return
+	}
+	if op.Routing.Committed {
+		http.NotFound(w, r)
+		return
+	}
+	if a.bootstrapUIAvailable(r.Context()) {
+		redirectToBootstrapUI(w, r)
+		return
+	}
+	http.NotFound(w, r)
 }
 
 func (a *freshApplication) canonical(w http.ResponseWriter, r *http.Request) {
@@ -1743,10 +1783,20 @@ func writeFreshJSON(w http.ResponseWriter, v any) {
 	_ = json.NewEncoder(w).Encode(v)
 }
 
+func freshPublicOriginFromEnv() string {
+	if raw := os.Getenv("CPAMP_PUBLIC_ORIGIN"); raw != "" {
+		// Preserve explicit values (including malformed or whitespace-only
+		// overrides) so NewHTTPDriver validates or fails closed rather than
+		// silently falling back to loopback.
+		return raw
+	}
+	return strings.TrimSpace(os.Getenv("CPAMP_INGRESS_PUBLIC_URL"))
+}
+
 func freshDriver(cfg config.Config) freshrouting.Driver {
 	driver, err := freshrouting.NewHTTPDriver(freshrouting.HTTPConfig{
 		IngressControlURL: strings.TrimSpace(os.Getenv("CPAMP_INGRESS_CONTROL_URL")),
-		PublicOrigin:      strings.TrimSpace(os.Getenv("CPAMP_PUBLIC_ORIGIN")),
+		PublicOrigin:      freshPublicOriginFromEnv(),
 	})
 	if err != nil {
 		return nil

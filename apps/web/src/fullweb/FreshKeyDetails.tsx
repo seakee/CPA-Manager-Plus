@@ -18,6 +18,7 @@ import {
   usageCompactTimeText,
   usageCompactUsdText,
   usageCountText,
+  usageExactUsdText,
   usageReasonText,
   usageStateText,
   type KeyUsage,
@@ -159,6 +160,10 @@ function buildKeySummaryKpiCards(
         proven && estimatedCostUsd !== undefined
           ? usageCompactUsdText(estimatedCostUsd, state)
           : '—',
+      valueTitle:
+        proven && estimatedCostUsd !== undefined
+          ? usageExactUsdText(estimatedCostUsd, state)
+          : undefined,
       meta: avgCostMeta,
       icon: 'cost' as const,
       accent: 'amber' as const,

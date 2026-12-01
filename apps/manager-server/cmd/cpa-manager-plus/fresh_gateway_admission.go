@@ -33,6 +33,7 @@ type freshGatewayAdmission struct {
 type freshAuthorityReply struct {
 	freshrouting.State
 	GatewayAdmission freshGatewayAdmission `json:"gatewayAdmission"`
+	BootstrapUI      *bool                 `json:"bootstrapUI,omitempty"`
 }
 
 // freshAuthority is the private Manager authority consumed by Ingress. It is
@@ -62,7 +63,12 @@ func (a *freshApplication) freshAuthority(w http.ResponseWriter, r *http.Request
 		// so admission can never be inherited from Manager memory.
 		admitted = a.gatewayAdmissionProven(r.Context())
 	}
-	writeFreshJSON(w, freshAuthorityReplyFor(op, admitted))
+	reply := freshAuthorityReplyFor(op, admitted)
+	if !op.Routing.Committed {
+		available := a.bootstrapUIAvailable(r.Context())
+		reply.BootstrapUI = &available
+	}
+	writeFreshJSON(w, reply)
 }
 
 // gatewayAdmissionProven consults the install-derived CPA authority. Both

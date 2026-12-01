@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { fullWebLanguage } from '../i18n/fullweb';
 import {
   blockedCodeText,
@@ -28,7 +28,15 @@ import {
   type AccessProtocol,
 } from './FreshAccessInfo';
 import { FreshArtifactStep } from './FreshArtifactStep';
-import type { ArtifactTransportLike } from './freshArtifact';
+import {
+  acquireArtifact,
+  type ArtifactTransport,
+  type ArtifactTransportLike,
+  isArtifactReady,
+  probeArtifact,
+  readArtifactStatus,
+  uploadArtifact,
+} from './freshArtifact';
 import { FullWebIcon } from './FullWebIcon';
 import { isValidExactHeaderCredentialValue, PublicApiError, type PublicApiClient } from './publicApi';
 import { readRoutingContext } from './routingContext';
@@ -218,7 +226,10 @@ const VERIFY_TIMEOUT_MS = 60_000;
 // Same rule as the Adopt flow: three consecutive read failures stop the poll
 // and ask the operator, instead of retrying a surface that is not answering.
 const MAX_CONSECUTIVE_FAILURES = 3;
-const DEFAULT_POLL_DELAYS = [1000, 2000, 4000, 8000, 15000];
+const DEFAULT_POLL_DELAYS = [2000, 4000, 8000, 15000];
+const CAPPED_POLL_DELAY_MS = DEFAULT_POLL_DELAYS[DEFAULT_POLL_DELAYS.length - 1] ?? 15_000;
+const ACTIVE_POLL_DELAY_MS = 2_000;
+const CLI_POLL_DELAY_MS = 10_000;
 const TERMINAL_STAGES = ['complete', 'failed', 'rolled_back'];
 const CANONICAL_CONFIRMED_MARKER = Symbol('cpamp.upgrade.canonicalConfirmed');
 const BOOTSTRAP_RETIRED_RECOVERY_MARKER = Symbol('cpamp.upgrade.bootstrapRetiredRecovery');
@@ -797,14 +808,16 @@ export function FreshUpgradeFlow({
   saveRouting,
   artifact,
   language = fullWebLanguage(),
-  pollDelays = DEFAULT_POLL_DELAYS,
+  pollDelays,
   onRecordedOperation,
   onExecutionActivity,
   onActivation,
+  onActivationTimeout,
   canonicalConfirmed: canonicalConfirmedProp = false,
   bootstrapRetired = false,
   activationPersisted = false,
   onOpenConsole,
+  onTerminalComplete,
 }: {
   read: UpgradeWizardRead;
   execute?: UpgradeWizardExecute;
@@ -819,18 +832,25 @@ export function FreshUpgradeFlow({
   onRecordedOperation?: (recorded: boolean) => void;
   onExecutionActivity?: (active: boolean) => void;
   onActivation?: (controlBasePath: string) => void;
+  onActivationTimeout?: () => void;
   canonicalConfirmed?: boolean;
   bootstrapRetired?: boolean;
   activationPersisted?: boolean;
   onOpenConsole?: () => void;
+  onTerminalComplete?: (complete: boolean) => void;
 }) {
   const [step, setStep] = useState<Step>('preflight');
   const [boot, setBoot] = useState<BootState>({ phase: 'reading' });
+  const bootAutoRetriesRef = useRef(0);
   const [preflight, setPreflight] = useState<PreflightState>({ phase: 'idle' });
   const [acknowledged, setAcknowledged] = useState(false);
   const [status, setStatus] = useState<StatusState>({ phase: 'idle', failures: 0 });
   const [verification, setVerification] = useState<VerifyState>({ phase: 'idle' });
   const [artifactReady, setArtifactReady] = useState(false);
+  const [artifactAcquiredInSession, setArtifactAcquiredInSession] = useState(false);
+  const artifactNeededPrepRef = useRef(false);
+  const [progressDetailsOpen, setProgressDetailsOpen] = useState(false);
+  const progressDetailsTouchedRef = useRef(false);
   const [attempt, setAttempt] = useState(0);
   const routingInitializedRef = useRef(false);
   const prevTargetModeRef = useRef<string | undefined>(undefined);
@@ -844,6 +864,7 @@ export function FreshUpgradeFlow({
   const restartUntilRef = useRef(0);
   const restartingRef = useRef(false);
   const [restarting, setRestarting] = useState(false);
+  const awaitingCutoverAfterTimeoutRef = useRef(false);
   const workerReadUntilRef = useRef(0);
   const activateDeliveryUnknownRef = useRef(false);
   const activateDeliveryFailureRef = useRef<UpgradeWizardError | undefined>(undefined);
@@ -859,6 +880,8 @@ export function FreshUpgradeFlow({
   activityCallbackRef.current = onExecutionActivity;
   const onActivationRef = useRef(onActivation);
   onActivationRef.current = onActivation;
+  const onActivationTimeoutRef = useRef(onActivationTimeout);
+  onActivationTimeoutRef.current = onActivationTimeout;
   const [controlPrefix, setControlPrefix] = useState('');
   const [inferencePrefix, setInferencePrefix] = useState('');
   const [sharedPrefix, setSharedPrefix] = useState(false);
@@ -878,14 +901,27 @@ export function FreshUpgradeFlow({
       window.setTimeout(() => setCopiedPreviewId((cur) => (cur === id ? null : cur)), 1800);
     }
   };
+  const executeRef = useRef(execute);
+  executeRef.current = execute;
+  const onTerminalCompleteRef = useRef(onTerminalComplete);
+  onTerminalCompleteRef.current = onTerminalComplete;
+  const hasCustomPollDelays = pollDelays !== undefined;
   const delayFor = useCallback(
-    (index: number) => pollDelays[Math.min(index, pollDelays.length - 1)] ?? 15_000,
+    (index: number) => {
+      const list = pollDelays ?? DEFAULT_POLL_DELAYS;
+      return list[Math.min(index, list.length - 1)] ?? 15_000;
+    },
     [pollDelays]
   );
   useEffect(() => {
     if (canonicalConfirmedProp) {
       canonicalConfirmedRef.current = true;
       setCanonicalConfirmedState(true);
+      awaitingCutoverAfterTimeoutRef.current = false;
+      restartingRef.current = false;
+      setRestarting(false);
+      restartUntilRef.current = 0;
+      setExecutionError(undefined);
     }
   }, [canonicalConfirmedProp]);
   // Boot reads the recorded operation once, before any preflight. A recorded
@@ -911,6 +947,7 @@ export function FreshUpgradeFlow({
           restartingRef.current = false;
           setRestarting(false);
           restartUntilRef.current = 0;
+          awaitingCutoverAfterTimeoutRef.current = false;
           activateDeliveryUnknownRef.current = false;
           activateDeliveryFailureRef.current = undefined;
           setExecutionError(undefined);
@@ -940,9 +977,12 @@ export function FreshUpgradeFlow({
           }
           // The first answer is the resume: the poll effect continues from it
           // instead of asking the operator to qualify the source again.
+          workerReadUntilRef.current = parsed.execution?.running ? Date.now() + 120_000 : 0;
+          bootAutoRetriesRef.current = 0;
           setStatus({ phase: 'live', value: parsed, failures: 0 });
           setStep('progress');
         }
+        bootAutoRetriesRef.current = 0;
         setBoot({ phase: 'ready', resumed: parsed.recorded });
       } catch (error) {
         if (stopped) return;
@@ -961,6 +1001,7 @@ export function FreshUpgradeFlow({
           restartingRef.current = true;
           setRestarting(true);
           restartUntilRef.current = Date.now() + 120_000;
+          bootAutoRetriesRef.current = 0;
           setStep('progress');
           setBoot({ phase: 'ready', resumed: true });
           return;
@@ -973,6 +1014,22 @@ export function FreshUpgradeFlow({
       controller.abort();
     };
   }, [boot.phase, read]);
+
+  useEffect(() => {
+    if (boot.phase !== 'failed') return;
+    const recoverable =
+      boot.error.failure === 'network' ||
+      (boot.error.failure === 'unavailable' &&
+        !(boot.error.status === 404 && Boolean(boot.error.code)));
+    if (!recoverable) return;
+    if (hasCustomPollDelays && bootAutoRetriesRef.current >= DEFAULT_POLL_DELAYS.length) return;
+    const delay = delayFor(bootAutoRetriesRef.current);
+    const timer = window.setTimeout(() => {
+      bootAutoRetriesRef.current += 1;
+      setBoot({ phase: 'reading' });
+    }, delay);
+    return () => window.clearTimeout(timer);
+  }, [boot, delayFor, hasCustomPollDelays]);
 
   // The preflight runs for a source that has no operation yet, and only then. A
   // retry resets the observation to `idle`, which is what re-runs this effect.
@@ -1011,13 +1068,19 @@ export function FreshUpgradeFlow({
         const parsed = parseUpgradeStatus(raw);
         if (stopped) return;
         if (pendingWritesRef.current > 0 || routingEpoch !== routingWriteEpochRef.current) {
-          timer = window.setTimeout(tick, delayFor(0));
+          timer = window.setTimeout(tick, hasCustomPollDelays ? delayFor(0) : ACTIVE_POLL_DELAY_MS);
           return;
         }
         if (!parsed) throw new UpgradeWizardError('response');
         failures = 0;
         delayIndex = 0;
-        setStatus({ phase: 'live', value: parsed, failures: 0 });
+        setStatus((current) =>
+          current.phase === 'live' &&
+          current.failures === 0 &&
+          JSON.stringify(current.value) === JSON.stringify(parsed)
+            ? current
+            : { phase: 'live', value: parsed, failures: 0 }
+        );
         onRecordedOperationRef.current?.(parsed.recorded);
         actionPendingRef.current = false;
         setLocalAction(null);
@@ -1026,6 +1089,7 @@ export function FreshUpgradeFlow({
           canonicalConfirmedRef.current || Boolean(parsed.canonicalConfirmed);
         const expectedShutdownWorkerUnavailable =
           (restartingRef.current ||
+            awaitingCutoverAfterTimeoutRef.current ||
             activationPersistedRef.current ||
             Boolean(parsed.bootstrapRetiredRecovery)) &&
           parsed.stage === 'complete' &&
@@ -1041,12 +1105,14 @@ export function FreshUpgradeFlow({
           restartingRef.current = false;
           setRestarting(false);
           restartUntilRef.current = 0;
+          awaitingCutoverAfterTimeoutRef.current = false;
           resumedActivationRef.current = false;
           activateDeliveryUnknownRef.current = false;
           activateDeliveryFailureRef.current = undefined;
           setExecutionError(undefined);
         } else if (
           !restartingRef.current &&
+          !awaitingCutoverAfterTimeoutRef.current &&
           !resumedActivationRef.current &&
           isResumableInFlightActivation(parsed, activationPersistedRef.current)
         ) {
@@ -1061,7 +1127,9 @@ export function FreshUpgradeFlow({
             parsed.routing?.controlBasePath || parsed.accessInfo?.managementBasePath || '';
           if (isCanonicalPrefix(prefix)) onActivationRef.current?.(prefix);
         } else if (
-          (restartingRef.current || activationPersistedRef.current) &&
+          (restartingRef.current ||
+            awaitingCutoverAfterTimeoutRef.current ||
+            activationPersistedRef.current) &&
           !expectedShutdownWorkerUnavailable &&
           !parsed.accessInfo?.ready &&
           (parsed.execution?.code ||
@@ -1070,29 +1138,40 @@ export function FreshUpgradeFlow({
               parsed.execution.action !== 'activate'))
         ) {
           const wasRestarting = restartingRef.current;
+          const wasAwaitingTimeoutCutover = awaitingCutoverAfterTimeoutRef.current;
           const hadCode = Boolean(parsed.execution?.code);
           const wasDeliveryUnknown = activateDeliveryUnknownRef.current;
           const deliveryFailure = activateDeliveryFailureRef.current;
           restartingRef.current = false;
           setRestarting(false);
           restartUntilRef.current = 0;
+          awaitingCutoverAfterTimeoutRef.current = false;
           resumedActivationRef.current = false;
           activateDeliveryUnknownRef.current = false;
           activateDeliveryFailureRef.current = undefined;
           onActivationRef.current?.('');
           if (wasRestarting && !hadCode && wasDeliveryUnknown) {
             setExecutionError(deliveryFailure ?? new UpgradeWizardError('network'));
+          } else if (wasAwaitingTimeoutCutover && hadCode) {
+            setExecutionError(undefined);
           }
         } else if (parsed.accessInfo?.ready) {
           restartingRef.current = false;
           setRestarting(false);
           restartUntilRef.current = 0;
+          awaitingCutoverAfterTimeoutRef.current = false;
           resumedActivationRef.current = false;
           activateDeliveryUnknownRef.current = false;
           activateDeliveryFailureRef.current = undefined;
           setExecutionError(undefined);
         }
         const postCutoverPendingCode = parsed.accessInfo?.code ?? '';
+        const postCutoverAccessIncomplete = Boolean(
+          parsedCanonicalConfirmed &&
+            parsed.stage === 'complete' &&
+            parsed.accessInfo &&
+            !parsed.accessInfo.ready
+        );
         const postCutoverPollable =
           parsedCanonicalConfirmed &&
           parsed.stage === 'complete' &&
@@ -1117,16 +1196,78 @@ export function FreshUpgradeFlow({
         } else if (parsedCanonicalConfirmed) {
           postCutoverPollUntilRef.current = 0;
         }
-        const shouldContinuePolling =
-          !operationSettled(parsed) ||
-          Boolean(parsed.execution?.running) ||
-          Boolean(
+        const settled = operationSettled(parsed);
+        const execAvailable = Boolean(executeRef.current && parsed.execution?.available);
+        const execBusy = Boolean(
+          actionPendingRef.current || parsed.execution?.running || restartingRef.current
+        );
+        const parsedExpectedShutdownWorkerUnavailable = Boolean(
+          !parsedCanonicalConfirmed &&
+            (restartingRef.current ||
+              activationPersistedRef.current ||
+              Boolean(parsed.bootstrapRetiredRecovery)) &&
             parsed.stage === 'complete' &&
-              !parsed.accessInfo?.ready &&
-              (parsedCanonicalConfirmed
-                ? postCutoverShouldPoll
-                : Boolean(parsed.execution || restartingRef.current))
-          );
+            parsed.routing?.committed === true &&
+            parsed.execution?.code === 'upgrade_worker_unavailable'
+        );
+        const parsedHasExecutionFailure = Boolean(
+          !parsedCanonicalConfirmed &&
+            parsed.execution &&
+            !parsed.execution.running &&
+            parsed.execution.code &&
+            !parsedExpectedShutdownWorkerUnavailable
+        );
+        const parsedCleanComplete = Boolean(
+          parsed.stage === 'complete' &&
+            parsed.stageKnown &&
+            !parsedHasExecutionFailure &&
+            !(execBusy && parsed.execution?.action !== 'activate' && !restartingRef.current)
+        );
+        const parsedPendingActivation = Boolean(
+          parsedCleanComplete &&
+            !parsedCanonicalConfirmed &&
+            ((parsed.accessInfo && !parsed.accessInfo.ready) || (!parsed.accessInfo && execAvailable))
+        );
+        const parsedPostCutoverWaiting = Boolean(
+          parsedCleanComplete &&
+            parsedCanonicalConfirmed &&
+            (postCutoverShouldPoll || (!hasCustomPollDelays && postCutoverAccessIncomplete))
+        );
+        const waitingPostActivation = Boolean(
+          parsed.stage === 'complete' &&
+            !parsed.accessInfo?.ready &&
+            !parsedCanonicalConfirmed &&
+            Boolean(
+              restartingRef.current ||
+                activationPersistedRef.current ||
+                Boolean(parsed.bootstrapRetiredRecovery) ||
+                (parsed.execution?.action === 'activate' && !parsed.execution?.code)
+            )
+        );
+        const waitingWorkerRecovery = Boolean(
+          parsed.stage === 'complete' &&
+            !parsed.accessInfo?.ready &&
+            !parsedCanonicalConfirmed &&
+            parsed.execution &&
+            !execAvailable &&
+            parsed.execution.code === 'upgrade_worker_unavailable'
+        );
+        const shouldContinuePolling = hasCustomPollDelays
+          ? !settled ||
+            Boolean(parsed.execution?.running) ||
+            Boolean(
+              parsed.stage === 'complete' &&
+                !parsed.accessInfo?.ready &&
+                (parsedCanonicalConfirmed
+                  ? postCutoverShouldPoll
+                  : Boolean(parsed.execution || restartingRef.current))
+            )
+          : execBusy ||
+            waitingPostActivation ||
+            awaitingCutoverAfterTimeoutRef.current ||
+            parsedPendingActivation ||
+            parsedPostCutoverWaiting ||
+            (!execAvailable && (!settled || waitingWorkerRecovery));
         if (!shouldContinuePolling) {
           return;
         }
@@ -1136,28 +1277,61 @@ export function FreshUpgradeFlow({
           restartUntilRef.current = 0;
           activateDeliveryUnknownRef.current = false;
           activateDeliveryFailureRef.current = undefined;
-          onActivationRef.current?.('');
           setExecutionError(new UpgradeWizardError('unavailable', 'upgrade_activation_timeout'));
           setStatus((current) => ({ ...current, phase: 'stalled' }));
+          if (hasCustomPollDelays) {
+            onActivationRef.current?.('');
+            return;
+          }
+          awaitingCutoverAfterTimeoutRef.current = true;
+          onActivationTimeoutRef.current?.();
+          timer = window.setTimeout(tick, CAPPED_POLL_DELAY_MS);
           return;
         }
-        timer = window.setTimeout(tick, delayFor(delayIndex++));
+        const postCutoverFastWindow = parsedCleanComplete && parsedCanonicalConfirmed && postCutoverShouldPoll;
+        const postCutoverSlowWait =
+          parsedCleanComplete &&
+          parsedCanonicalConfirmed &&
+          postCutoverAccessIncomplete &&
+          !postCutoverShouldPoll;
+        const nextSuccessDelay = hasCustomPollDelays
+          ? delayFor(delayIndex++)
+          : awaitingCutoverAfterTimeoutRef.current || postCutoverSlowWait
+            ? CAPPED_POLL_DELAY_MS
+            : execBusy || waitingPostActivation || postCutoverFastWindow
+              ? ACTIVE_POLL_DELAY_MS
+              : CLI_POLL_DELAY_MS;
+        timer = window.setTimeout(tick, nextSuccessDelay);
       } catch (error) {
         if (stopped) return;
         if (pendingWritesRef.current > 0 || routingEpoch !== routingWriteEpochRef.current) {
-          timer = window.setTimeout(tick, delayFor(0));
+          timer = window.setTimeout(tick, hasCustomPollDelays ? delayFor(0) : ACTIVE_POLL_DELAY_MS);
           return;
         }
         failures += 1;
         const failure = asWizardError(error);
-        const recovering = ((restartingRef.current && Date.now() < restartUntilRef.current) ||
-          Date.now() < workerReadUntilRef.current) &&
-          failure.failure !== 'authentication' && failure.failure !== 'response';
+        const nonRecoverable =
+          failure.failure === 'authentication' || failure.failure === 'response';
+        const recovering =
+          ((restartingRef.current && Date.now() < restartUntilRef.current) ||
+            Date.now() < workerReadUntilRef.current) &&
+          !nonRecoverable;
+        const activationTimedOut =
+          restartingRef.current && Date.now() >= restartUntilRef.current;
+        const recoverablePoll =
+          !hasCustomPollDelays &&
+          !nonRecoverable &&
+          !activationTimedOut;
+        const shouldMarkStalled =
+          !recovering &&
+          (failures >= MAX_CONSECUTIVE_FAILURES || (!hasCustomPollDelays && nonRecoverable));
         setStatus((current) => ({
-          phase: !recovering && failures >= MAX_CONSECUTIVE_FAILURES ? 'stalled' : current.phase,
-          value: current.value, error: failure, failures,
+          phase: shouldMarkStalled ? 'stalled' : current.phase,
+          value: current.value,
+          error: failure,
+          failures,
         }));
-        if (!recovering && failures >= MAX_CONSECUTIVE_FAILURES) {
+        if (shouldMarkStalled && !recoverablePoll) {
           actionPendingRef.current = false;
           setLocalAction(null);
           if (restartingRef.current) {
@@ -1166,16 +1340,35 @@ export function FreshUpgradeFlow({
             restartUntilRef.current = 0;
             activateDeliveryUnknownRef.current = false;
             activateDeliveryFailureRef.current = undefined;
-            onActivationRef.current?.('');
             setExecutionError(
-              failure.failure === 'authentication' || failure.failure === 'response'
+              nonRecoverable
                 ? failure
                 : new UpgradeWizardError('unavailable', 'upgrade_activation_timeout')
             );
+            if (hasCustomPollDelays || nonRecoverable) {
+              onActivationRef.current?.('');
+              return;
+            }
+            awaitingCutoverAfterTimeoutRef.current = true;
+            onActivationTimeoutRef.current?.();
+          } else if (hasCustomPollDelays || nonRecoverable) {
+            if (nonRecoverable && awaitingCutoverAfterTimeoutRef.current) {
+              awaitingCutoverAfterTimeoutRef.current = false;
+              onActivationRef.current?.('');
+            }
+            return;
           }
-          return;
         }
-        timer = window.setTimeout(tick, recovering ? 2000 : delayFor(delayIndex++));
+        const nextFailureDelay = hasCustomPollDelays
+          ? recovering
+            ? 2000
+            : delayFor(delayIndex++)
+          : recovering
+            ? ACTIVE_POLL_DELAY_MS
+            : awaitingCutoverAfterTimeoutRef.current
+              ? CAPPED_POLL_DELAY_MS
+              : delayFor(Math.max(0, failures - 1));
+        timer = window.setTimeout(tick, nextFailureDelay);
       }
     };
     void tick();
@@ -1184,7 +1377,7 @@ export function FreshUpgradeFlow({
       if (timer !== undefined) window.clearTimeout(timer);
       controller.abort();
     };
-  }, [attempt, delayFor, read, step]);
+  }, [attempt, delayFor, hasCustomPollDelays, read, step]);
 
   const shownStep: Step =
     step === 'progress' && operationSettled(status.value) ? 'result' : step;
@@ -1257,15 +1450,43 @@ export function FreshUpgradeFlow({
     }
     setGuideMode(record?.nextAction === 'external_connect' ? 'external' : 'managed');
   }, [workerMode, record?.execution?.managedAvailable, record?.nextAction, record?.targetMode, record?.errorCode]);
+  const trackedArtifact = useMemo<ArtifactTransport | undefined>(() => {
+    if (!artifact) return undefined;
+    return {
+      readStatus: async () => {
+        try {
+          const next = await readArtifactStatus(artifact);
+          if (!isArtifactReady(next)) {
+            artifactNeededPrepRef.current = true;
+          }
+          return next;
+        } catch (err) {
+          artifactNeededPrepRef.current = true;
+          throw err;
+        }
+      },
+      probe: () => probeArtifact(artifact),
+      acquire: (input) => {
+        artifactNeededPrepRef.current = true;
+        return acquireArtifact(artifact, input);
+      },
+      upload: (file) => {
+        artifactNeededPrepRef.current = true;
+        return uploadArtifact(artifact, file);
+      },
+    };
+  }, [artifact]);
   useEffect(() => {
     if (!showArtifactStep || guideMode !== 'managed') {
+      artifactNeededPrepRef.current = false;
       setArtifactReady(false);
+      setArtifactAcquiredInSession(false);
     }
   }, [showArtifactStep, guideMode]);
   const artifactStepContent =
-    showArtifactStep && artifact && guideMode === 'managed' && !executionBusy ? (
-      <div className="upgrade-artifact" data-testid="upgrade-cpa-import-artifact">
-        {!artifactReady ? (
+    showArtifactStep && trackedArtifact && guideMode === 'managed' && !executionBusy ? (
+      !artifactReady ? (
+        <div className="upgrade-artifact" data-testid="upgrade-cpa-import-artifact">
           <div className="upgrade-artifact-card" data-testid="upgrade-artifact-prep">
             <div className="upgrade-artifact-head">
               <span className="upgrade-artifact-badge">
@@ -1276,11 +1497,16 @@ export function FreshUpgradeFlow({
             </div>
             <FreshArtifactStep
               hideHeader
-              transport={artifact}
-              onReady={() => setArtifactReady(true)}
+              transport={trackedArtifact}
+              onReady={() => {
+                setArtifactAcquiredInSession(artifactNeededPrepRef.current);
+                setArtifactReady(true);
+              }}
             />
           </div>
-        ) : (
+        </div>
+      ) : artifactAcquiredInSession ? (
+        <div className="upgrade-artifact" data-testid="upgrade-cpa-import-artifact">
           <div
             className="upgrade-ready-strip"
             role="status"
@@ -1292,8 +1518,8 @@ export function FreshUpgradeFlow({
               <p>{t('cpaImportReadyHelp', language)}</p>
             </div>
           </div>
-        )}
-      </div>
+        </div>
+      ) : null
     ) : null;
   useEffect(() => {
     if (!record?.recorded) return;
@@ -1386,9 +1612,39 @@ export function FreshUpgradeFlow({
     effectiveExternalBaseUrl
   );
   const resultAccessInfo = verifiedAccessInfo;
+  const pendingRestartAccess = Boolean(
+    isCleanComplete &&
+      !canonicalConfirmed &&
+      ((resultAccessInfo && !resultAccessInfo.ready) || (!resultAccessInfo && executionAvailable))
+  );
+  const accessNotReady = Boolean(isCleanComplete && resultAccessInfo && !resultAccessInfo.ready);
+  const isActivationComplete = Boolean(isCleanComplete && !pendingRestartAccess && !accessNotReady);
+  const terminalComplete = Boolean(
+    isActivationComplete && (resultAccessInfo?.ready || canonicalConfirmed)
+  );
+  useEffect(() => {
+    onTerminalCompleteRef.current?.(terminalComplete);
+    return () => onTerminalCompleteRef.current?.(false);
+  }, [terminalComplete]);
+  const reconcileActionNeeded = Boolean(
+    record?.nextAction === 'reconcile' ||
+      (record?.stage === 'copy_in' && record.domainsDone.includes('source_copy'))
+  );
+  const autoOpenProgressSummary = Boolean(
+    reconcileActionNeeded || (record?.manualItems.length ?? 0) > 0
+  );
+  useEffect(() => {
+    if (!progressDetailsTouchedRef.current) {
+      setProgressDetailsOpen(autoOpenProgressSummary);
+    }
+  }, [autoOpenProgressSummary]);
   const reread = () => {
     postCutoverPollUntilRef.current = 0;
-    setStatus((current) => ({ phase: 'idle', value: current.value, failures: 0 }));
+    setStatus((current) =>
+      current.phase === 'live' && !current.error && current.failures === 0
+        ? current
+        : { phase: current.value ? 'live' : 'idle', value: current.value, failures: 0 }
+    );
     setAttempt((current) => current + 1);
   };
 
@@ -1516,6 +1772,7 @@ export function FreshUpgradeFlow({
     routingWriteEpochRef.current += 1;
     workerReadUntilRef.current = Date.now() + 120_000;
     if (input.action === 'activate') {
+      awaitingCutoverAfterTimeoutRef.current = false;
       resumedActivationRef.current = true;
       activateDeliveryUnknownRef.current = false;
       activateDeliveryFailureRef.current = undefined;
@@ -1646,7 +1903,10 @@ export function FreshUpgradeFlow({
             <button
               className="btn btn-primary"
               data-testid="upgrade-boot-retry"
-              onClick={() => setBoot({ phase: 'reading' })}
+              onClick={() => {
+                bootAutoRetriesRef.current = 0;
+                setBoot({ phase: 'reading' });
+              }}
             >
               <FullWebIcon name="refresh" size={18} /> {t('bootRetry', language)}
             </button>
@@ -1659,7 +1919,7 @@ export function FreshUpgradeFlow({
             {STEP_ORDER.map((key, index) => {
               const current = STEP_ORDER.indexOf(shownStep);
               const isDone = index < current;
-              const isCompleteResult = key === 'result' && shownStep === 'result' && isCleanComplete;
+              const isCompleteResult = key === 'result' && shownStep === 'result' && isActivationComplete;
               return (
                 <li
                   key={key}
@@ -1984,6 +2244,11 @@ export function FreshUpgradeFlow({
 
       {boot.phase === 'ready' && shownStep === 'progress' && (() => {
         const isReadyToVerify = Boolean(record?.recorded && record.nextAction === 'verify');
+        const cpaChoiceReady = Boolean(
+          record?.recorded &&
+            !reconcileActionNeeded &&
+            (record.nextAction === 'cpa_import' || record.nextAction === 'external_connect')
+        );
         const needsPreparation = Boolean(
           record &&
             (!record.recorded ||
@@ -2004,7 +2269,14 @@ export function FreshUpgradeFlow({
                 {t(isReadyToVerify ? 'progressVerifyTitle' : 'progressTitle', language)}
               </h2>
               <p className="upgrade-step-help">
-                {t(isReadyToVerify ? 'progressVerifySubtitle' : 'progressHelp', language)}
+                {t(
+                  isReadyToVerify
+                    ? 'progressVerifySubtitle'
+                    : cpaChoiceReady
+                      ? 'progressHelp'
+                      : 'progressHelpPending',
+                  language
+                )}
               </p>
             </div>
             {!record && (
@@ -2026,8 +2298,18 @@ export function FreshUpgradeFlow({
             {record?.recorded && (
               !hasHardProgressAnomalies && (isReadyToVerify || needsPreparation) ? (
                 <>
-                  <details className="upgrade-summary-disclosure">
-                    <summary>
+                  <details
+                    className="upgrade-summary-disclosure"
+                    data-testid="upgrade-progress-summary"
+                    open={progressDetailsOpen}
+                  >
+                    <summary
+                      onClick={(event) => {
+                        event.preventDefault();
+                        progressDetailsTouchedRef.current = true;
+                        setProgressDetailsOpen((prev) => !prev);
+                      }}
+                    >
                       <span className="upgrade-summary-main">
                         <FullWebIcon name="check" size={15} />
                         <span>
@@ -2039,12 +2321,26 @@ export function FreshUpgradeFlow({
                           ).replace('{count}', String(record.domainsDone.length))}
                         </span>
                       </span>
-                      <span className="upgrade-summary-toggle">
-                        {t('migrationDetailsToggle', language)}
+                      <span
+                        className="upgrade-summary-toggle"
+                        data-testid="upgrade-progress-details-toggle"
+                      >
+                        {t(
+                          progressDetailsOpen
+                            ? 'progressSummaryHideDetails'
+                            : 'progressSummaryDetails',
+                          language
+                        )}
                       </span>
                     </summary>
                     <div className="upgrade-summary-body">
-                      <StageLine status={record} language={language} testid="upgrade-progress-stage" />
+                      {reconcileActionNeeded && (
+                        <StageLine
+                          status={record}
+                          language={language}
+                          testid="upgrade-progress-stage"
+                        />
+                      )}
                       {record.domainsDone.length === 0 ? (
                         <p className="upgrade-step-help" data-testid="upgrade-progress-domains">
                           {t('progressDomainsNone', language)}
@@ -2059,9 +2355,8 @@ export function FreshUpgradeFlow({
                           ))}
                         </ul>
                       )}
-                      <Reconciliation status={record} language={language} />
-                      {record.manualItems.length === 0 && (
-                        <ManualItems status={record} language={language} />
+                      {(record.mismatchDays.length > 0 || reconcileActionNeeded) && (
+                        <Reconciliation status={record} language={language} />
                       )}
                     </div>
                   </details>
@@ -2464,10 +2759,6 @@ export function FreshUpgradeFlow({
             )}
             {isReadyToVerify && (workerMode ? executionAvailable : verify) && (
               <div className="upgrade-verify-footer">
-                <p className="upgrade-verify-hint" data-testid="upgrade-verify-offer">
-                  <FullWebIcon name="info" size={15} />
-                  <span>{t('verifyInlineHint', language)}</span>
-                </p>
                 <button
                   className="btn btn-primary"
                   data-testid="upgrade-verify-action"
@@ -2485,11 +2776,13 @@ export function FreshUpgradeFlow({
               <ExecutionRecovery language={language} code={record?.execution?.code} />
             )}
             {record && status.phase !== 'stalled' && (
-              isReadyToVerify ? (
-                <p className="upgrade-sr-only" data-testid="upgrade-progress-waiting">
-                  {t('progressWaiting', language)}
-                </p>
-              ) : (
+              isReadyToVerify && !executionBusy ? (
+                !executionAvailable ? (
+                  <p className="upgrade-sr-only" data-testid="upgrade-progress-waiting">
+                    {t('progressWaiting', language)}
+                  </p>
+                ) : null
+              ) : !record.recorded || !executionAvailable || executionBusy ? (
                 <div className="upgrade-poll-footer">
                   <p className="upgrade-poll-caption" data-testid="upgrade-progress-waiting">
                     <FullWebIcon name="clock" size={14} />
@@ -2508,7 +2801,7 @@ export function FreshUpgradeFlow({
                     )}
                     <button
                       type="button"
-                      className="btn btn-primary"
+                      className="btn btn-secondary btn-sm"
                       data-testid="upgrade-progress-refresh"
                       onClick={reread}
                     >
@@ -2516,7 +2809,7 @@ export function FreshUpgradeFlow({
                     </button>
                   </div>
                 </div>
-              )
+              ) : null
             )}
             {status.phase === 'stalled' && (
               <div className="upgrade-notice" role="alert" data-testid="upgrade-progress-stalled">
@@ -2547,11 +2840,6 @@ export function FreshUpgradeFlow({
       {boot.phase === 'ready' && shownStep === 'result' && (() => {
         const hasResultAnomalies = Boolean(
           record && (record.mismatchDays.length > 0 || record.manualItems.length > 0)
-        );
-        const pendingRestartAccess = Boolean(
-          isCleanComplete &&
-            !canonicalConfirmed &&
-            ((resultAccessInfo && !resultAccessInfo.ready) || (!resultAccessInfo && executionAvailable))
         );
         const consolePrefix =
           resultAccessInfo?.managementBasePath ||
@@ -2607,9 +2895,68 @@ export function FreshUpgradeFlow({
               .filter(Boolean)
               .join(' · ')
           : '';
+        const showActivationCard = Boolean(
+          record?.stage === 'complete' &&
+            record.stageKnown &&
+            !resultAccessInfo?.ready &&
+            !canonicalConfirmed
+        );
+        const hasOpenConsoleCta = Boolean(
+          isCleanComplete &&
+            (resultAccessInfo?.ready || canonicalConfirmed) &&
+            isCanonicalPrefix(consolePrefix)
+        );
+        const activationElement = showActivationCard ? (
+          <div
+            className="upgrade-promise-card upgrade-activation-card"
+            data-testid="upgrade-activation"
+          >
+            <h3>{e('activateTitle', language)}</h3>
+            <p>
+              {bootstrapIsRetired
+                ? e('activateBootstrapRetiredHelp', language)
+                : e('activateHelp', language)}
+            </p>
+            {!bootstrapIsRetired &&
+              (executionAvailable ? (
+                <button
+                  className="btn btn-primary"
+                  data-testid="upgrade-execute-activate"
+                  disabled={executionBusy || restarting}
+                  onClick={() => void dispatchExecution({ action: 'activate' })}
+                >
+                  {e('activateAction', language)}
+                </button>
+              ) : (
+                !isActivating && (
+                  <ExecutionRecovery language={language} code={record?.execution?.code} />
+                )
+              ))}
+            {bootstrapIsRetired && !isActivating && (
+              <p
+                className="upgrade-step-help"
+                role="status"
+                data-testid="upgrade-bootstrap-retired-notice"
+              >
+                {e('activateBootstrapRetiredNote', language)}
+              </p>
+            )}
+            {isActivating && (
+              <p role="status" data-testid="upgrade-activation-waiting">
+                {e('activationWaiting', language)}
+              </p>
+            )}
+          </div>
+        ) : null;
         return (
           <div className="upgrade-step-body" data-testid="upgrade-result">
-            <ResultHeadline status={record} cleanComplete={isCleanComplete} language={language} />
+            <ResultHeadline
+              status={record}
+              cleanComplete={isCleanComplete}
+              pendingActivation={pendingRestartAccess}
+              accessPending={accessNotReady && !pendingRestartAccess}
+              language={language}
+            />
             <p className="upgrade-step-help" data-testid="upgrade-result-help">
               {pendingRestartAccess
                 ? isActivating
@@ -2617,19 +2964,24 @@ export function FreshUpgradeFlow({
                   : executionAvailable
                     ? e('resultPendingRestartHelp', language)
                     : t('resultAccessPendingRestart', language)
-                : canonicalPendingExternal
-                  ? e('resultCanonicalExternalPendingHelp', language)
-                  : canonicalPendingGateway
-                    ? e('resultCanonicalGatewayPendingHelp', language)
-                    : isCleanComplete && !hasResultAnomalies
-                      ? t('resultCompleteSummary', language).replace(
-                          '{source}',
-                          sourceSummary || t('sourceKindLegacyManager', language)
-                        )
-                      : isCleanComplete
-                        ? t('resultCompleteHelp', language)
-                        : t('resultIncompleteHelp', language)}
+                : accessNotReady && canonicalConfirmed
+                  ? t('resultAccessPendingBody', language)
+                  : canonicalPendingExternal
+                    ? e('resultCanonicalExternalPendingHelp', language)
+                    : canonicalPendingGateway
+                      ? e('resultCanonicalGatewayPendingHelp', language)
+                      : isActivationComplete && (resultAccessInfo?.ready || canonicalConfirmed)
+                        ? t('resultCompleteActiveBody', language)
+                      : isCleanComplete && !hasResultAnomalies
+                        ? t('resultCompleteSummary', language).replace(
+                            '{source}',
+                            sourceSummary || t('sourceKindLegacyManager', language)
+                          )
+                        : isCleanComplete
+                          ? t('resultCompleteHelp', language)
+                          : t('resultIncompleteHelp', language)}
             </p>
+            {activationElement}
             {record && (
               <>
                 {record.stage === 'rolled_back' && (
@@ -2769,44 +3121,15 @@ export function FreshUpgradeFlow({
                         pendingRestart={
                           !canonicalConfirmed &&
                           !displayedResultAccessInfo.ready &&
-                          displayedResultAccessInfo.code === 'upgrade_restart_required'
+                          (displayedResultAccessInfo.code === 'upgrade_restart_required' ||
+                            !displayedResultAccessInfo.code)
                         }
+                        hideRestartNotice={Boolean(activationElement)}
                       />
                     </div>
                   </div>
                 )}
               </>
-            )}
-            {record?.stage === 'complete' && record.stageKnown && !resultAccessInfo?.ready && !canonicalConfirmed && (
-              <div className="upgrade-promise-card" data-testid="upgrade-activation">
-                <h3>{e('activateTitle', language)}</h3>
-                <p>{bootstrapIsRetired ? e('activateBootstrapRetiredHelp', language) : e('activateHelp', language)}</p>
-                {!bootstrapIsRetired &&
-                  (executionAvailable ? (
-                    <button
-                      className="btn btn-primary"
-                      data-testid="upgrade-execute-activate"
-                      disabled={executionBusy || restarting}
-                      onClick={() => void dispatchExecution({ action: 'activate' })}
-                    >
-                      {e('activateAction', language)}
-                    </button>
-                  ) : (
-                    !isActivating && (
-                      <ExecutionRecovery language={language} code={record?.execution?.code} />
-                    )
-                  ))}
-                {bootstrapIsRetired && !isActivating && (
-                  <p className="upgrade-step-help" role="status" data-testid="upgrade-bootstrap-retired-notice">
-                    {e('activateBootstrapRetiredNote', language)}
-                  </p>
-                )}
-                {isActivating && (
-                  <p role="status" data-testid="upgrade-activation-waiting">
-                    {e('activationWaiting', language)}
-                  </p>
-                )}
-              </div>
             )}
             {!isCleanComplete && record?.stageKnown ? artifactStepContent : null}
             {!isCleanComplete &&
@@ -2841,20 +3164,26 @@ export function FreshUpgradeFlow({
               </div>
             )}
             <div className="upgrade-actions">
-              {isCleanComplete && (resultAccessInfo?.ready || canonicalConfirmed) && isCanonicalPrefix(consolePrefix) && (
-                <a className="btn btn-primary" data-testid="upgrade-open-console"
+              {hasOpenConsoleCta && (
+                <a
+                  className="btn btn-primary"
+                  data-testid="upgrade-open-console"
                   href={buildPrefixPreviewUrls(previewOrigin, consolePrefix).consoleUrl}
-                  onClick={() => onOpenConsole?.()}>
+                  onClick={() => onOpenConsole?.()}
+                >
                   {e('openConsole', language)}
+                  <FullWebIcon name="arrowRight" size={16} />
                 </a>
               )}
-              <button
-                className={isCleanComplete ? 'btn btn-secondary btn-sm' : 'btn btn-primary'}
-                data-testid="upgrade-result-reread"
-                onClick={reread}
-              >
-                <FullWebIcon name="refresh" size={15} /> {t('resultReread', language)}
-              </button>
+              {(!hasOpenConsoleCta || !terminalComplete) && (
+                <button
+                  className={isCleanComplete ? 'btn btn-secondary btn-sm' : 'btn btn-primary'}
+                  data-testid="upgrade-result-reread"
+                  onClick={reread}
+                >
+                  <FullWebIcon name="refresh" size={15} /> {t('resultReread', language)}
+                </button>
+              )}
             </div>
           </div>
         );
@@ -2868,20 +3197,44 @@ export function FreshUpgradeFlow({
 function ResultHeadline({
   status,
   cleanComplete,
+  pendingActivation,
+  accessPending,
   language,
 }: {
   status?: UpgradeStatus;
   cleanComplete: boolean;
+  pendingActivation?: boolean;
+  accessPending?: boolean;
   language: string;
 }) {
   if (cleanComplete && status?.stage === 'complete' && status.stageKnown) {
+    const isPending = Boolean(pendingActivation || accessPending);
     return (
       <div className="upgrade-result-hero">
-        <span className="upgrade-complete-badge" aria-hidden="true">
-          <FullWebIcon name="check" size={20} />
+        <span
+          className={isPending ? 'upgrade-pending-badge' : 'upgrade-complete-badge'}
+          aria-hidden="true"
+        >
+          <FullWebIcon name={isPending ? 'clock' : 'check'} size={20} />
         </span>
-        <h2 className="upgrade-result-headline is-complete" data-testid="upgrade-result-complete">
-          {t('resultCompleteTitle', language)}
+        <h2
+          className={`upgrade-result-headline ${isPending ? 'is-pending' : 'is-complete'}`}
+          data-testid={
+            pendingActivation
+              ? 'upgrade-result-pending-activation'
+              : accessPending
+                ? 'upgrade-result-access-pending'
+                : 'upgrade-result-complete'
+          }
+        >
+          {t(
+            pendingActivation
+              ? 'resultPendingActivationTitle'
+              : accessPending
+                ? 'resultAccessPendingTitle'
+                : 'resultCompleteTitle',
+            language
+          )}
         </h2>
         {(status.targetMode === 'managed' || status.targetMode === 'external') && (
           <span className="badge badge-neutral">
@@ -3175,9 +3528,10 @@ function UpgradeExecutionActions({
     Boolean(record.mismatchDaysTruncated) &&
     acknowledgedTruncatedTotal === record.mismatchDaysTotal;
   const [acknowledgedParity, setAcknowledgedParity] = useState(false);
-  const [pluginsChoice, setPluginsChoice] = useState<'' | 'disabled' | 'enabled'>('');
+  const [pluginsChoice, setPluginsChoice] = useState<'disabled' | 'enabled'>('disabled');
   const [externalOverride, setExternalOverride] = useState(false);
   const [externalBaseUrl, setExternalBaseUrl] = useState('');
+  const [externalKeyVisibleScope, setExternalKeyVisibleScope] = useState<string | null>(null);
   const externalKeyRef = useRef<HTMLInputElement | null>(null);
   const managedAvailable = Boolean(record.execution?.managedAvailable);
   const activeMode = managedAvailable ? mode : 'external';
@@ -3189,15 +3543,19 @@ function UpgradeExecutionActions({
     record.stage !== 'complete';
   const [externalKeyScope, setExternalKeyScope] = useState<string | null>(null);
   const externalHasKey = externalSecretEditable && externalKeyScope === externalSecretScope;
+  const externalKeyVisible = externalSecretEditable && externalKeyVisibleScope === externalSecretScope;
   const bindExternalKeyRef = useCallback((node: HTMLInputElement | null) => {
-    if (node === null && externalKeyRef.current) {
-      externalKeyRef.current.value = '';
+    if (node === null) {
+      if (externalKeyRef.current) externalKeyRef.current.value = '';
+      setExternalKeyScope(null);
+      setExternalKeyVisibleScope(null);
     }
     externalKeyRef.current = node;
   }, []);
   const clearExternalSecret = useCallback(() => {
     if (externalKeyRef.current) externalKeyRef.current.value = '';
     setExternalKeyScope(null);
+    setExternalKeyVisibleScope(null);
   }, []);
   useEffect(() => {
     if (!externalSecretEditable && externalKeyRef.current) {
@@ -3323,7 +3681,10 @@ function UpgradeExecutionActions({
           {managedAvailable && (
             <button type="button" className={`upgrade-mode-card${activeMode === 'managed' ? ' is-selected' : ''}`}
               data-testid="upgrade-mode-managed" aria-pressed={activeMode === 'managed'} disabled={busy}
-              onClick={() => onModeChange('managed')}>{e('managedRecommended', language)}</button>
+              onClick={() => {
+                clearExternalSecret();
+                onModeChange('managed');
+              }}>{e('managedRecommended', language)}</button>
           )}
           <button type="button" className={`upgrade-mode-card${activeMode === 'external' ? ' is-selected' : ''}`}
             data-testid="upgrade-mode-external" aria-pressed={activeMode === 'external'} disabled={busy}
@@ -3334,14 +3695,13 @@ function UpgradeExecutionActions({
         <div className="upgrade-execution-section">
           <label className="upgrade-field" htmlFor="upgrade-plugins-select"><span>{e('pluginsLabel', language)}</span>
             <select id="upgrade-plugins-select" data-testid="upgrade-plugins" value={pluginsChoice} disabled={busy}
-              onChange={(ev) => setPluginsChoice(ev.target.value as '' | 'disabled' | 'enabled')}>
-              <option value="">{e('pluginsChoose', language)}</option>
+              onChange={(ev) => setPluginsChoice(ev.target.value as 'disabled' | 'enabled')}>
               <option value="disabled">{e('pluginsDisabled', language)}</option>
               <option value="enabled">{e('pluginsEnabled', language)}</option>
             </select></label>
           <p className="upgrade-step-help">{e('pluginsHelp', language)}</p>
           <button className="btn btn-primary" data-testid="upgrade-execute-import"
-            disabled={busy || waitingForEngine || !pluginsChoice}
+            disabled={busy || waitingForEngine}
             onClick={() => void execute({ action: 'cpa-import', pluginsEnabled: pluginsChoice === 'enabled' })}>{e('importAction', language)}</button>
         </div>
       ) : (
@@ -3369,11 +3729,48 @@ function UpgradeExecutionActions({
           {externalOverride && (
             <div className="upgrade-execution-fields">
               <label className="upgrade-field"><span>{e('externalUrl', language)}</span>
-                <input type="url" data-testid="upgrade-external-url" value={externalBaseUrl} disabled={busy}
-                  onChange={(ev) => setExternalBaseUrl(ev.target.value)} /></label>
-              <label className="upgrade-field"><span>{e('externalKey', language)}</span>
-                <input ref={bindExternalKeyRef} type="password" autoComplete="off" data-testid="upgrade-external-key"
-                  disabled={busy} onChange={(ev) => setExternalKeyScope(ev.target.value.trim() !== '' ? externalSecretScope : null)} /></label>
+                <input
+                  type="url"
+                  data-testid="upgrade-external-url"
+                  placeholder="http://cpa:8317"
+                  value={externalBaseUrl}
+                  disabled={busy}
+                  onChange={(ev) => setExternalBaseUrl(ev.target.value)}
+                />
+              </label>
+              <div className="upgrade-field">
+                <label htmlFor="upgrade-external-key-input">{e('externalKey', language)}</label>
+                <div className="input-with-actions">
+                  <input
+                    id="upgrade-external-key-input"
+                    ref={bindExternalKeyRef}
+                    type={externalKeyVisible ? 'text' : 'password'}
+                    autoComplete="off"
+                    spellCheck={false}
+                    placeholder={e('externalKeyPlaceholder', language)}
+                    data-testid="upgrade-external-key"
+                    disabled={busy}
+                    onChange={(ev) =>
+                      setExternalKeyScope(ev.target.value.trim() !== '' ? externalSecretScope : null)
+                    }
+                  />
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-xs upgrade-input-toggle"
+                    data-testid="upgrade-external-key-visibility"
+                    aria-label={e(externalKeyVisible ? 'hideKey' : 'showKey', language)}
+                    aria-pressed={externalKeyVisible}
+                    disabled={busy}
+                    onClick={() =>
+                      setExternalKeyVisibleScope((prev) =>
+                        prev === externalSecretScope ? null : externalSecretScope
+                      )
+                    }
+                  >
+                    <FullWebIcon name={externalKeyVisible ? 'eyeOff' : 'eye'} size={14} />
+                  </button>
+                </div>
+              </div>
               {externalPairInvalid && (
                 <p className="upgrade-step-help" data-testid="upgrade-external-pair-hint">
                   {e('externalOverridePairRequired', language)}

@@ -28,25 +28,35 @@ $logs-header-offset: calc(var(--header-height, 64px) + #{$spacing-lg} * 2);
   gap: 6px;
 }
 
-.toggleFrame {
-  display: inline-flex;
-  align-items: center;
+.toolbarToggle {
   height: var(--control-height-sm);
-  padding: 0 10px;
-  border: 1px solid var(--border-color);
-  border-radius: var(--app-radius-sm);
-  background: var(--bg-primary);
+  padding: 0 2px;
+  gap: 8px;
   white-space: nowrap;
+  user-select: none;
+
+  &:hover:not([data-disabled='true']) .switchLabel {
+    color: var(--text-primary);
+  }
+
+  &[data-checked='true'] .switchLabel {
+    color: var(--text-primary);
+  }
 }
 
 .switchLabel {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 500;
+  line-height: 1.2;
   color: var(--text-secondary);
   white-space: nowrap;
+
+  svg {
+    flex-shrink: 0;
+  }
 }
 
 /* ============================================================
@@ -150,7 +160,7 @@ $logs-header-offset: calc(var(--header-height, 64px) + #{$spacing-lg} * 2);
   display: inline-flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: 14px;
 }
 
 .filterStats {
@@ -1112,29 +1122,26 @@ $logs-header-offset: calc(var(--header-height, 64px) + #{$spacing-lg} * 2);
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
     width: 100%;
-    gap: 6px;
+    gap: 8px 12px;
   }
 
-  .toggleFrame {
+  .toolbarToggle {
     width: 100%;
+    justify-content: space-between;
     height: auto;
     min-height: var(--control-height-sm);
-    padding: 4px 8px;
+    padding: 4px 2px;
     min-width: 0;
     white-space: normal;
   }
 
   .switchLabel {
-    gap: 4px;
+    gap: 5px;
     min-width: 0;
-    font-size: 11px;
-    line-height: 1.2;
+    font-size: 12px;
+    line-height: 1.25;
     white-space: normal;
     overflow-wrap: anywhere;
-
-    svg {
-      flex-shrink: 0;
-    }
   }
 
   .filterChipGroup {

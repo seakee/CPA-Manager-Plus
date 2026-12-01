@@ -9,7 +9,7 @@ const en = {
   draftHelpExternal:
     'Set your CPAMP administrator key and enter the external CPA address and management key. The management prefix is pre-generated; nothing is saved until confirmation.',
   setupError:
-    'Setup could not finish. Check the saved operation before continuing; your existing installation will not be recreated.',
+    'Installation has not finished yet. Check the current installation state before continuing — completed steps are preserved.',
   invalidSetup: 'Check the administrator key and Console path before continuing.',
   waitingRuntime: 'CPA is starting. Check this operation, then continue when it is ready.',
   finishLogin: 'Sign in and enter CPAMP',
@@ -40,7 +40,7 @@ const en = {
   stageVerify: 'Verify CPA readiness and the management entry.',
   stageComplete: 'Save the verified installation result.',
   progressHelp:
-    'Progress is read from this installation. Reopen this page to continue checking the same operation.',
+    'Showing current installation progress. Refreshing or reopening this page keeps all completed steps.',
   successHelp: 'Your CPAMP management console is ready.',
   cpaReady: 'Embedded CPA · readiness verified',
   keepKey: 'Use the administrator key saved during setup',
@@ -195,6 +195,10 @@ const en = {
   externalCompleteNextHint:
     'Existing client API keys on your external CPA continue to work directly. After signing in to the Console, open API Keys if you want to enable usage statistics collection.',
   externalUrlPendingHint: 'Shown after entering external CPA URL',
+  execStageManaged: 'Initialize embedded CPA',
+  execStageRouting: 'Activate & verify access routes',
+  execUnknownHelp:
+    'Connection interrupted before the last step was confirmed. Click “Sync installation progress” first, then click “Continue installation” — completed steps will not run again.',
 };
 const zh: typeof en = {
   loginKeyPlaceholder: '请输入已保存的 CPAMP 管理员密钥',
@@ -202,7 +206,7 @@ const zh: typeof en = {
   draftHelpAdopt: '设置管理员密钥与访问前缀。点击下一步进入迁移核对时，将先保存管理员密钥与前缀草稿。',
   draftHelpExternal:
     '设置 CPAMP 管理员密钥，并填写要连接的外部 CPA 地址与管理密钥；管理入口已预生成随机前缀，确认安装前不会保存。',
-  setupError: '初始化尚未完成。请先检查原操作的已保存进度，再继续；不会重新创建已有安装。',
+  setupError: '安装尚未完成。请先确认当前安装状态后再继续，已完成的步骤不会重复执行。',
   invalidSetup: '请检查管理员密钥和管理入口路径后再继续。',
   waitingRuntime: 'CPA 正在启动。请检查原操作，待服务就绪后继续。',
   finishLogin: '登录并进入 CPAMP',
@@ -231,7 +235,7 @@ const zh: typeof en = {
   stageStart: '启动随部署提供的官方 CPA 服务。',
   stageVerify: '验证 CPA 就绪状态和管理入口。',
   stageComplete: '保存已验证的安装结果。',
-  progressHelp: '进度来自当前安装。重新打开页面后可继续查看同一个操作。',
+  progressHelp: '以下为当前安装进度，刷新或重新打开页面不会丢失已完成的步骤。',
   successHelp: 'CPAMP 管理控制台已准备就绪。',
   cpaReady: '内置 CPA · 已验证就绪',
   keepKey: '使用安装时保存的管理员密钥',
@@ -370,6 +374,10 @@ const zh: typeof en = {
   externalCompleteNextHint:
     '外部 CPA 原有的客户端 API 密钥继续直接生效；登录控制台后，如需查看请求与用量统计，可在「API 密钥」页面按需开启采集。',
   externalUrlPendingHint: '填写外部 CPA 地址后显示',
+  execStageManaged: '初始化内置托管 CPA',
+  execStageRouting: '激活并校验访问入口',
+  execUnknownHelp:
+    '网络连接中断或未收到上一步响应。请先点击左下角「同步安装进度」，确认状态后再点击「继续安装」（已完成步骤不会重复执行）。',
 };
 const tw: typeof en = {
   ...zh,
@@ -378,7 +386,7 @@ const tw: typeof en = {
   draftHelpAdopt: '設定管理員金鑰與存取前綴。點選下一步進入遷移核對時，將先儲存管理員金鑰與前綴草稿。',
   draftHelpExternal:
     '設定 CPAMP 管理員金鑰，並填寫要連接的外部 CPA 位址與管理金鑰；管理入口已預先產生隨機前綴，確認安裝前不會儲存。',
-  setupError: '初始化尚未完成。請先檢查原操作的已儲存進度，再繼續；不會重新建立已有安裝。',
+  setupError: '安裝尚未完成。請先確認目前安裝狀態後再繼續，已完成的步驟不會重複執行。',
   invalidSetup: '請檢查管理員金鑰和管理入口路徑後再繼續。',
   waitingRuntime: 'CPA 正在啟動。請檢查原操作，待服務就緒後繼續。',
   finishLogin: '登入並進入 CPAMP',
@@ -406,7 +414,7 @@ const tw: typeof en = {
   stageStart: '啟動隨部署提供的官方 CPA 服務。',
   stageVerify: '驗證 CPA 就緒狀態和管理入口。',
   stageComplete: '儲存已驗證的安裝結果。',
-  progressHelp: '進度來自目前安裝。重新開啟頁面後可繼續檢視同一個操作。',
+  progressHelp: '以下為目前安裝進度，重新整理或重新開啟頁面不會遺失已完成的步驟。',
   successHelp: 'CPAMP 管理控制台已準備就緒。',
   cpaReady: '內置 CPA · 已驗證就緒',
   keepKey: '使用安裝時儲存的管理員金鑰',
@@ -545,6 +553,10 @@ const tw: typeof en = {
   externalCompleteNextHint:
     '外部 CPA 原有的用戶端 API 金鑰繼續直接生效；登入控制台後，如需檢視請求與用量統計，可在「API 金鑰」頁面按需開啟擷取。',
   externalUrlPendingHint: '填寫外部 CPA 位址後顯示',
+  execStageManaged: '初始化內建託管 CPA',
+  execStageRouting: '啟用並校驗存取入口',
+  execUnknownHelp:
+    '網路連線中斷或未收到上一步回應。請先點選左下角「同步安裝進度」，確認狀態後再點選「繼續安裝」（已完成步驟不會重複執行）。',
 };
 const ru: typeof en = {
   loginKeyPlaceholder: 'Введите сохранённый ключ администратора CPAMP',
@@ -555,7 +567,7 @@ const ru: typeof en = {
   draftHelpExternal:
     'Задайте ключ администратора CPAMP и укажите адрес и ключ управления внешнего CPA; префикс управления уже сгенерирован и не сохраняется до подтверждения.',
   setupError:
-    'Установка не завершена. Перед продолжением проверьте сохранённую операцию; существующая установка не будет создана заново.',
+    'Установка ещё не завершена. Сначала проверьте текущее состояние установки, затем продолжите — выполненные шаги сохранены.',
   invalidSetup: 'Проверьте ключ администратора и путь к консоли перед продолжением.',
   waitingRuntime: 'CPA запускается. Проверьте эту операцию и продолжите, когда она будет готова.',
   finishLogin: 'Войти и открыть CPAMP',
@@ -586,7 +598,7 @@ const ru: typeof en = {
   stageVerify: 'Проверить готовность CPA и точку управления.',
   stageComplete: 'Сохранить проверенный результат установки.',
   progressHelp:
-    'Прогресс читается из этой установки. Откройте страницу снова, чтобы продолжить проверку той же операции.',
+    'Ниже показан текущий ход установки. Обновление или повторное открытие страницы сохранит выполненные шаги.',
   successHelp: 'Консоль управления CPAMP готова.',
   cpaReady: 'Встроенный CPA · готовность подтверждена',
   keepKey: 'Использовать ключ администратора, сохранённый при настройке',
@@ -741,6 +753,10 @@ const ru: typeof en = {
   externalCompleteNextHint:
     'Существующие клиентские API-ключи внешнего CPA продолжают работать напрямую. После входа в консоль при необходимости включите сбор статистики на странице API-ключей.',
   externalUrlPendingHint: 'Появится после ввода адреса CPA',
+  execStageManaged: 'Инициализация встроенного CPA',
+  execStageRouting: 'Активация и проверка маршрутов доступа',
+  execUnknownHelp:
+    'Соединение прервалось до подтверждения последнего шага. Сначала нажмите «Синхронизировать прогресс», затем — «Продолжить установку» (выполненные шаги не повторятся).',
 };
 export function bootstrapJourneyText(
   key: keyof typeof en,

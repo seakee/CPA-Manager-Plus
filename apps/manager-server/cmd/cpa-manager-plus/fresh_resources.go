@@ -1705,6 +1705,8 @@ func legacyBridgePathAllowed(resource, method string) bool {
 		return allowed(http.MethodPost)
 	case "usage-service/updates/slot/prepare-upload":
 		return allowed(http.MethodPut)
+	case "usage-service/updates/slot/staged":
+		return allowed(http.MethodDelete)
 	case "usage-service/runtime/updates":
 		return allowed(http.MethodGet)
 	case "usage-service/runtime/updates/check":

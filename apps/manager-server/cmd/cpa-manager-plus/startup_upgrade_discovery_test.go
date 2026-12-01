@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"fmt"
@@ -14,11 +15,14 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/fstest"
 	"time"
 
 	bootstrap "github.com/seakee/cpa-manager-plus/apps/manager-server/internal/domain/bootstrap"
 	bootstrapcontract "github.com/seakee/cpa-manager-plus/apps/manager-server/internal/http/contract/bootstrap"
 	"github.com/seakee/cpa-manager-plus/apps/manager-server/internal/http/controller/upgradeauth"
+	"github.com/seakee/cpa-manager-plus/apps/manager-server/internal/http/fullweb"
+	"github.com/seakee/cpa-manager-plus/apps/manager-server/internal/httpapi"
 	"github.com/seakee/cpa-manager-plus/apps/manager-server/internal/processlock"
 	"github.com/seakee/cpa-manager-plus/apps/manager-server/internal/repository/setting"
 	sqliterepo "github.com/seakee/cpa-manager-plus/apps/manager-server/internal/repository/sqlite"
@@ -929,4 +933,211 @@ func TestNativeV2PendingOperationFixtureProcess(t *testing.T) {
 		}
 	}
 	os.Exit(0)
+}
+
+func TestStartupDiscoveryRootAndManagementRedirectAndPostCutoverClosure(t *testing.T) {
+	t.Setenv(legacyRootEnvironment, "")
+	t.Setenv("CPAMP_INGRESS_CONTROL_URL", "")
+	t.Setenv("CPAMP_PUBLIC_ORIGIN", "")
+
+	usableShell := fullweb.BootstrapHandler{
+		Dist: fstest.MapFS{
+			"index.html": {Data: []byte(`<!doctype html><html><body><div id="root"></div><script>window.__CPAMP__=__CPAMP_ROUTING_CONTEXT__;</script></body></html>`)},
+		},
+	}
+
+	doNoRedirect := func(t *testing.T, base, method, path string, headers map[string]string) (int, http.Header, string) {
+		t.Helper()
+		client := &http.Client{
+			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+		}
+		req, err := http.NewRequest(method, base+path, nil)
+		if err != nil {
+			t.Fatalf("new request %s %s: %v", method, path, err)
+		}
+		for k, v := range headers {
+			req.Header.Set(k, v)
+		}
+		resp, err := client.Do(req)
+		if err != nil {
+			t.Fatalf("%s %s: %v", method, path, err)
+		}
+		defer resp.Body.Close()
+		raw, err := io.ReadAll(resp.Body)
+		if err != nil {
+			t.Fatalf("read %s %s: %v", method, path, err)
+		}
+		return resp.StatusCode, resp.Header, string(raw)
+	}
+
+	assertClosed404 := func(t *testing.T, label, base string) {
+		t.Helper()
+		for _, tc := range []struct {
+			method  string
+			path    string
+			headers map[string]string
+		}{
+			{http.MethodGet, "/", map[string]string{"Accept": "text/html,application/xhtml+xml", "Sec-Fetch-Mode": "navigate"}},
+			{http.MethodHead, "/", map[string]string{"Accept": "text/html,application/xhtml+xml", "Sec-Fetch-Mode": "navigate"}},
+			{http.MethodGet, "/management.html", map[string]string{"Accept": "text/html,application/xhtml+xml", "Sec-Fetch-Mode": "navigate"}},
+			{http.MethodHead, "/management.html", map[string]string{"Accept": "text/html,application/xhtml+xml", "Sec-Fetch-Mode": "navigate"}},
+			{http.MethodGet, "/%6danagement.html", map[string]string{"Accept": "text/html,application/xhtml+xml", "Sec-Fetch-Mode": "navigate"}},
+			{http.MethodGet, "/", map[string]string{"Accept": "application/json"}},
+			{http.MethodGet, "/management.html", map[string]string{"Accept": "*/*"}},
+		} {
+			code, hdr, _ := doNoRedirect(t, base, tc.method, tc.path, tc.headers)
+			if code != http.StatusNotFound || hdr.Get("Location") != "" || hdr.Get("Cache-Control") != "no-store" {
+				t.Fatalf("%s %s %s = %d Location=%q Cache-Control=%q, want 404 no-store without redirect",
+					label, tc.method, tc.path, code, hdr.Get("Location"), hdr.Get("Cache-Control"))
+			}
+		}
+	}
+
+	assertRedirectAndNonHTMLClosure := func(t *testing.T, label, base string) {
+		t.Helper()
+		redirectCases := []struct {
+			name    string
+			method  string
+			path    string
+			headers map[string]string
+		}{
+			{name: "get-root-navigate", method: http.MethodGet, path: "/", headers: map[string]string{"Accept": "text/html,application/xhtml+xml", "Sec-Fetch-Mode": "navigate"}},
+			{name: "get-root-empty-mode", method: http.MethodGet, path: "/", headers: map[string]string{"Accept": "text/html,application/xhtml+xml"}},
+			{name: "head-root-navigate", method: http.MethodHead, path: "/", headers: map[string]string{"Accept": "text/html,application/xhtml+xml", "Sec-Fetch-Mode": "navigate"}},
+			{name: "get-root-xhtml-only", method: http.MethodGet, path: "/", headers: map[string]string{"Accept": "application/xhtml+xml", "Sec-Fetch-Mode": "navigate"}},
+			{name: "get-management-navigate", method: http.MethodGet, path: "/management.html", headers: map[string]string{"Accept": "text/html,application/xhtml+xml", "Sec-Fetch-Mode": "navigate"}},
+			{name: "get-management-empty-mode", method: http.MethodGet, path: "/management.html", headers: map[string]string{"Accept": "text/html,application/xhtml+xml"}},
+			{name: "head-management-navigate", method: http.MethodHead, path: "/management.html", headers: map[string]string{"Accept": "text/html,application/xhtml+xml", "Sec-Fetch-Mode": "navigate"}},
+			{name: "get-management-xhtml-only", method: http.MethodGet, path: "/management.html", headers: map[string]string{"Accept": "application/xhtml+xml"}},
+			{name: "get-management-lower-app-wildcard", method: http.MethodGet, path: "/management.html", headers: map[string]string{"Accept": "text/html, application/*;q=0.9"}},
+			{name: "get-management-explicit-low-json-over-app-wildcard", method: http.MethodGet, path: "/management.html", headers: map[string]string{"Accept": "text/html, application/*, application/json;q=0.5"}},
+		}
+		for _, tc := range redirectCases {
+			t.Run(label+"/"+tc.name, func(t *testing.T) {
+				code, hdr, body := doNoRedirect(t, base, tc.method, tc.path, tc.headers)
+				if code != http.StatusSeeOther || hdr.Get("Location") != bootstrap.FixedBootstrapUIPath || hdr.Get("Cache-Control") != "no-store" {
+					t.Fatalf("%s: %s %s = %d Location=%q Cache-Control=%q, want 303 %q no-store",
+						label, tc.method, tc.path, code, hdr.Get("Location"), hdr.Get("Cache-Control"), bootstrap.FixedBootstrapUIPath)
+				}
+				if tc.method == http.MethodHead && body != "" {
+					t.Fatalf("%s: HEAD %s returned unexpected body %q", label, tc.path, body)
+				}
+				uiCode, _, _ := doNoRedirect(t, base, http.MethodGet, hdr.Get("Location"), map[string]string{"Accept": "text/html"})
+				if uiCode != http.StatusOK {
+					t.Fatalf("%s: Bootstrap UI landing %q = %d, want 200", label, hdr.Get("Location"), uiCode)
+				}
+			})
+		}
+
+		nonHTMLCases := []struct {
+			name    string
+			method  string
+			path    string
+			headers map[string]string
+		}{
+			{name: "get-root-no-accept", method: http.MethodGet, path: "/"},
+			{name: "get-management-no-accept", method: http.MethodGet, path: "/management.html"},
+			{name: "get-root-wildcard", method: http.MethodGet, path: "/", headers: map[string]string{"Accept": "*/*"}},
+			{name: "get-management-wildcard", method: http.MethodGet, path: "/management.html", headers: map[string]string{"Accept": "*/*"}},
+			{name: "get-root-json", method: http.MethodGet, path: "/", headers: map[string]string{"Accept": "application/json"}},
+			{name: "get-management-json", method: http.MethodGet, path: "/management.html", headers: map[string]string{"Accept": "application/json"}},
+			{name: "get-management-json-preferred", method: http.MethodGet, path: "/management.html", headers: map[string]string{"Accept": "application/json, text/html;q=0.9"}},
+			{name: "get-management-equal-app-wildcard", method: http.MethodGet, path: "/management.html", headers: map[string]string{"Accept": "text/html, application/*"}},
+			{name: "get-management-equal-text-wildcard", method: http.MethodGet, path: "/management.html", headers: map[string]string{"Accept": "text/html, text/*"}},
+			{name: "get-root-equal-all-wildcard", method: http.MethodGet, path: "/", headers: map[string]string{"Accept": "text/html, */*"}},
+			{name: "get-root-cors", method: http.MethodGet, path: "/", headers: map[string]string{"Accept": "text/html,application/xhtml+xml", "Sec-Fetch-Mode": "cors"}},
+			{name: "get-management-same-origin", method: http.MethodGet, path: "/management.html", headers: map[string]string{"Accept": "text/html,application/xhtml+xml", "Sec-Fetch-Mode": "same-origin"}},
+			{name: "post-root-html", method: http.MethodPost, path: "/", headers: map[string]string{"Accept": "text/html,application/xhtml+xml"}},
+			{name: "post-management-html", method: http.MethodPost, path: "/management.html", headers: map[string]string{"Accept": "text/html,application/xhtml+xml"}},
+			{name: "encoded-management-html", method: http.MethodGet, path: "/%6danagement.html", headers: map[string]string{"Accept": "text/html,application/xhtml+xml", "Sec-Fetch-Mode": "navigate"}},
+		}
+		for _, tc := range nonHTMLCases {
+			t.Run(label+"/"+tc.name, func(t *testing.T) {
+				code, hdr, _ := doNoRedirect(t, base, tc.method, tc.path, tc.headers)
+				if code != http.StatusNotFound || hdr.Get("Location") != "" || hdr.Get("Cache-Control") != "no-store" {
+					t.Fatalf("%s: %s %s = %d Location=%q Cache-Control=%q, want 404 no-store without redirect",
+						label, tc.method, tc.path, code, hdr.Get("Location"), hdr.Get("Cache-Control"))
+				}
+			})
+		}
+	}
+
+	// 1. Unready startup listener (without discovery) and empty-bundle discovery stay closed (404, no redirect).
+	h := newStartupHTTPHandler(bootstrapdiscovery.Unavailable())
+	srv := httptest.NewServer(h)
+	defer srv.Close()
+	assertClosed404(t, "unready-startup", srv.URL)
+
+	pristinePaths := legacypreflight.DefaultPaths(filepath.Join(t.TempDir(), "usage.sqlite"))
+	h.projectionMu.Lock()
+	h.readOnlyShell = fullweb.BootstrapHandler{Dist: fstest.MapFS{}}
+	h.projectionMu.Unlock()
+	h.EnableReadOnlyDiscovery(pristinePaths, legacypreflight.Options{}, 5*time.Second)
+	assertClosed404(t, "missing-shell-discovery", srv.URL)
+
+	// 2. Fresh bootstrap discovery with usable shell redirects / and /management.html for HTML navigations only.
+	h.projectionMu.Lock()
+	h.readOnlyShell = usableShell
+	h.projectionMu.Unlock()
+	assertRedirectAndNonHTMLClosure(t, "fresh-bootstrap-discovery", srv.URL)
+
+	// 3. BeginWritableStartup closes redirects immediately (404, no redirect).
+	h.BeginWritableStartup()
+	assertClosed404(t, "writable-startup", srv.URL)
+
+	// 4. Unfinished legacy WAL discovery (EnableReadOnlyDiscovery) and admitted discovery (EnableAdmittedDiscovery) redirect / and /management.html for HTML navigations only.
+	_, walPaths := legacyWALSourceFixture(t, "legacy-v1-administrator-key-123456")
+	h.EnableReadOnlyDiscovery(walPaths, legacypreflight.Options{}, 5*time.Second)
+	assertRedirectAndNonHTMLClosure(t, "legacy-wal-readonly-discovery", srv.URL)
+
+	h.EnableAdmittedDiscovery(pristinePaths, legacypreflight.Options{}, 5*time.Second, legacypreflight.Report{
+		SourceKind: legacypreflight.SourceKindUpgradedLegacy,
+	})
+	assertRedirectAndNonHTMLClosure(t, "admitted-upgrade-discovery", srv.URL)
+
+	// 5. SetCompleted closes discovery redirects even before SetReady runs.
+	completedOnly := newStartupHTTPHandler(bootstrapdiscovery.Unavailable())
+	completedOnly.projectionMu.Lock()
+	completedOnly.readOnlyShell = usableShell
+	completedOnly.projectionMu.Unlock()
+	completedOnly.EnableReadOnlyDiscovery(pristinePaths, legacypreflight.Options{}, 5*time.Second)
+	completedOnly.SetCompleted()
+	completedOnlySrv := httptest.NewServer(completedOnly)
+	defer completedOnlySrv.Close()
+	assertClosed404(t, "completed-lifecycle-without-ready", completedOnlySrv.URL)
+
+	// 6. Post-cutover upgradeCanonicalServer with custom controlBasePath closes / and /management.html with 404 even for HTML navigations.
+	const customControl = "/custom-upgrade-admin"
+	st, cfg, adminKey := seedCompletedManagedUpgradeStore(t, customControl, "/custom-upgrade-inference")
+	prevDist := testUpgradeFullWebDist
+	testUpgradeFullWebDist = usableShell.Dist
+	t.Cleanup(func() { testUpgradeFullWebDist = prevDist })
+
+	ctx, cancel := context.WithCancel(context.Background())
+	serverApp := httpapi.New(cfg, st, nil)
+	var canonical *upgradeCanonicalServer
+	defer func() {
+		cancel()
+		if canonical != nil {
+			canonical.Wait()
+		}
+	}()
+	if err := attachCompletedUpgradeRouting(ctx, cfg, st, serverApp, nil, upgradeCanonicalDependencies{
+		Startup:      h,
+		CanonicalOut: &canonical,
+	}); err != nil {
+		t.Fatalf("attachCompletedUpgradeRouting: %v", err)
+	}
+
+	assertClosed404(t, "post-cutover-canonical", srv.URL)
+	for _, target := range []string{"/", "/management.html"} {
+		_, _, body := doNoRedirect(t, srv.URL, http.MethodGet, target, map[string]string{"Accept": "text/html,application/xhtml+xml", "Sec-Fetch-Mode": "navigate"})
+		if strings.Contains(body, customControl) {
+			t.Fatalf("post-cutover %s leaked controlBasePath %q in body %q", target, customControl, body)
+		}
+	}
+	opCode, _, _ := doNoRedirect(t, srv.URL, http.MethodGet, customControl+"/api/v2/operation", map[string]string{"Authorization": "Bearer " + adminKey})
+	if opCode != http.StatusOK {
+		t.Fatalf("post-cutover custom controlBasePath %s/api/v2/operation = %d, want 200", customControl, opCode)
+	}
 }

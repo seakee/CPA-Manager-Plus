@@ -295,6 +295,7 @@ func stripLauncherOnlyEnvVars(env map[string]string) {
 	delete(env, "CPAMP_BASE_INSTALL_ROOT")
 	delete(env, "CPAMP_BASE_VERSION")
 	delete(env, "CPAMP_RUNNING_SLOT")
+	delete(env, "CPAMP_INGRESS_PUBLIC_URL")
 }
 
 // BuildManagerChildEnv builds the environment for cpa-manager-plus by passing
@@ -317,6 +318,26 @@ func BuildManagerChildEnvWithAddrs(
 	managerAddr string,
 	runtimeAddr string,
 	ingressControlAddr string,
+	containerEnv map[string]string,
+) []string {
+	return BuildManagerChildEnvWithPublicAddr(
+		prepared,
+		managerAddr,
+		runtimeAddr,
+		ingressControlAddr,
+		DefaultIngressPublicAddr,
+		containerEnv,
+	)
+}
+
+// BuildManagerChildEnvWithPublicAddr builds Manager environment variables with
+// explicit service addresses and Ingress public bind address.
+func BuildManagerChildEnvWithPublicAddr(
+	prepared *PreparedRuntime,
+	managerAddr string,
+	runtimeAddr string,
+	ingressControlAddr string,
+	ingressPublicAddr string,
 	containerEnv map[string]string,
 ) []string {
 	env := baseScratchEnv(containerEnv)
@@ -354,11 +375,16 @@ func BuildManagerChildEnvWithAddrs(
 	if ingressControlAddr == "" {
 		ingressControlAddr = DefaultIngressAdminAddr
 	}
+	if ingressPublicAddr == "" {
+		ingressPublicAddr = DefaultIngressPublicAddr
+	}
+	ingressPublicLoopbackAddr := NormalizeTCPProbeAddr(ingressPublicAddr)
 
 	env["HTTP_ADDR"] = managerAddr
 	env["CPAMP_RUNTIME_URL"] = "http://" + runtimeAddr
 	env["CPAMP_RUNTIME_TOKEN_FILE"] = tokenFile
 	env["CPAMP_INGRESS_CONTROL_URL"] = "http://" + ingressControlAddr
+	env["CPAMP_INGRESS_PUBLIC_URL"] = "http://" + ingressPublicLoopbackAddr
 	env["CPAMP_LAUNCHER_CONTROL_URL"] = "http://" + launcherControlAddr
 	env["CPAMP_LAUNCHER_TOKEN_FILE"] = launcherTokenFile
 	env["CPAMP_BASE_VERSION"] = baseVersion
@@ -947,9 +973,19 @@ func RunSupervisorWithSlotTransition(ctx context.Context, cfg SupervisorConfig) 
 		if upgradeSvc != nil {
 			upgradeExitCh = upgradeSvc.exitNotify
 		}
+		deadline := time.Now().UTC().Add(cfg.Timings.TrialWatchdogTimeout)
+		if cfg.SlotControl != nil {
+			cfg.SlotControl.SetTrialDeadline(deadline)
+			defer cfg.SlotControl.ClearTrialDeadline()
+		}
 		go func() {
-			timer := time.NewTimer(cfg.Timings.TrialWatchdogTimeout)
+			timer := time.NewTimer(time.Until(deadline))
 			defer timer.Stop()
+			defer func() {
+				if cfg.SlotControl != nil {
+					cfg.SlotControl.ClearTrialDeadline()
+				}
+			}()
 			for {
 				if shutdownCtx.Err() == nil && ctx.Err() == nil {
 					if supSvc.nonZeroFailureCount() > 0 || supSvc.startCount() > 1 || (supSvc.startCount() == 1 && !supSvc.isCurrentlyRunning()) {
@@ -1017,6 +1053,9 @@ func RunSupervisorWithSlotTransition(ctx context.Context, cfg SupervisorConfig) 
 
 	rollbackTrialAndReturn := func(code string) (*ExecTransition, error) {
 		stopTrialWatchdog()
+		if cfg.SlotControl != nil {
+			cfg.SlotControl.ClearTrialDeadline()
+		}
 		shutdownControlServer()
 		beginShutdown()
 		shutdownAll()
@@ -1282,6 +1321,9 @@ func RunSupervisorWithSlotTransition(ctx context.Context, cfg SupervisorConfig) 
 			return rollbackTrialAndReturn(code)
 		}
 		stopTrialWatchdog()
+		if cfg.SlotControl != nil {
+			cfg.SlotControl.ClearTrialDeadline()
+		}
 		mgrSvc.stripEnvKey("CPAMP_TRIAL_HOLD")
 		released := finalizeCommittedTrialRelease(ctx, *cfg.Trial, committedState, syncLineIoWriter{w: stderrW})
 		if !released {

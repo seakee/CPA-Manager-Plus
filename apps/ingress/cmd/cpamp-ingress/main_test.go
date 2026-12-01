@@ -177,7 +177,7 @@ func TestPreFreshAuthoritySignalsGateBrowserRedirectAndLegacyPassthrough(t *test
 
 	newHandler := func() http.Handler {
 		fresh := &ingress.FreshRoutes{}
-		posture := managerPreFreshPosture(managerFreshAuthority(mURL))
+		posture := managerPreFreshPosture(managerFreshAuthoritySignal(mURL))
 		h := ingress.NewFreshHandler(fresh, mURL, gURL, log.New(io.Discard, "", 0), func(ctx context.Context) bool {
 			return posture(ctx) == ingress.PreFreshLegacyGateway
 		})
@@ -254,11 +254,30 @@ func TestPreFreshAuthoritySignalsGateBrowserRedirectAndLegacyPassthrough(t *test
 	}
 
 	var rec *httptest.ResponseRecorder
-	// Valid uncommitted 200 Fresh projection -> 303 whose Location returns 200.
+	// Uncommitted 200 Fresh projection without positive bootstrapUI confirmation (missing or false) stays closed (503, no Location).
 	uncommitted := ingress.FreshRouteState{InstallationID: "install-one", Generation: "gen-one", OperationID: "op-one", Revision: 1, Target: "/console", Committed: false}
+	uncommittedNoSignal := freshAuthorityJSON(uncommitted, "")
+	uncommittedFalse := strings.TrimSuffix(uncommittedNoSignal, "}") + `,"bootstrapUI":false}`
+	uncommittedTrue := strings.TrimSuffix(uncommittedNoSignal, "}") + `,"bootstrapUI":true}`
 	status.Store(http.StatusOK)
 	contentType.Store("application/json")
-	body.Store(freshAuthorityJSON(uncommitted, ""))
+	for _, tc := range []struct {
+		name string
+		body string
+	}{
+		{name: "uncommitted-200-missing-bootstrap-flag", body: uncommittedNoSignal},
+		{name: "uncommitted-200-false-bootstrap-flag", body: uncommittedFalse},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			body.Store(tc.body)
+			if got := navigate(handler, "/console"); got.Code != http.StatusServiceUnavailable || got.Header().Get("Location") != "" {
+				t.Fatalf("status=%d Location=%q, want 503 without redirect", got.Code, got.Header().Get("Location"))
+			}
+		})
+	}
+
+	// Valid uncommitted 200 Fresh projection with explicit bootstrapUI:true -> 303 whose Location returns 200.
+	body.Store(uncommittedTrue)
 	rec = navigate(handler, "/console")
 	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != ingress.FixedBootstrapUIPath {
 		t.Fatalf("uncommitted 200 = %d Location=%q", rec.Code, rec.Header().Get("Location"))
@@ -267,17 +286,18 @@ func TestPreFreshAuthoritySignalsGateBrowserRedirectAndLegacyPassthrough(t *test
 		t.Fatalf("uncommitted landing = %d", landing.Code)
 	}
 
-	// Committed Fresh projection awaiting Restore, empty 200 JSON, and 503 stay closed (503, no Location).
+	// Committed Fresh projection awaiting Restore (even with stray bootstrapUI:true), empty 200 JSON, and 503 stay closed (503, no Location).
 	uiServing.Store(false)
 	committed := uncommitted
 	committed.Committed = true
+	committedStrayFlag := strings.TrimSuffix(freshAuthorityJSON(committed, ""), "}") + `,"bootstrapUI":true}`
 	for _, tc := range []struct {
 		name string
 		code int32
 		body string
 	}{
 		{name: "committed-200", code: http.StatusOK, body: freshAuthorityJSON(committed, "")},
-		{name: "empty-200", code: http.StatusOK, body: "{}"},
+		{name: "committed-200-stray-bootstrap-flag", code: http.StatusOK, body: committedStrayFlag},
 		{name: "unavailable-503", code: http.StatusServiceUnavailable, body: ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

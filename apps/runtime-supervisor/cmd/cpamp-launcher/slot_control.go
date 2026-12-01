@@ -18,6 +18,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -72,6 +73,7 @@ type slotStatusResponse struct {
 	State                    string                `json:"state"`
 	ActiveAttemptID          string                `json:"active_attempt_id,omitempty"`
 	LastAttemptID            string                `json:"last_attempt_id,omitempty"`
+	TrialDeadlineAt          string                `json:"trial_deadline_at,omitempty"`
 	SchemaGeneration         int                   `json:"schema_generation"`
 	PreviousSchemaGeneration int                   `json:"previous_schema_generation"`
 	StagedSlots              []string              `json:"staged_slots"`
@@ -107,15 +109,17 @@ type slotActivateResponse = SlotActionAcceptedResponse
 type slotRollbackRequest struct {
 	ExpectedActiveSlot      string `json:"expected_active_slot"`
 	CurrentSchemaGeneration int    `json:"current_schema_generation"`
+	AttemptID               string `json:"attempt_id,omitempty"`
 }
-
 type slotRollbackResponse struct {
 	Accepted      bool   `json:"accepted"`
 	TargetVersion string `json:"target_version"`
+	AttemptID     string `json:"attempt_id,omitempty"`
 }
 
 const (
 	SlotCodeSlotConflict     = "slot_conflict"
+	SlotCodeSlotNotFound     = "slot_not_found"
 	SlotAbortOutcomeAccepted = "accepted"
 	SlotAbortOutcomeAborted  = "aborted"
 	maxAbortedSlotAttempts   = 128
@@ -165,6 +169,7 @@ type SlotControlConfig struct {
 	RunningSlot       string
 	DataDir           string
 	ManagerUID        int
+	TrialHold         bool
 	TrialTimeout      time.Duration
 	Store             *SlotStore
 	ArchiveAddrPolicy func(netip.Addr) bool
@@ -203,6 +208,7 @@ type SlotControlServer struct {
 	busy                 bool
 	switching            bool
 	pendingSwitch        *SlotSwitchAction
+	trialDeadline        time.Time
 	abortedAttempts      map[string]struct{}
 	abortedAttemptsOrder []string
 	prepOp               *SlotPrepareOperation
@@ -254,7 +260,6 @@ func StartSlotControlServer(cfg SlotControlConfig) (*SlotControlServer, error) {
 		boundAddr: ln.Addr().String(),
 		switchCh:  make(chan SlotSwitchAction, 1),
 	}
-
 	mux := http.NewServeMux()
 	mux.HandleFunc("/v1/launcher/slot/status", s.withAuth(s.handleStatus))
 	mux.HandleFunc("/v1/launcher/slot/prepare", s.withAuth(s.handlePrepare))
@@ -262,6 +267,7 @@ func StartSlotControlServer(cfg SlotControlConfig) (*SlotControlServer, error) {
 	mux.HandleFunc("/v1/launcher/slot/activate", s.withAuth(s.handleActivate))
 	mux.HandleFunc("/v1/launcher/slot/abort-attempt", s.withAuth(s.handleAbortAttempt))
 	mux.HandleFunc("/v1/launcher/slot/rollback", s.withAuth(s.handleRollback))
+	mux.HandleFunc("/v1/launcher/slot/staged", s.withAuth(s.handleDeleteStaged))
 
 	s.httpServer = &http.Server{
 		Handler:           mux,
@@ -319,6 +325,30 @@ func (s *SlotControlServer) runningVersion() string {
 		return s.cfg.RunningSlot
 	}
 	return s.cfg.Base.BaseVersion
+}
+
+// SetTrialDeadline records the current trial watchdog deadline for status reporting.
+func (s *SlotControlServer) SetTrialDeadline(deadline time.Time) {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	if deadline.IsZero() {
+		s.trialDeadline = time.Time{}
+	} else {
+		s.trialDeadline = deadline.UTC()
+	}
+	s.mu.Unlock()
+}
+
+// ClearTrialDeadline clears any active trial watchdog deadline.
+func (s *SlotControlServer) ClearTrialDeadline() {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	s.trialDeadline = time.Time{}
+	s.mu.Unlock()
 }
 
 func (s *SlotControlServer) withAuth(next http.HandlerFunc) http.HandlerFunc {
@@ -401,16 +431,22 @@ func (s *SlotControlServer) handleStatus(w http.ResponseWriter, r *http.Request)
 		writeSlotJSONError(w, http.StatusBadRequest, SlotCodeInvalidRequest, "method must be GET")
 		return
 	}
-
-	state, _, err := s.cfg.Store.ReadSlotStateIfExists()
+	resp, err := s.buildStatusResponse()
 	if err != nil {
 		writeSlotJSONError(w, http.StatusInternalServerError, SlotCodeInternalError, err.Error())
 		return
 	}
+	writeSlotJSON(w, http.StatusOK, resp)
+}
+
+func (s *SlotControlServer) buildStatusResponse() (slotStatusResponse, error) {
+	state, _, err := s.cfg.Store.ReadSlotStateIfExists()
+	if err != nil {
+		return slotStatusResponse{}, err
+	}
 	staged, err := s.cfg.Store.ListStagedSlots()
 	if err != nil {
-		writeSlotJSONError(w, http.StatusInternalServerError, SlotCodeInternalError, err.Error())
-		return
+		return slotStatusResponse{}, err
 	}
 	if staged == nil {
 		staged = []string{}
@@ -423,12 +459,16 @@ func (s *SlotControlServer) handleStatus(w http.ResponseWriter, r *http.Request)
 	if hasPending {
 		pending = *s.pendingSwitch
 	}
+	trialDeadline := s.trialDeadline
 	s.mu.Unlock()
-
 	if hasPending && pending.Kind == SlotSwitchActivate && state.State != SlotStateTrial {
 		state.State = SlotStateTrial
 		state.ActiveAttemptID = pending.AttemptID
 		state.LastAttemptID = pending.AttemptID
+	} else if hasPending && pending.Kind == SlotSwitchRollback && pending.AttemptID != "" {
+		// Keep LastAttemptID untouched until the rollback exec actually persists
+		// WriteSwitchSlotState; exposing ActiveAttemptID signals the switch is still pending.
+		state.ActiveAttemptID = pending.AttemptID
 	}
 	curSchema := state.SchemaGeneration
 	if curSchema <= 0 {
@@ -451,7 +491,7 @@ func (s *SlotControlServer) handleStatus(w http.ResponseWriter, r *http.Request)
 	sameSchema := curSchema == prevSchema
 	rollbackAvailable := false
 	rollbackBlockedReason := ""
-	if (state.State == SlotStateCommitted || state.State == SlotStateRolledBack) && state.ActiveSlot != "" {
+	if !hasPending && (state.State == SlotStateCommitted || state.State == SlotStateRolledBack) && state.ActiveSlot != "" {
 		if !sameSchema {
 			rollbackBlockedReason = SlotCodeSchemaRollbackForbidden
 		} else if state.PreviousSlot != "" {
@@ -463,7 +503,12 @@ func (s *SlotControlServer) handleStatus(w http.ResponseWriter, r *http.Request)
 		}
 	}
 
-	resp := slotStatusResponse{
+	trialDeadlineAt := ""
+	if state.State == SlotStateTrial && !trialDeadline.IsZero() {
+		trialDeadlineAt = trialDeadline.UTC().Format(time.RFC3339Nano)
+	}
+
+	return slotStatusResponse{
 		Supported:                true,
 		Mode:                     s.cfg.Mode,
 		BaseVersion:              s.cfg.Base.BaseVersion,
@@ -478,14 +523,14 @@ func (s *SlotControlServer) handleStatus(w http.ResponseWriter, r *http.Request)
 		State:                    state.State,
 		ActiveAttemptID:          state.ActiveAttemptID,
 		LastAttemptID:            state.LastAttemptID,
+		TrialDeadlineAt:          trialDeadlineAt,
 		SchemaGeneration:         curSchema,
 		PreviousSchemaGeneration: prevSchema,
 		StagedSlots:              staged,
 		PrepareOperation:         prepOp,
 		LastFailureCode:          state.LastFailureCode,
 		LastRolledBackSlot:       state.LastRolledBackSlot,
-	}
-	writeSlotJSON(w, http.StatusOK, resp)
+	}, nil
 }
 
 func (s *SlotControlServer) validatePrepareTargetVersion(targetVersion string) error {
@@ -1040,11 +1085,14 @@ func (s *SlotControlServer) handleRollback(w http.ResponseWriter, r *http.Reques
 		writeSlotJSONError(w, http.StatusBadRequest, SlotCodeInvalidRequest, err.Error())
 		return
 	}
+	if req.AttemptID != "" && !isValidSlotAttemptID(req.AttemptID) {
+		writeSlotJSONError(w, http.StatusBadRequest, SlotCodeInvalidRequest, "attempt_id must match ^attempt-[0-9a-f]{16}$")
+		return
+	}
 	if req.CurrentSchemaGeneration < 0 {
 		writeSlotJSONError(w, http.StatusBadRequest, SlotCodeInvalidRequest, "current_schema_generation must be >= 1")
 		return
 	}
-
 	if err := s.tryAcquireBusy(); err != nil {
 		writeSlotErr(w, err, http.StatusConflict, SlotCodeSlotBusy)
 		return
@@ -1108,8 +1156,18 @@ func (s *SlotControlServer) handleRollback(w http.ResponseWriter, r *http.Reques
 		targetVersion = s.cfg.Base.BaseVersion
 	}
 
+	attemptID := req.AttemptID
+	if attemptID == "" {
+		attemptSuffix, genErr := randomHexToken(8)
+		if genErr != nil {
+			writeSlotJSONError(w, http.StatusInternalServerError, SlotCodeInternalError, "failed generating attempt id")
+			return
+		}
+		attemptID = "attempt-" + attemptSuffix
+	}
 	action := SlotSwitchAction{
 		Kind:                     SlotSwitchRollback,
+		AttemptID:                attemptID,
 		ExpectedActiveSlot:       req.ExpectedActiveSlot,
 		RollbackTargetSlot:       state.PreviousSlot,
 		RollbackSchemaGeneration: prevGen,
@@ -1127,6 +1185,7 @@ func (s *SlotControlServer) handleRollback(w http.ResponseWriter, r *http.Reques
 	writeSlotJSON(w, http.StatusAccepted, slotRollbackResponse{
 		Accepted:      true,
 		TargetVersion: targetVersion,
+		AttemptID:     attemptID,
 	})
 	if flusher, ok := w.(http.Flusher); ok {
 		flusher.Flush()
@@ -1136,6 +1195,91 @@ func (s *SlotControlServer) handleRollback(w http.ResponseWriter, r *http.Reques
 	case s.switchCh <- action:
 	default:
 	}
+}
+
+func (s *SlotControlServer) handleDeleteStaged(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodDelete {
+		writeSlotJSONError(w, http.StatusBadRequest, SlotCodeInvalidRequest, "method must be DELETE")
+		return
+	}
+	version, err := parseStrictSlotVersionQuery(r)
+	if err != nil {
+		writeSlotJSONError(w, http.StatusBadRequest, SlotCodeInvalidRequest, err.Error())
+		return
+	}
+
+	s.mu.Lock()
+	if s.busy || s.switching || s.pendingSwitch != nil {
+		s.mu.Unlock()
+		writeSlotJSONError(w, http.StatusConflict, SlotCodeSlotConflict, "another slot operation is already in progress")
+		return
+	}
+	s.busy = true
+	s.mu.Unlock()
+	defer func() {
+		s.mu.Lock()
+		s.busy = false
+		s.mu.Unlock()
+	}()
+
+	state, _, err := s.cfg.Store.ReadSlotStateIfExists()
+	if err != nil {
+		writeSlotJSONError(w, http.StatusInternalServerError, SlotCodeInternalError, err.Error())
+		return
+	}
+	if state.State == SlotStateTrial || state.State == SlotStateRecoveryRequired {
+		writeSlotJSONError(w, http.StatusConflict, SlotCodeSlotConflict, fmt.Sprintf("cannot delete staged slot while state is %s", state.State))
+		return
+	}
+	if version == state.ActiveSlot || version == state.PreviousSlot || version == s.runningVersion() {
+		writeSlotJSONError(w, http.StatusConflict, SlotCodeSlotConflict, fmt.Sprintf("cannot delete slot %s because it is active, previous, or running", version))
+		return
+	}
+
+	staged, err := s.cfg.Store.ListStagedSlots()
+	if err != nil {
+		writeSlotJSONError(w, http.StatusInternalServerError, SlotCodeInternalError, err.Error())
+		return
+	}
+	if !slices.Contains(staged, version) {
+		writeSlotJSONError(w, http.StatusNotFound, SlotCodeSlotNotFound, fmt.Sprintf("staged slot %s not found", version))
+		return
+	}
+
+	if err := s.cfg.Store.RemoveSlot(version); err != nil {
+		writeSlotJSONError(w, http.StatusInternalServerError, SlotCodeInternalError, err.Error())
+		return
+	}
+	s.mu.Lock()
+	if s.prepOp != nil && s.prepOp.TargetVersion == version {
+		s.prepOp = nil
+		s.prepReceived.Store(0)
+	}
+	s.mu.Unlock()
+	resp, err := s.buildStatusResponse()
+	if err != nil {
+		writeSlotJSONError(w, http.StatusInternalServerError, SlotCodeInternalError, err.Error())
+		return
+	}
+	writeSlotJSON(w, http.StatusOK, resp)
+}
+
+func parseStrictSlotVersionQuery(r *http.Request) (string, error) {
+	if r == nil || r.URL == nil {
+		return "", errors.New("version query parameter is required")
+	}
+	query, err := url.ParseQuery(r.URL.RawQuery)
+	if err != nil || len(query) != 1 {
+		return "", errors.New("version query parameter must appear once")
+	}
+	vals, ok := query["version"]
+	if !ok || len(vals) != 1 || vals[0] == "" {
+		return "", errors.New("version query parameter is required")
+	}
+	if err := ValidateCanonicalSlotVersion(vals[0]); err != nil {
+		return "", err
+	}
+	return vals[0], nil
 }
 
 func isValidSlotAttemptID(raw string) bool {

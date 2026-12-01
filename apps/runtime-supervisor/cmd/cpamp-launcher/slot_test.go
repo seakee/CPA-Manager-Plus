@@ -24,6 +24,7 @@ import (
 	"os/signal"
 	"path"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -1733,11 +1734,18 @@ func TestSubprocessUnixExecForwardTransitionAndOnlineRollback(t *testing.T) {
 	if err != nil {
 		t.Fatalf("rollback request failed: %v", err)
 	}
+	rawRBResp, _ := io.ReadAll(rbResp.Body)
 	_ = rbResp.Body.Close()
 	if rbResp.StatusCode != http.StatusAccepted {
-		t.Fatalf("expected 202 from rollback, got %d", rbResp.StatusCode)
+		t.Fatalf("expected 202 from rollback, got %d (%s)", rbResp.StatusCode, string(rawRBResp))
 	}
-
+	var rbAccepted slotRollbackResponse
+	if err := json.Unmarshal(rawRBResp, &rbAccepted); err != nil {
+		t.Fatalf("decode rollback response: %v", err)
+	}
+	if !rbAccepted.Accepted || rbAccepted.TargetVersion != "v2.0.0-beta.1" || !isValidSlotAttemptID(rbAccepted.AttemptID) || rbAccepted.AttemptID == acceptedResp.AttemptID {
+		t.Fatalf("unexpected rollback response: %+v (activateAttempt=%q)", rbAccepted, acceptedResp.AttemptID)
+	}
 	waitForCondition(t, 20*time.Second, func() bool {
 		h, ok := queryManagerHealthMap(fx.ManagerAddr)
 		if !ok || h["active_slot"] != "" {
@@ -1755,8 +1763,23 @@ func TestSubprocessUnixExecForwardTransitionAndOnlineRollback(t *testing.T) {
 	}
 	var afterRB SlotState
 	_ = json.Unmarshal(rawStateAfterRB, &afterRB)
-	if afterRB.State != SlotStateNone || afterRB.ActiveSlot != "" || afterRB.LastRolledBackSlot != "v2.0.0-beta.2" {
-		t.Fatalf("unexpected post-rollback slot-state: %+v", afterRB)
+	if afterRB.State != SlotStateNone || afterRB.ActiveSlot != "" || afterRB.LastRolledBackSlot != "" || afterRB.LastFailureCode != "" || afterRB.ActiveAttemptID != "" || afterRB.LastAttemptID != rbAccepted.AttemptID {
+		t.Fatalf("unexpected post-rollback slot-state: %+v (want LastAttemptID=%q)", afterRB, rbAccepted.AttemptID)
+	}
+	rbStatusReq, _ := http.NewRequest(http.MethodGet, "http://"+fx.LauncherCtrlAddr+"/v1/launcher/slot/status", nil)
+	rbStatusReq.Header.Set("Authorization", "Bearer "+launcherToken)
+	rbStatusResp, err := http.DefaultClient.Do(rbStatusReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var rbStatusPayload slotStatusResponse
+	if err := json.NewDecoder(rbStatusResp.Body).Decode(&rbStatusPayload); err != nil {
+		_ = rbStatusResp.Body.Close()
+		t.Fatal(err)
+	}
+	_ = rbStatusResp.Body.Close()
+	if rbStatusPayload.ActiveAttemptID != "" || rbStatusPayload.LastAttemptID != rbAccepted.AttemptID || rbStatusPayload.LastRolledBackSlot != "" || rbStatusPayload.LastFailureCode != "" {
+		t.Fatalf("unexpected post-rollback slot/status: %+v (want LastAttemptID=%q)", rbStatusPayload, rbAccepted.AttemptID)
 	}
 }
 
@@ -3694,5 +3717,820 @@ func TestResolveBaseInstallationAcceptsDevAndCIBaseProvenanceLabels(t *testing.T
 		}); err == nil {
 			t.Fatalf("ResolveBaseInstallation(%q) unexpectedly succeeded", invalid)
 		}
+	}
+}
+
+func TestSlotControlTrialDeadlineAtExposedDuringTrialAndCleared(t *testing.T) {
+	fx := setupSubprocessNativeFixture(t, "v2.0.0-beta.1")
+	store := newTestNativeSlotStore(fx)
+	if err := store.WriteSlotState(SlotState{
+		SchemaVersion:       1,
+		State:               SlotStateTrial,
+		ActiveSlot:          "v2.0.0-beta.2",
+		BaseVersionAtSwitch: "v2.0.0-beta.1",
+		ActiveAttemptID:     "attempt-0000000000000009",
+		LastAttemptID:       "attempt-0000000000000009",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	baseInfo, err := ResolveBaseInstallation(LauncherCLIOptions{Mode: LauncherModeNative, HomeDir: fx.HomeDir}, os.Geteuid(), func(string) string { return "" })
+	if err != nil {
+		t.Fatal(err)
+	}
+	tok := strings.Repeat("e", 64)
+	srv, err := StartSlotControlServer(SlotControlConfig{
+		ListenAddr:    "127.0.0.1:0",
+		Mode:          LauncherModeNative,
+		LauncherToken: tok,
+		Base:          baseInfo,
+		RunningSlot:   "v2.0.0-beta.2",
+		DataDir:       fx.DataDir,
+		ManagerUID:    os.Geteuid(),
+		TrialHold:     true,
+		TrialTimeout:  90 * time.Second,
+		Store:         store,
+	})
+	if err != nil {
+		t.Fatalf("StartSlotControlServer: %v", err)
+	}
+	defer func() {
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		_ = srv.Shutdown(ctx)
+		cancel()
+	}()
+
+	fetchStatus := func() (slotStatusResponse, map[string]any) {
+		t.Helper()
+		req, _ := http.NewRequest(http.MethodGet, "http://"+srv.BoundAddr()+"/v1/launcher/slot/status", nil)
+		req.Header.Set("Authorization", "Bearer "+tok)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw, _ := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("GET status = %d: %s", resp.StatusCode, raw)
+		}
+		var out slotStatusResponse
+		if err := json.Unmarshal(raw, &out); err != nil {
+			t.Fatal(err)
+		}
+		var rawMap map[string]any
+		if err := json.Unmarshal(raw, &rawMap); err != nil {
+			t.Fatal(err)
+		}
+		return out, rawMap
+	}
+
+	// Before SetTrialDeadline is called by the watchdog, trial_deadline_at must remain omitted (no provisional seed).
+	st, rawMap := fetchStatus()
+	if st.State != SlotStateTrial || st.TrialDeadlineAt != "" {
+		t.Fatalf("expected empty TrialDeadlineAt before SetTrialDeadline, got %+v", st)
+	}
+	if _, exists := rawMap["trial_deadline_at"]; exists {
+		t.Fatal("expected trial_deadline_at omitted from JSON before SetTrialDeadline")
+	}
+	// SetTrialDeadline updates the reported deadline.
+	explicitDeadline := time.Date(2026, 12, 1, 10, 20, 30, 0, time.FixedZone("UTC+8", 8*3600))
+	srv.SetTrialDeadline(explicitDeadline)
+	st, _ = fetchStatus()
+	if st.TrialDeadlineAt != "2026-12-01T02:20:30Z" {
+		t.Fatalf("TrialDeadlineAt after SetTrialDeadline = %q, want 2026-12-01T02:20:30Z", st.TrialDeadlineAt)
+	}
+	subSecDeadline := time.Date(2026, 12, 1, 10, 20, 30, 123456000, time.FixedZone("UTC+8", 8*3600))
+	srv.SetTrialDeadline(subSecDeadline)
+	st, _ = fetchStatus()
+	if st.TrialDeadlineAt != "2026-12-01T02:20:30.123456Z" {
+		t.Fatalf("TrialDeadlineAt with sub-second precision = %q, want 2026-12-01T02:20:30.123456Z", st.TrialDeadlineAt)
+	}
+	// When state transitions out of trial, trial_deadline_at is omitted even before ClearTrialDeadline.
+	if err := store.WriteSlotState(SlotState{
+		SchemaVersion:       1,
+		State:               SlotStateCommitted,
+		ActiveSlot:          "v2.0.0-beta.2",
+		BaseVersionAtSwitch: "v2.0.0-beta.1",
+		LastAttemptID:       "attempt-0000000000000009",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	st, rawMap = fetchStatus()
+	if st.TrialDeadlineAt != "" {
+		t.Fatalf("expected empty TrialDeadlineAt when committed, got %q", st.TrialDeadlineAt)
+	}
+	if _, exists := rawMap["trial_deadline_at"]; exists {
+		t.Fatal("expected trial_deadline_at omitted from JSON when state != trial")
+	}
+
+	// Restore trial state and verify ClearTrialDeadline clears and omits trial_deadline_at.
+	if err := store.WriteSlotState(SlotState{
+		SchemaVersion:       1,
+		State:               SlotStateTrial,
+		ActiveSlot:          "v2.0.0-beta.2",
+		BaseVersionAtSwitch: "v2.0.0-beta.1",
+		ActiveAttemptID:     "attempt-0000000000000009",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	srv.ClearTrialDeadline()
+	st, rawMap = fetchStatus()
+	if st.TrialDeadlineAt != "" {
+		t.Fatalf("expected empty TrialDeadlineAt after ClearTrialDeadline, got %q", st.TrialDeadlineAt)
+	}
+	if _, exists := rawMap["trial_deadline_at"]; exists {
+		t.Fatal("expected trial_deadline_at omitted from JSON after ClearTrialDeadline")
+	}
+}
+
+func TestSlotControlDeleteStagedSlot(t *testing.T) {
+	fx := setupSubprocessNativeFixture(t, "v2.0.0-beta.1")
+	store := newTestNativeSlotStore(fx)
+	for _, ver := range []string{"v2.0.0-beta.2", "v2.0.0-beta.3", "v2.0.0-beta.4"} {
+		archive, sha := buildRealBinarySlotArchive(t, fx.TestSelfExe, ver, slotSubprocessBehavior{})
+		if _, _, err := store.StageSlotArchive(bytes.NewReader(archive), ver, sha, int64(len(archive)), nil); err != nil {
+			t.Fatalf("stage %s: %v", ver, err)
+		}
+	}
+
+	if err := store.WriteSlotState(SlotState{
+		SchemaVersion:            1,
+		State:                    SlotStateCommitted,
+		ActiveSlot:               "v2.0.0-beta.3",
+		PreviousSlot:             "v2.0.0-beta.2",
+		BaseVersionAtSwitch:      "v2.0.0-beta.1",
+		SchemaGeneration:         1,
+		PreviousSchemaGeneration: 1,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	baseInfo, err := ResolveBaseInstallation(LauncherCLIOptions{Mode: LauncherModeNative, HomeDir: fx.HomeDir}, os.Geteuid(), func(string) string { return "" })
+	if err != nil {
+		t.Fatal(err)
+	}
+	tok := strings.Repeat("f", 64)
+	srv, err := StartSlotControlServer(SlotControlConfig{
+		ListenAddr:    "127.0.0.1:0",
+		Mode:          LauncherModeNative,
+		LauncherToken: tok,
+		Base:          baseInfo,
+		RunningSlot:   "v2.0.0-beta.3",
+		DataDir:       fx.DataDir,
+		ManagerUID:    os.Geteuid(),
+		Store:         store,
+	})
+	if err != nil {
+		t.Fatalf("StartSlotControlServer: %v", err)
+	}
+	defer func() {
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		_ = srv.Shutdown(ctx)
+		cancel()
+	}()
+
+	doReq := func(method, query string) (int, map[string]any, slotStatusResponse) {
+		t.Helper()
+		u := "http://" + srv.BoundAddr() + "/v1/launcher/slot/staged"
+		if query != "" {
+			u += "?" + query
+		}
+		req, err := http.NewRequest(method, u, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Authorization", "Bearer "+tok)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw, _ := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		var errMap map[string]any
+		_ = json.Unmarshal(raw, &errMap)
+		var statusResp slotStatusResponse
+		_ = json.Unmarshal(raw, &statusResp)
+		return resp.StatusCode, errMap, statusResp
+	}
+
+	// Method must be DELETE -> 400 invalid_request.
+	code, errBody, _ := doReq(http.MethodGet, "version=v2.0.0-beta.4")
+	if code != http.StatusBadRequest || errBody["code"] != SlotCodeInvalidRequest {
+		t.Fatalf("GET /staged = %d %v, want 400 %s", code, errBody, SlotCodeInvalidRequest)
+	}
+
+	// Strict query validation -> 400 invalid_request.
+	for _, badQuery := range []string{
+		"",
+		"version=",
+		"version=v2.0.0-beta.4&version=v2.0.0-beta.4",
+		"version=v2.0.0-beta.4&extra=1",
+		"version=v1.0.0",
+		"version=bad-tag",
+	} {
+		code, errBody, _ := doReq(http.MethodDelete, badQuery)
+		if code != http.StatusBadRequest || errBody["code"] != SlotCodeInvalidRequest {
+			t.Fatalf("DELETE /staged?%s = %d %v, want 400 %s", badQuery, code, errBody, SlotCodeInvalidRequest)
+		}
+	}
+
+	// Missing staged version -> 404 slot_not_found.
+	code, errBody, _ = doReq(http.MethodDelete, "version=v2.0.0-beta.9")
+	if code != http.StatusNotFound || errBody["code"] != SlotCodeSlotNotFound {
+		t.Fatalf("DELETE missing staged slot = %d %v, want 404 %s", code, errBody, SlotCodeSlotNotFound)
+	}
+
+	// Active / Previous / Running slots -> 409 slot_conflict.
+	for _, protected := range []string{"v2.0.0-beta.3", "v2.0.0-beta.2"} {
+		code, errBody, _ = doReq(http.MethodDelete, "version="+protected)
+		if code != http.StatusConflict || errBody["code"] != SlotCodeSlotConflict {
+			t.Fatalf("DELETE protected slot %s = %d %v, want 409 %s", protected, code, errBody, SlotCodeSlotConflict)
+		}
+	}
+
+	// Busy control server -> 409 slot_conflict.
+	srv.mu.Lock()
+	srv.busy = true
+	srv.mu.Unlock()
+	code, errBody, _ = doReq(http.MethodDelete, "version=v2.0.0-beta.4")
+	srv.mu.Lock()
+	srv.busy = false
+	srv.mu.Unlock()
+	if code != http.StatusConflict || errBody["code"] != SlotCodeSlotConflict {
+		t.Fatalf("DELETE while busy = %d %v, want 409 %s", code, errBody, SlotCodeSlotConflict)
+	}
+
+	// Trial state -> 409 slot_conflict even for non-active staged slot.
+	if err := store.WriteSlotState(SlotState{
+		SchemaVersion:       1,
+		State:               SlotStateTrial,
+		ActiveSlot:          "v2.0.0-beta.3",
+		PreviousSlot:        "v2.0.0-beta.2",
+		BaseVersionAtSwitch: "v2.0.0-beta.1",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	code, errBody, _ = doReq(http.MethodDelete, "version=v2.0.0-beta.4")
+	if code != http.StatusConflict || errBody["code"] != SlotCodeSlotConflict {
+		t.Fatalf("DELETE during trial = %d %v, want 409 %s", code, errBody, SlotCodeSlotConflict)
+	}
+
+	// Restore committed state and delete unused staged v2.0.0-beta.4 -> 200 OK with updated status.
+	if err := store.WriteSlotState(SlotState{
+		SchemaVersion:            1,
+		State:                    SlotStateCommitted,
+		ActiveSlot:               "v2.0.0-beta.3",
+		PreviousSlot:             "v2.0.0-beta.2",
+		BaseVersionAtSwitch:      "v2.0.0-beta.1",
+		SchemaGeneration:         1,
+		PreviousSchemaGeneration: 1,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	code, _, statusResp := doReq(http.MethodDelete, "version=v2.0.0-beta.4")
+	if code != http.StatusOK {
+		t.Fatalf("DELETE staged v2.0.0-beta.4 = %d, want 200", code)
+	}
+	if slices.Contains(statusResp.StagedSlots, "v2.0.0-beta.4") {
+		t.Fatalf("expected v2.0.0-beta.4 removed from StagedSlots, got %v", statusResp.StagedSlots)
+	}
+	if !slices.Contains(statusResp.StagedSlots, "v2.0.0-beta.2") || !slices.Contains(statusResp.StagedSlots, "v2.0.0-beta.3") {
+		t.Fatalf("expected active/previous staged slots retained, got %v", statusResp.StagedSlots)
+	}
+	if _, statErr := os.Stat(filepath.Join(fx.SlotsDir, "v2.0.0-beta.4")); !os.IsNotExist(statErr) {
+		t.Fatalf("expected v2.0.0-beta.4 directory removed from disk, statErr=%v", statErr)
+	}
+}
+
+func TestSlotControlRollbackAttemptCorrelationAndStatus(t *testing.T) {
+	fx := setupSubprocessNativeFixture(t, "v2.0.0-beta.1")
+	store := newTestNativeSlotStore(fx)
+	for _, ver := range []string{"v2.0.0-beta.2", "v2.0.0-beta.3"} {
+		archive, sha := buildRealBinarySlotArchive(t, fx.TestSelfExe, ver, slotSubprocessBehavior{})
+		if _, _, err := store.StageSlotArchive(bytes.NewReader(archive), ver, sha, int64(len(archive)), nil); err != nil {
+			t.Fatalf("stage %s: %v", ver, err)
+		}
+	}
+	const priorActivateAttempt = "attempt-1111222233334444"
+	if err := store.WriteSlotState(SlotState{
+		SchemaVersion:            1,
+		State:                    SlotStateCommitted,
+		ActiveSlot:               "v2.0.0-beta.3",
+		PreviousSlot:             "v2.0.0-beta.2",
+		BaseVersionAtSwitch:      "v2.0.0-beta.1",
+		LastAttemptID:            priorActivateAttempt,
+		SchemaGeneration:         1,
+		PreviousSchemaGeneration: 1,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	baseInfo, err := ResolveBaseInstallation(LauncherCLIOptions{Mode: LauncherModeNative, HomeDir: fx.HomeDir}, os.Geteuid(), func(string) string { return "" })
+	if err != nil {
+		t.Fatal(err)
+	}
+	tok := strings.Repeat("a", 64)
+	srv, err := StartSlotControlServer(SlotControlConfig{
+		ListenAddr:    "127.0.0.1:0",
+		Mode:          LauncherModeNative,
+		LauncherToken: tok,
+		Base:          baseInfo,
+		RunningSlot:   "v2.0.0-beta.3",
+		DataDir:       fx.DataDir,
+		ManagerUID:    os.Geteuid(),
+		Store:         store,
+	})
+	if err != nil {
+		t.Fatalf("StartSlotControlServer: %v", err)
+	}
+	defer func() {
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		_ = srv.Shutdown(ctx)
+		cancel()
+	}()
+	baseURL := "http://" + srv.BoundAddr()
+
+	rbBody, _ := json.Marshal(map[string]any{
+		"expected_active_slot":      "v2.0.0-beta.3",
+		"current_schema_generation": 1,
+	})
+	rbReq, _ := http.NewRequest(http.MethodPost, baseURL+"/v1/launcher/slot/rollback", bytes.NewReader(rbBody))
+	rbReq.Header.Set("Authorization", "Bearer "+tok)
+	rbReq.Header.Set("Content-Type", "application/json")
+	rbResp, err := http.DefaultClient.Do(rbReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rawRB, _ := io.ReadAll(rbResp.Body)
+	_ = rbResp.Body.Close()
+	if rbResp.StatusCode != http.StatusAccepted {
+		t.Fatalf("POST /rollback = %d: %s", rbResp.StatusCode, string(rawRB))
+	}
+	var rbOut slotRollbackResponse
+	if err := json.Unmarshal(rawRB, &rbOut); err != nil {
+		t.Fatal(err)
+	}
+	if !rbOut.Accepted || rbOut.TargetVersion != "v2.0.0-beta.2" || !isValidSlotAttemptID(rbOut.AttemptID) || rbOut.AttemptID == priorActivateAttempt {
+		t.Fatalf("unexpected rollback response: %+v", rbOut)
+	}
+
+	// Before WriteSwitchSlotState runs, pendingSwitch exposes rollback attempt correlation in GET /status and abort-attempt.
+	stReq, _ := http.NewRequest(http.MethodGet, baseURL+"/v1/launcher/slot/status", nil)
+	stReq.Header.Set("Authorization", "Bearer "+tok)
+	stResp, err := http.DefaultClient.Do(stReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var pendingSt slotStatusResponse
+	if err := json.NewDecoder(stResp.Body).Decode(&pendingSt); err != nil {
+		_ = stResp.Body.Close()
+		t.Fatal(err)
+	}
+	_ = stResp.Body.Close()
+	if pendingSt.ActiveAttemptID != rbOut.AttemptID || pendingSt.LastAttemptID != priorActivateAttempt || pendingSt.RollbackAvailable {
+		t.Fatalf("expected pending rollback to expose ActiveAttemptID=%q without pre-updating LastAttemptID=%q, got %+v", rbOut.AttemptID, priorActivateAttempt, pendingSt)
+	}
+
+	abortBody, _ := json.Marshal(map[string]string{"attempt_id": rbOut.AttemptID})
+	abortReq, _ := http.NewRequest(http.MethodPost, baseURL+"/v1/launcher/slot/abort-attempt", bytes.NewReader(abortBody))
+	abortReq.Header.Set("Authorization", "Bearer "+tok)
+	abortReq.Header.Set("Content-Type", "application/json")
+	abortResp, err := http.DefaultClient.Do(abortReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var abortOut slotAbortAttemptResponse
+	if err := json.NewDecoder(abortResp.Body).Decode(&abortOut); err != nil {
+		_ = abortResp.Body.Close()
+		t.Fatal(err)
+	}
+	_ = abortResp.Body.Close()
+	if abortOut.Outcome != SlotAbortOutcomeAccepted || abortOut.AttemptID != rbOut.AttemptID {
+		t.Fatalf("expected abort-attempt accepted for pending rollback, got %+v", abortOut)
+	}
+
+	select {
+	case action := <-srv.SwitchChan():
+		if action.Kind != SlotSwitchRollback || action.AttemptID != rbOut.AttemptID {
+			t.Fatalf("unexpected queued rollback action: %+v", action)
+		}
+		if err := WriteSwitchSlotState(store, baseInfo.BaseVersion, "v2.0.0-beta.3", action); err != nil {
+			t.Fatalf("WriteSwitchSlotState(previous slot): %v", err)
+		}
+		persisted, exists, err := store.ReadSlotStateIfExists()
+		if err != nil || !exists || persisted.State != SlotStateCommitted || persisted.ActiveSlot != "v2.0.0-beta.2" || persisted.ActiveAttemptID != "" || persisted.LastAttemptID != rbOut.AttemptID || persisted.LastRolledBackSlot != "" || persisted.LastFailureCode != "" {
+			t.Fatalf("unexpected persisted slot-state after rollback to previous slot: exists=%v err=%v state=%+v", exists, err, persisted)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("timed out waiting for rollback action on SwitchChan")
+	}
+
+	// Rollback to base (RollbackTargetSlot == "") also persists action.AttemptID into LastAttemptID with ActiveAttemptID cleared.
+	const baseRollbackAttempt = "attempt-9999aaaabbbbcccc"
+	if err := WriteSwitchSlotState(store, baseInfo.BaseVersion, "v2.0.0-beta.2", SlotSwitchAction{
+		Kind:                     SlotSwitchRollback,
+		AttemptID:                baseRollbackAttempt,
+		ExpectedActiveSlot:       "v2.0.0-beta.2",
+		RollbackTargetSlot:       "",
+		RollbackSchemaGeneration: 1,
+	}); err != nil {
+		t.Fatalf("WriteSwitchSlotState(base): %v", err)
+	}
+	persistedBase, exists, err := store.ReadSlotStateIfExists()
+	if err != nil || !exists || persistedBase.State != SlotStateNone || persistedBase.ActiveSlot != "" || persistedBase.ActiveAttemptID != "" || persistedBase.LastAttemptID != baseRollbackAttempt || persistedBase.LastRolledBackSlot != "" || persistedBase.LastFailureCode != "" {
+		t.Fatalf("unexpected persisted slot-state after rollback to base: exists=%v err=%v state=%+v", exists, err, persistedBase)
+	}
+}
+
+func TestSlotControlDeleteStagedClearsMatchingPrepareOperation(t *testing.T) {
+	fx := setupSubprocessNativeFixture(t, "v2.0.0-beta.1")
+	store := newTestNativeSlotStore(fx)
+	if err := store.WriteSlotState(SlotState{
+		SchemaVersion:            1,
+		State:                    SlotStateCommitted,
+		ActiveSlot:               "v2.0.0-beta.2",
+		BaseVersionAtSwitch:      "v2.0.0-beta.1",
+		SchemaGeneration:         1,
+		PreviousSchemaGeneration: 1,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// Stage v2.0.0-beta.2 (active) and v2.0.0-beta.3 (unrelated unused slot) directly.
+	for _, ver := range []string{"v2.0.0-beta.2", "v2.0.0-beta.3"} {
+		archive, sha := buildRealBinarySlotArchive(t, fx.TestSelfExe, ver, slotSubprocessBehavior{})
+		if _, _, err := store.StageSlotArchive(bytes.NewReader(archive), ver, sha, int64(len(archive)), nil); err != nil {
+			t.Fatalf("stage %s: %v", ver, err)
+		}
+	}
+	// Prepare v2.0.0-beta.4 via HTTP prepare-upload so s.prepOp tracks v2.0.0-beta.4.
+	archiveBeta4, shaBeta4 := buildRealBinarySlotArchive(t, fx.TestSelfExe, "v2.0.0-beta.4", slotSubprocessBehavior{})
+
+	baseInfo, err := ResolveBaseInstallation(LauncherCLIOptions{Mode: LauncherModeNative, HomeDir: fx.HomeDir}, os.Geteuid(), func(string) string { return "" })
+	if err != nil {
+		t.Fatal(err)
+	}
+	tok := strings.Repeat("b", 64)
+	srv, err := StartSlotControlServer(SlotControlConfig{
+		ListenAddr:    "127.0.0.1:0",
+		Mode:          LauncherModeNative,
+		LauncherToken: tok,
+		Base:          baseInfo,
+		RunningSlot:   "v2.0.0-beta.2",
+		DataDir:       fx.DataDir,
+		ManagerUID:    os.Geteuid(),
+		Store:         store,
+	})
+	if err != nil {
+		t.Fatalf("StartSlotControlServer: %v", err)
+	}
+	defer func() {
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		_ = srv.Shutdown(ctx)
+		cancel()
+	}()
+	baseURL := "http://" + srv.BoundAddr()
+
+	upReq, err := http.NewRequest(http.MethodPut, baseURL+"/v1/launcher/slot/prepare-upload?target_version=v2.0.0-beta.4&expected_sha256="+shaBeta4, bytes.NewReader(archiveBeta4))
+	if err != nil {
+		t.Fatal(err)
+	}
+	upReq.Header.Set("Authorization", "Bearer "+tok)
+	upReq.Header.Set("Content-Type", "application/octet-stream")
+	upResp, err := http.DefaultClient.Do(upReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	upRaw, _ := io.ReadAll(upResp.Body)
+	_ = upResp.Body.Close()
+	if upResp.StatusCode != http.StatusOK {
+		t.Fatalf("prepare-upload = %d: %s", upResp.StatusCode, string(upRaw))
+	}
+
+	doStatus := func() (slotStatusResponse, []byte) {
+		t.Helper()
+		req, _ := http.NewRequest(http.MethodGet, baseURL+"/v1/launcher/slot/status", nil)
+		req.Header.Set("Authorization", "Bearer "+tok)
+		resp, reqErr := http.DefaultClient.Do(req)
+		if reqErr != nil {
+			t.Fatal(reqErr)
+		}
+		raw, _ := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		var st slotStatusResponse
+		if err := json.Unmarshal(raw, &st); err != nil {
+			t.Fatal(err)
+		}
+		return st, raw
+	}
+
+	doDelete := func(ver string) (slotStatusResponse, []byte) {
+		t.Helper()
+		req, _ := http.NewRequest(http.MethodDelete, baseURL+"/v1/launcher/slot/staged?version="+ver, nil)
+		req.Header.Set("Authorization", "Bearer "+tok)
+		resp, reqErr := http.DefaultClient.Do(req)
+		if reqErr != nil {
+			t.Fatal(reqErr)
+		}
+		raw, _ := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("DELETE staged %s = %d: %s", ver, resp.StatusCode, string(raw))
+		}
+		var st slotStatusResponse
+		if err := json.Unmarshal(raw, &st); err != nil {
+			t.Fatal(err)
+		}
+		return st, raw
+	}
+
+	stBefore, _ := doStatus()
+	if stBefore.PrepareOperation == nil || stBefore.PrepareOperation.TargetVersion != "v2.0.0-beta.4" || stBefore.PrepareOperation.Phase != SlotPreparePhaseSucceeded {
+		t.Fatalf("expected active prepare_operation for v2.0.0-beta.4, got %+v", stBefore.PrepareOperation)
+	}
+
+	// Deleting an unrelated staged slot (v2.0.0-beta.3) must NOT clear v2.0.0-beta.4's prepare_operation.
+	stAfterOther, _ := doDelete("v2.0.0-beta.3")
+	if stAfterOther.PrepareOperation == nil || stAfterOther.PrepareOperation.TargetVersion != "v2.0.0-beta.4" {
+		t.Fatalf("expected unrelated delete not to clear v2.0.0-beta.4 prepare_operation, got %+v", stAfterOther.PrepareOperation)
+	}
+
+	// Deleting the freshly prepared v2.0.0-beta.4 slot MUST clear prepare_operation in both DELETE response and subsequent GET /status.
+	stAfterMatch, rawAfterMatch := doDelete("v2.0.0-beta.4")
+	if stAfterMatch.PrepareOperation != nil || !strings.Contains(string(rawAfterMatch), `"prepare_operation":null`) {
+		t.Fatalf("expected prepare_operation cleared in DELETE response, got %+v raw=%s", stAfterMatch.PrepareOperation, string(rawAfterMatch))
+	}
+	if slices.Contains(stAfterMatch.StagedSlots, "v2.0.0-beta.4") {
+		t.Fatalf("expected v2.0.0-beta.4 removed from StagedSlots, got %v", stAfterMatch.StagedSlots)
+	}
+	stFollowup, _ := doStatus()
+	if stFollowup.PrepareOperation != nil {
+		t.Fatalf("expected prepare_operation to remain cleared in GET /status, got %+v", stFollowup.PrepareOperation)
+	}
+}
+
+func TestRunSupervisorTrialDeadlineMatchesSingleWatchdogDeadline(t *testing.T) {
+	fx := setupSubprocessNativeFixture(t, "v2.0.0-beta.1")
+	store := newTestNativeSlotStore(fx)
+	slotArchive, slotSHA := buildRealBinarySlotArchive(t, fx.TestSelfExe, "v2.0.0-beta.2", slotSubprocessBehavior{})
+	if _, _, err := store.StageSlotArchive(bytes.NewReader(slotArchive), "v2.0.0-beta.2", slotSHA, int64(len(slotArchive)), nil); err != nil {
+		t.Fatal(err)
+	}
+	snapDir := writeVerifiedSnapshotDir(t, fx.DataDir, "pre-single-deadline", []byte("clean-db"), []byte("clean-key"))
+	if err := store.WriteSlotState(SlotState{
+		SchemaVersion:            1,
+		State:                    SlotStateTrial,
+		ActiveSlot:               "v2.0.0-beta.2",
+		BaseVersionAtSwitch:      "v2.0.0-beta.1",
+		ActiveAttemptID:          "attempt-1234567890abcdef",
+		LastAttemptID:            "attempt-1234567890abcdef",
+		SnapshotDir:              snapDir,
+		SchemaGeneration:         1,
+		PreviousSchemaGeneration: 1,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	baseInfo, err := ResolveBaseInstallation(LauncherCLIOptions{Mode: LauncherModeNative, HomeDir: fx.HomeDir}, os.Geteuid(), func(string) string { return "" })
+	if err != nil {
+		t.Fatal(err)
+	}
+	tok := strings.Repeat("g", 64)
+	ctrlSrv, err := StartSlotControlServer(SlotControlConfig{
+		ListenAddr:    "127.0.0.1:0",
+		Mode:          LauncherModeNative,
+		LauncherToken: tok,
+		Base:          baseInfo,
+		RunningSlot:   "v2.0.0-beta.2",
+		DataDir:       fx.DataDir,
+		ManagerUID:    os.Geteuid(),
+		TrialHold:     true,
+		TrialTimeout:  30 * time.Second, // deliberately different from cfg.Timings.TrialWatchdogTimeout
+		Store:         store,
+	})
+	if err != nil {
+		t.Fatalf("StartSlotControlServer: %v", err)
+	}
+	defer func() {
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		_ = ctrlSrv.Shutdown(ctx)
+		cancel()
+	}()
+
+	holdLogFile := filepath.Join(t.TempDir(), "mgr-deadline-hold.log")
+	logs := &lockedBufferWriter{buf: &bytes.Buffer{}}
+	cfg := buildTrialSupervisorTestConfig(t, fx, store, "v2.0.0-beta.2", holdLogFile, logs)
+	cfg.SlotControl = ctrlSrv
+	cfg.Timings.TrialWatchdogTimeout = 5432 * time.Millisecond
+	cfg.Timings.TrialStabilizationWindow = 80 * time.Millisecond
+	cfg.Trial.TrialReleaseTimeout = time.Second
+
+	supCtx, cancelSup := context.WithCancel(context.Background())
+	defer cancelSup()
+
+	readySeen := make(chan struct{})
+	cfg.OnAllReady = func() {
+		close(readySeen)
+	}
+
+	beforeStart := time.Now().UTC()
+	var (
+		observedDeadlineStr string
+		observedErr         error
+	)
+	cfg.beforeTrialCommit = func() {
+		req, _ := http.NewRequest(http.MethodGet, "http://"+ctrlSrv.BoundAddr()+"/v1/launcher/slot/status", nil)
+		req.Header.Set("Authorization", "Bearer "+tok)
+		resp, reqErr := http.DefaultClient.Do(req)
+		if reqErr != nil {
+			observedErr = reqErr
+			return
+		}
+		var st slotStatusResponse
+		observedErr = json.NewDecoder(resp.Body).Decode(&st)
+		_ = resp.Body.Close()
+		observedDeadlineStr = st.TrialDeadlineAt
+	}
+
+	go func() {
+		<-readySeen
+		cancelSup()
+	}()
+
+	_, runErr := RunSupervisorWithSlotTransition(supCtx, cfg)
+	if runErr != nil {
+		t.Fatalf("RunSupervisorWithSlotTransition error: %v\nlogs:\n%s", runErr, logs.String())
+	}
+	if observedErr != nil || observedDeadlineStr == "" {
+		t.Fatalf("failed observing trial_deadline_at before commit: err=%v str=%q", observedErr, observedDeadlineStr)
+	}
+	parsed, err := time.Parse(time.RFC3339Nano, observedDeadlineStr)
+	if err != nil {
+		t.Fatalf("TrialDeadlineAt not valid RFC3339Nano: %q (%v)", observedDeadlineStr, err)
+	}
+	// Must reflect cfg.Timings.TrialWatchdogTimeout (~5.432s from beforeStart), NOT StartSlotControlServer's 30s seed!
+	offset := parsed.Sub(beforeStart)
+	if offset < 4500*time.Millisecond || offset > 7500*time.Millisecond {
+		t.Fatalf("expected TrialDeadlineAt anchored to single watchdog deadline (~5.432s), got offset %s (%q)", offset, observedDeadlineStr)
+	}
+}
+
+func TestSlotControlRollbackAcceptsClientAttemptIDAndRejectsMalformed(t *testing.T) {
+	fx := setupSubprocessNativeFixture(t, "v2.0.0-beta.1")
+	store := newTestNativeSlotStore(fx)
+	for _, ver := range []string{"v2.0.0-beta.2", "v2.0.0-beta.3"} {
+		archive, sha := buildRealBinarySlotArchive(t, fx.TestSelfExe, ver, slotSubprocessBehavior{})
+		if _, _, err := store.StageSlotArchive(bytes.NewReader(archive), ver, sha, int64(len(archive)), nil); err != nil {
+			t.Fatalf("stage %s: %v", ver, err)
+		}
+	}
+	if err := store.WriteSlotState(SlotState{
+		SchemaVersion:            1,
+		State:                    SlotStateCommitted,
+		ActiveSlot:               "v2.0.0-beta.3",
+		PreviousSlot:             "v2.0.0-beta.2",
+		BaseVersionAtSwitch:      "v2.0.0-beta.1",
+		LastAttemptID:            "attempt-1111111111111111",
+		SchemaGeneration:         1,
+		PreviousSchemaGeneration: 1,
+	}); err != nil {
+		t.Fatalf("WriteSlotState: %v", err)
+	}
+	baseInfo, err := ResolveBaseInstallation(LauncherCLIOptions{Mode: LauncherModeNative, HomeDir: fx.HomeDir}, os.Geteuid(), func(string) string { return "" })
+	if err != nil {
+		t.Fatal(err)
+	}
+	tok := strings.Repeat("b", 64)
+	srv, err := StartSlotControlServer(SlotControlConfig{
+		ListenAddr:    "127.0.0.1:0",
+		Mode:          LauncherModeNative,
+		LauncherToken: tok,
+		Base:          baseInfo,
+		RunningSlot:   "v2.0.0-beta.3",
+		DataDir:       fx.DataDir,
+		ManagerUID:    os.Geteuid(),
+		Store:         store,
+	})
+	if err != nil {
+		t.Fatalf("StartSlotControlServer: %v", err)
+	}
+	defer func() {
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		_ = srv.Shutdown(ctx)
+		cancel()
+	}()
+
+	// Malformed attempt_id must be rejected with 400 invalid_request.
+	badReq, _ := http.NewRequest(
+		http.MethodPost,
+		"http://"+srv.BoundAddr()+"/v1/launcher/slot/rollback",
+		strings.NewReader(`{"expected_active_slot":"v2.0.0-beta.3","current_schema_generation":1,"attempt_id":"bad-id"}`),
+	)
+	badReq.Header.Set("Authorization", "Bearer "+tok)
+	badReq.Header.Set("Content-Type", "application/json")
+	badResp, err := http.DefaultClient.Do(badReq)
+	if err != nil {
+		t.Fatalf("malformed rollback request: %v", err)
+	}
+	_ = badResp.Body.Close()
+	if badResp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("expected 400 for malformed rollback attempt_id, got %d", badResp.StatusCode)
+	}
+
+	// Valid client attempt_id must be echoed and queued on SwitchRequests().
+	const clientAttemptID = "attempt-abcdef0123456789"
+	okReq, _ := http.NewRequest(
+		http.MethodPost,
+		"http://"+srv.BoundAddr()+"/v1/launcher/slot/rollback",
+		strings.NewReader(`{"expected_active_slot":"v2.0.0-beta.3","current_schema_generation":1,"attempt_id":"`+clientAttemptID+`"}`),
+	)
+	okReq.Header.Set("Authorization", "Bearer "+tok)
+	okReq.Header.Set("Content-Type", "application/json")
+	okResp, err := http.DefaultClient.Do(okReq)
+	if err != nil {
+		t.Fatalf("rollback request: %v", err)
+	}
+	var rb slotRollbackResponse
+	if err := json.NewDecoder(okResp.Body).Decode(&rb); err != nil {
+		_ = okResp.Body.Close()
+		t.Fatalf("decode rollback response: %v", err)
+	}
+	_ = okResp.Body.Close()
+	if okResp.StatusCode != http.StatusAccepted || rb.AttemptID != clientAttemptID {
+		t.Fatalf("expected 202 with attempt_id=%q, got status=%d resp=%+v", clientAttemptID, okResp.StatusCode, rb)
+	}
+	action := <-srv.switchCh
+	if action.AttemptID != clientAttemptID {
+		t.Fatalf("expected queued rollback action attempt_id=%q, got %q", clientAttemptID, action.AttemptID)
+	}
+}
+
+func TestWriteSwitchSlotStateManualRollbackClearsTrialRollbackFields(t *testing.T) {
+	const wantLastAttemptID = "attempt-0123456789abcdef"
+
+	cases := []struct {
+		name               string
+		rollbackTargetSlot string
+		wantState          string
+		wantActiveSlot     string
+	}{
+		{
+			name:               "rollback_to_base_clears_trial_rollback_fields",
+			rollbackTargetSlot: "",
+			wantState:          SlotStateNone,
+			wantActiveSlot:     "",
+		},
+		{
+			name:               "rollback_to_previous_slot_clears_trial_rollback_fields",
+			rollbackTargetSlot: "v2.0.0-beta.1",
+			wantState:          SlotStateCommitted,
+			wantActiveSlot:     "v2.0.0-beta.1",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			base := t.TempDir()
+			registerSlotTempCleanup(t, base)
+
+			cpampRoot := filepath.Join(base, "cpamp")
+			slotsDir := filepath.Join(cpampRoot, "slots")
+			statePath := filepath.Join(cpampRoot, "slot-state.json")
+			store := NewSlotStoreWithOwner(cpampRoot, slotsDir, statePath, 1, os.Geteuid(), false)
+
+			prevState := SlotState{
+				SchemaVersion:            1,
+				State:                    SlotStateRolledBack,
+				ActiveSlot:               "v2.0.0-beta.2",
+				PreviousSlot:             tc.rollbackTargetSlot,
+				BaseVersionAtSwitch:      "v2.0.0-beta.0",
+				LastAttemptID:            wantLastAttemptID,
+				SchemaGeneration:         1,
+				PreviousSchemaGeneration: 1,
+				LastFailureCode:          FailureCodeTrialTimeout,
+				LastRolledBackSlot:       "v2.0.0-beta.3",
+			}
+			if err := store.WriteSlotState(prevState); err != nil {
+				t.Fatalf("seed prevState: %v", err)
+			}
+
+			if err := WriteSwitchSlotState(store, "v2.0.0-beta.0", "v2.0.0-beta.2", SlotSwitchAction{
+				Kind:                     SlotSwitchRollback,
+				ExpectedActiveSlot:       "v2.0.0-beta.2",
+				RollbackTargetSlot:       tc.rollbackTargetSlot,
+				RollbackSchemaGeneration: 1,
+			}); err != nil {
+				t.Fatalf("WriteSwitchSlotState: %v", err)
+			}
+
+			got, exists, err := store.ReadSlotStateIfExists()
+			if err != nil || !exists {
+				t.Fatalf("ReadSlotStateIfExists: exists=%t err=%v", exists, err)
+			}
+			if got.State != tc.wantState ||
+				got.ActiveSlot != tc.wantActiveSlot ||
+				got.LastRolledBackSlot != "" ||
+				got.LastFailureCode != "" ||
+				got.LastAttemptID != wantLastAttemptID {
+				t.Fatalf("unexpected slot-state after manual rollback: %+v", got)
+			}
+		})
 	}
 }

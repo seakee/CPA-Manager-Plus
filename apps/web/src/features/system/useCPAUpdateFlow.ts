@@ -8,6 +8,7 @@ import {
   cpaUpdateApi,
   CPAUpdateAPIError,
   isValidHttpsCDNPrefix,
+  type CPAUpdateMutationResult,
   type CPAUpdateRequest,
   type CPAUpdateStatus,
 } from './cpaUpdateApi';
@@ -17,6 +18,7 @@ import {
   cpaUpdateStorageKey,
   CPAUpdateStorageError,
   createCPAUpdateRequestID,
+  persistAndRunCPAUpdateIntent,
   persistCPAUpdateIntent,
   parseCPAUpdateRecord,
   readCPAUpdateRecord,
@@ -51,6 +53,7 @@ export interface CPAUpdatePrepareOptions {
   sourceMode?: 'github' | 'cdn';
   cdnPrefix?: string;
   uploadFile?: Blob;
+  autoActivate?: boolean;
 }
 
 interface Snapshot {
@@ -161,13 +164,19 @@ interface Actions {
   refresh: () => Promise<void>;
   check: () => Promise<void>;
   prepare: (options?: CPAUpdatePrepareOptions) => Promise<void>;
-  prepareUpload: (file: Blob) => Promise<void>;
+  prepareUpload: (file: Blob, options?: { autoActivate?: boolean }) => Promise<void>;
   activate: (expected: CPAUpdateIntent) => Promise<void>;
   retry: (expected: CPAUpdateIntent) => Promise<void>;
   forget: (expected: CPAUpdateRecordSnapshot) => Promise<void>;
   adoptBaseline: () => Promise<void>;
 }
-export function useCPAUpdateFlow() {
+export interface UseCPAUpdateFlowOptions {
+  isActivationBlocked?: () => boolean;
+}
+
+export function useCPAUpdateFlow(options?: UseCPAUpdateFlowOptions) {
+  const isActivationBlockedRef = useRef(options?.isActivationBlocked);
+  isActivationBlockedRef.current = options?.isActivationBlocked;
   const authenticated = useAuthStore((state) => state.isAuthenticated);
   const key = useAuthStore((state) => state.managementKey);
   const availability = usePanelFeatureAvailability();
@@ -182,13 +191,14 @@ export function useCPAUpdateFlow() {
     view: initialSnapshot(),
   }));
   const actions = useRef<{ context: object; controls: Actions } | null>(null);
-
   useEffect(() => {
     let alive = true;
     let pending = false;
     let timer: number | undefined;
     let view = initialSnapshot();
     let unrecordedOperation: { request_id: string; phase: CPAUpdateIntent['phase'] } | null = null;
+    let autoActivateRequestId: string | null = null;
+    let statusReadSeq = 0;
     const waiting = new AbortController();
     const connection = { base: context.base, key: context.key };
     const scope = context.scope;
@@ -203,6 +213,7 @@ export function useCPAUpdateFlow() {
       timer = undefined;
     };
     const blockStorage = (error: unknown) => {
+      autoActivateRequestId = null;
       const kind = error instanceof CPAUpdateStorageError ? error.kind : 'unavailable';
       publish({ storageError: kind, ...(kind === 'changed' ? { stage: 'context_changed' } : {}) });
     };
@@ -224,10 +235,12 @@ export function useCPAUpdateFlow() {
         ['prepared', 'not_found'].includes(view.stage) &&
         !compatible(status, view.intent)
       ) {
+        autoActivateRequestId = null;
         publish({ stage: 'context_changed' });
       }
     };
     const readStatus = async () => {
+      statusReadSeq += 1;
       try {
         const status = await cpaUpdateApi.status(connection, waiting.signal);
         if (!alive) return null;
@@ -243,6 +256,7 @@ export function useCPAUpdateFlow() {
       failureCode?: string
     ) => {
       const current = view.intent!;
+      autoActivateRequestId = null;
       unrecordedOperation = null;
       publish({
         stage,
@@ -285,6 +299,39 @@ export function useCPAUpdateFlow() {
         blockStorage(error);
       }
     };
+    const maybeAutoActivatePrepared = async (completedIntent: CPAUpdateIntent): Promise<void> => {
+      const matchesAutoActivate = autoActivateRequestId === completedIntent.request_id;
+      const shouldAutoActivate =
+        matchesAutoActivate &&
+        alive &&
+        !isActivationBlockedRef.current?.() &&
+        !view.recoveredSession &&
+        !view.storageError &&
+        view.stage === 'prepared' &&
+        !!view.intent &&
+        sameFlow(view.intent, completedIntent);
+      if (matchesAutoActivate) {
+        autoActivateRequestId = null;
+      }
+      if (!shouldAutoActivate) return;
+      const fresh = await readStatus();
+      if (!alive || !fresh || isActivationBlockedRef.current?.()) return;
+      const preparedIntent = view.intent;
+      if (!preparedIntent || !compatible(fresh, preparedIntent)) {
+        autoActivateRequestId = null;
+        publish({ stage: 'context_changed' });
+        return;
+      }
+      await persistAndSubmit(
+        {
+          ...withoutUnrecordedContextChanged(preparedIntent),
+          phase: 'activate',
+          client_stage: 'submitted',
+          updated_at_ms: Math.max(Date.now(), preparedIntent.updated_at_ms),
+        },
+        preparedIntent
+      );
+    };
     const observe = async (): Promise<void> => {
       const intent = view.intent;
       if (!intent || !alive) return;
@@ -292,8 +339,10 @@ export function useCPAUpdateFlow() {
         const result = await cpaUpdateApi.observe(connection, intent.phase, intent, waiting.signal);
         if (!alive) return;
         if (result.state === 'succeeded') {
-          if (intent.phase === 'prepare') await prepared();
-          else await complete('succeeded');
+          if (intent.phase === 'prepare') {
+            await prepared();
+            await maybeAutoActivatePrepared(intent);
+          } else await complete('succeeded');
         } else if (result.state === 'failed') {
           await complete('confirmed_failed', result.failure_code);
         } else {
@@ -316,17 +365,18 @@ export function useCPAUpdateFlow() {
           });
         }
       } catch (error) {
+        const isContextChanged =
+          error instanceof CPAUpdateAPIError &&
+          (error.kind === 'context_changed' || error.kind === 'rejected');
+        if (isContextChanged) autoActivateRequestId = null;
         publish({
           prepareProgress: null,
-          stage:
-            error instanceof CPAUpdateAPIError &&
-            (error.kind === 'context_changed' || error.kind === 'rejected')
-              ? 'context_changed'
-              : 'outcome_unknown',
+          stage: isContextChanged ? 'context_changed' : 'outcome_unknown',
         });
       }
     };
     const refresh = async (): Promise<void> => {
+      let statusReadAfterObserve = false;
       try {
         const record = readCPAUpdateRecord(scope);
         let stored: CPAUpdateIntent | null;
@@ -356,21 +406,25 @@ export function useCPAUpdateFlow() {
           let nextRecord = record;
           if (!isUnrecordedContextChanged) {
             unrecordedOperation = null;
-          } else if (!stored.unrecorded_context_changed) {
-            const patched: CPAUpdateIntent = {
-              ...withoutUnrecordedContextChanged(stored),
-              unrecorded_context_changed: true,
-              updated_at_ms: Math.max(Date.now(), stored.updated_at_ms),
-            };
-            publish({
-              stage: 'context_changed',
-              failureCode: undefined,
-              prepareProgress: null,
-            });
-            await persistCPAUpdateIntent(scope, patched, stored, waiting.signal);
-            if (!alive) return;
-            nextIntent = patched;
-            nextRecord = { raw: JSON.stringify(patched) };
+            if (stored.phase !== 'prepare') autoActivateRequestId = null;
+          } else {
+            autoActivateRequestId = null;
+            if (!stored.unrecorded_context_changed) {
+              const patched: CPAUpdateIntent = {
+                ...withoutUnrecordedContextChanged(stored),
+                unrecorded_context_changed: true,
+                updated_at_ms: Math.max(Date.now(), stored.updated_at_ms),
+              };
+              publish({
+                stage: 'context_changed',
+                failureCode: undefined,
+                prepareProgress: null,
+              });
+              await persistCPAUpdateIntent(scope, patched, stored, waiting.signal);
+              if (!alive) return;
+              nextIntent = patched;
+              nextRecord = { raw: JSON.stringify(patched) };
+            }
           }
           publish({
             intent: nextIntent,
@@ -384,7 +438,9 @@ export function useCPAUpdateFlow() {
                 : {}),
           });
           if (!isUnrecordedContextChanged) {
+            const seqBefore = statusReadSeq;
             await observe();
+            statusReadAfterObserve = statusReadSeq !== seqBefore;
           }
         } else if (unresolved(view)) {
           throw new CPAUpdateStorageError('changed');
@@ -392,7 +448,7 @@ export function useCPAUpdateFlow() {
       } catch (error) {
         blockStorage(error);
       }
-      if (alive) await readStatus();
+      if (alive && !statusReadAfterObserve) await readStatus();
     };
     const schedule = () => {
       stopTimer();
@@ -420,7 +476,12 @@ export function useCPAUpdateFlow() {
         schedule();
       }
     };
-    const submit = async (intent: CPAUpdateIntent, options?: CPAUpdatePrepareOptions) => {
+    const submit = async (
+      intent: CPAUpdateIntent,
+      options?: CPAUpdatePrepareOptions,
+      dispatchedResponse?: Promise<CPAUpdateMutationResult>
+    ) => {
+      let statusReadAfterPrepare = false;
       unrecordedOperation = null;
       publish({
         intent,
@@ -479,8 +540,10 @@ export function useCPAUpdateFlow() {
         }, 700);
       }
       try {
-        let result;
-        if (intent.phase === 'prepare' && intent.source_mode === 'upload') {
+        let result: CPAUpdateMutationResult;
+        if (dispatchedResponse) {
+          result = await dispatchedResponse;
+        } else if (intent.phase === 'prepare' && intent.source_mode === 'upload') {
           if (!options?.uploadFile) {
             throw new CPAUpdateAPIError('rejected', 'invalid_request');
           }
@@ -519,14 +582,19 @@ export function useCPAUpdateFlow() {
         stopProgressWatch();
         if (!alive) return;
         if (result.state === 'failed') await complete('confirmed_failed', result.failure_code);
-        else if (intent.phase === 'prepare') await prepared();
-        else await complete(result.already_applied ? 'already_applied' : 'succeeded');
+        else if (intent.phase === 'prepare') {
+          await prepared();
+          const seqBefore = statusReadSeq;
+          await maybeAutoActivatePrepared(intent);
+          statusReadAfterPrepare = statusReadSeq !== seqBefore;
+        } else await complete(result.already_applied ? 'already_applied' : 'succeeded');
       } catch (error) {
         stopProgressWatch();
         if (!alive) return;
         if (error instanceof CPAUpdateAPIError && error.kind === 'rejected') {
           await complete('confirmed_failed', error.code);
         } else if (error instanceof CPAUpdateAPIError && error.kind === 'context_changed') {
+          autoActivateRequestId = null;
           unrecordedOperation = { request_id: intent.request_id, phase: intent.phase };
           publish({ stage: 'context_changed', prepareProgress: null });
           const next: CPAUpdateIntent = {
@@ -555,16 +623,54 @@ export function useCPAUpdateFlow() {
         } else {
           publish({ stage: 'outcome_unknown', prepareProgress: null });
           // A browser timeout is not a Runtime failure. Never POST from recovery.
+          const seqBefore = statusReadSeq;
           await observe();
+          statusReadAfterPrepare = statusReadSeq !== seqBefore;
         }
       }
-      if (alive) await readStatus();
+      if (alive && !statusReadAfterPrepare) await readStatus();
     };
     const persistAndSubmit = async (
       next: CPAUpdateIntent,
       previous: CPAUpdateIntent | null,
       options?: CPAUpdatePrepareOptions
     ) => {
+      if (next.phase === 'activate') {
+        const requestIntent: CPAUpdateRequest = {
+          request_id: next.request_id,
+          target_version: next.target_version,
+          expected_active_artifact_id: next.expected_active_artifact_id,
+        };
+        let outcome:
+          | { persisted: true; value: { response: Promise<CPAUpdateMutationResult> } }
+          | { persisted: false };
+        try {
+          outcome = await persistAndRunCPAUpdateIntent(
+            scope,
+            next,
+            previous,
+            () => {
+              const response = cpaUpdateApi.mutate(
+                connection,
+                'activate',
+                requestIntent,
+                waiting.signal
+              );
+              // Coordination can fail before its promise is returned to us.
+              void response.catch(() => {});
+              return { response };
+            },
+            waiting.signal,
+            () => alive && !isActivationBlockedRef.current?.()
+          );
+        } catch (error) {
+          blockStorage(error);
+          return;
+        }
+        if (!outcome.persisted || !alive) return;
+        await submit(next, options, outcome.value.response);
+        return;
+      }
       try {
         await persistCPAUpdateIntent(scope, next, previous, waiting.signal);
       } catch (error) {
@@ -623,11 +729,15 @@ export function useCPAUpdateFlow() {
         const displayed = view.status!;
         await run(async () => {
           const fresh = await readStatus();
-          if (!alive || !fresh || !canPrepareCPAUpdate(fresh)) return;
+          if (!alive || !fresh || !canPrepareCPAUpdate(fresh)) {
+            autoActivateRequestId = null;
+            return;
+          }
           if (
             displayed.target_version !== fresh.target_version ||
             displayed.active_artifact_id !== fresh.active_artifact_id
           ) {
+            autoActivateRequestId = null;
             let hasPersistedIntent = (view.recoveryRecord?.raw ?? null) !== null;
             try {
               hasPersistedIntent = !!readCPAUpdateIntent(scope);
@@ -666,16 +776,18 @@ export function useCPAUpdateFlow() {
             );
             if (!alive) return;
             if (!claimed.claimed) {
+              autoActivateRequestId = null;
               await refresh();
               return;
             }
+            autoActivateRequestId = options?.autoActivate ? claimed.intent.request_id : null;
             await submit(claimed.intent, options);
           } catch (error) {
             blockStorage(error);
           }
         });
       },
-      prepareUpload: async (file: Blob) => {
+      prepareUpload: async (file: Blob, options?: { autoActivate?: boolean }) => {
         if (
           !canPrepare(view) ||
           !file ||
@@ -686,19 +798,22 @@ export function useCPAUpdateFlow() {
         ) {
           return;
         }
-        await controls.prepare({ uploadFile: file });
+        await controls.prepare({ uploadFile: file, autoActivate: options?.autoActivate });
       },
       activate: async (expected) => {
         if (
+          isActivationBlockedRef.current?.() ||
           !ready(view) ||
           view.stage !== 'prepared' ||
           !sameCPAUpdateIntent(view.intent, expected)
         )
           return;
         await run(async () => {
+          if (isActivationBlockedRef.current?.()) return;
           const fresh = await readStatus();
-          if (!alive || !fresh) return;
+          if (!alive || !fresh || isActivationBlockedRef.current?.()) return;
           if (!compatible(fresh, expected)) {
+            autoActivateRequestId = null;
             publish({ stage: 'context_changed' });
             return;
           }
@@ -715,6 +830,7 @@ export function useCPAUpdateFlow() {
       },
       retry: async (expected) => {
         if (
+          (expected.phase === 'activate' && isActivationBlockedRef.current?.()) ||
           !ready(view) ||
           view.stage !== 'not_found' ||
           !sameCPAUpdateIntent(view.intent, expected) ||
@@ -722,9 +838,16 @@ export function useCPAUpdateFlow() {
         )
           return;
         await run(async () => {
+          if (expected.phase === 'activate' && isActivationBlockedRef.current?.()) return;
           const fresh = await readStatus();
-          if (!alive || !fresh) return;
+          if (
+            !alive ||
+            !fresh ||
+            (expected.phase === 'activate' && isActivationBlockedRef.current?.())
+          )
+            return;
           if (!compatible(fresh, expected)) {
+            autoActivateRequestId = null;
             publish({ stage: 'context_changed' });
             return;
           }
@@ -742,6 +865,7 @@ export function useCPAUpdateFlow() {
         run(async () => {
           try {
             await clearCPAUpdateIntent(scope, expected, waiting.signal);
+            autoActivateRequestId = null;
             unrecordedOperation = null;
             publish({
               intent: null,
@@ -823,7 +947,8 @@ export function useCPAUpdateFlow() {
   const invoke = useCallback(
     (
       name: keyof Actions,
-      arg?: CPAUpdateIntent | CPAUpdateRecordSnapshot | CPAUpdatePrepareOptions | Blob
+      arg?: CPAUpdateIntent | CPAUpdateRecordSnapshot | CPAUpdatePrepareOptions | Blob,
+      uploadOptions?: { autoActivate?: boolean }
     ) => {
       const current = actions.current;
       // Old confirmation callbacks cannot act under a different auth/service scope.
@@ -842,7 +967,9 @@ export function useCPAUpdateFlow() {
         return current.controls.prepare(arg as CPAUpdatePrepareOptions | undefined);
       }
       if (name === 'prepareUpload') {
-        return arg instanceof Blob ? current.controls.prepareUpload(arg) : Promise.resolve();
+        return arg instanceof Blob
+          ? current.controls.prepareUpload(arg, uploadOptions)
+          : Promise.resolve();
       }
       return current.controls[name]();
     },
@@ -875,7 +1002,8 @@ export function useCPAUpdateFlow() {
     refresh,
     check: () => invoke('check'),
     prepare: (options?: CPAUpdatePrepareOptions) => invoke('prepare', options),
-    prepareUpload: (file: Blob) => invoke('prepareUpload', file),
+    prepareUpload: (file: Blob, options?: { autoActivate?: boolean }) =>
+      invoke('prepareUpload', file, options),
     activate: (intent: CPAUpdateIntent) => invoke('activate', intent),
     retry: (intent: CPAUpdateIntent) => invoke('retry', intent),
     forget: (expected: CPAUpdateRecordSnapshot) => invoke('forget', expected),

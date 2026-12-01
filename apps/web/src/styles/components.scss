@@ -672,6 +672,16 @@ textarea {
     transform: translateX(20px);
   }
 
+  input:focus-visible + .track {
+    outline: 2px solid var(--primary-color);
+    outline-offset: 2px;
+  }
+
+  &:has(input:disabled) {
+    cursor: not-allowed;
+    opacity: 0.55;
+  }
+
   .label {
     color: var(--text-primary);
     font-weight: 600;

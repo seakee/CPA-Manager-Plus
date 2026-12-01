@@ -63,6 +63,7 @@ export interface AccessInfoSummaryProps {
   onCopyAuthHeader?: (headerPrefix: string) => Promise<'copied' | 'failed' | 'ignored'>;
   authHeaderCopyDisabled?: boolean;
   visible?: boolean;
+  hideRestartNotice?: boolean;
 }
 
 const VALID_MODES: Record<AccessMode, true> = {
@@ -417,6 +418,7 @@ export function AccessInfoSummary({
   onCopyAuthHeader,
   authHeaderCopyDisabled = false,
   visible = true,
+  hideRestartNotice = false,
 }: AccessInfoSummaryProps) {
   const [language, setLanguage] = useState(fullWebLanguage);
   const [fetched, setFetched] = useState<AccessInfo | null>(null);
@@ -999,7 +1001,7 @@ export function AccessInfoSummary({
 
   const clientBodyContent = (
     <>
-      {notReadyCopy && (
+      {notReadyCopy && !(hideRestartNotice && isPendingRestart) && (
         <div
           className="alert alert-warn"
           role="status"
@@ -1276,7 +1278,7 @@ export function AccessInfoSummary({
           </>
         }
       >
-        {notReadyCopy && (
+        {notReadyCopy && !(hideRestartNotice && isPendingRestart) && (
           <DrawerNotice
             tone="warning"
             icon={<FullWebIcon name="alert" size={16} />}

@@ -565,6 +565,7 @@ func TestActivateSlotSnapshotFailClosedAndRollback(t *testing.T) {
 			_ = json.NewEncoder(w).Encode(SlotActionAccepted{
 				Accepted:      true,
 				TargetVersion: "v2.0.0-beta.1",
+				AttemptID:     "attempt-0123456789abcdef",
 			})
 		}
 	}))
@@ -638,7 +639,7 @@ func TestActivateSlotSnapshotFailClosedAndRollback(t *testing.T) {
 		if err != nil {
 			t.Fatalf("RollbackSlot failed: %v", err)
 		}
-		if !res.Accepted || res.TargetVersion != "v2.0.0-beta.1" {
+		if !res.Accepted || res.TargetVersion != "v2.0.0-beta.1" || res.AttemptID != "attempt-0123456789abcdef" {
 			t.Fatalf("unexpected rollback result: %+v", res)
 		}
 		if capturedRollback.ExpectedActiveSlot != "v2.0.0-beta.2" || capturedRollback.CurrentSchemaGeneration != 2 {
@@ -1437,5 +1438,160 @@ func TestUpdateCheckPersistChannelClaimDismissSingleLeaseUnderTrialHold(t *testi
 	}
 	if dismissErr := svc.Dismiss(context.Background(), "v2.0.0-beta.2"); !errors.As(dismissErr, &suErr) || suErr.HTTPStatus != http.StatusServiceUnavailable || suErr.Code != middleware.TrialHoldErrorCode {
 		t.Fatalf("expected 503 %s from Dismiss under TrialHold, got %v", middleware.TrialHoldErrorCode, dismissErr)
+	}
+}
+
+func TestSelfUpdateTrialDeadlineAtPassthrough(t *testing.T) {
+	tokenFile := filepath.Join(t.TempDir(), "launcher-token")
+	if err := os.WriteFile(tokenFile, []byte("launcher-secret"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	var launcherState atomic.Value
+	launcherState.Store("trial")
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/launcher/slot/status" {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(LauncherSlotStatus{
+			Supported:       true,
+			Mode:            "docker",
+			BaseVersion:     "v2.0.0-beta.1",
+			BaseEpoch:       1,
+			RunningVersion:  "v2.0.0-beta.2",
+			ActiveSlot:      "v2.0.0-beta.2",
+			State:           launcherState.Load().(string),
+			TrialDeadlineAt: "2026-11-30T12:00:00Z",
+			StagedSlots:     []string{"v2.0.0-beta.2"},
+		})
+	}))
+	defer srv.Close()
+
+	client, err := NewLauncherClient(srv.URL, tokenFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := seedUpdateStateWithRelease(t, &memoryStore{}, "v2.0.0-beta.2", "v2.0.0-beta.2", slotFixture("v2.0.0-beta.2"))
+	svc.WithLauncherClient(client)
+
+	st, err := svc.Status(context.Background())
+	if err != nil || st.SelfUpdate == nil {
+		t.Fatalf("Status() = %+v, %v", st, err)
+	}
+	if st.SelfUpdate.TrialDeadlineAt != "2026-11-30T12:00:00Z" {
+		t.Fatalf("TrialDeadlineAt during trial = %q, want 2026-11-30T12:00:00Z", st.SelfUpdate.TrialDeadlineAt)
+	}
+
+	launcherState.Store("committed")
+	st, err = svc.Status(context.Background())
+	if err != nil || st.SelfUpdate == nil {
+		t.Fatalf("Status() = %+v, %v", st, err)
+	}
+	if st.SelfUpdate.TrialDeadlineAt != "" {
+		t.Fatalf("expected TrialDeadlineAt cleared when state != trial, got %q", st.SelfUpdate.TrialDeadlineAt)
+	}
+	raw, err := json.Marshal(st.SelfUpdate)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(raw), `"trial_deadline_at"`) {
+		t.Fatalf("expected trial_deadline_at omitted from JSON when non-trial, got %s", raw)
+	}
+}
+
+func TestDeleteStagedSlotAndTrialHold(t *testing.T) {
+	t.Cleanup(func() {
+		middleware.SetProcessTrialHoldGate(nil)
+		middleware.ReleaseProcessTrialHold()
+	})
+
+	tokenFile := filepath.Join(t.TempDir(), "launcher-token")
+	if err := os.WriteFile(tokenFile, []byte("launcher-secret"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	var deleteCalls atomic.Int32
+	staged := []string{"v2.0.0-beta.2", "v2.0.0-beta.3"}
+	var mu sync.Mutex
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/launcher/slot/staged" || r.Method != http.MethodDelete {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		deleteCalls.Add(1)
+		ver := r.URL.Query().Get("version")
+		mu.Lock()
+		defer mu.Unlock()
+		if ver == "v2.0.0-beta.2" {
+			w.WriteHeader(http.StatusConflict)
+			_ = json.NewEncoder(w).Encode(map[string]string{"code": "slot_conflict", "message": "slot is active"})
+			return
+		}
+		idx := slices.Index(staged, ver)
+		if idx < 0 {
+			w.WriteHeader(http.StatusNotFound)
+			_ = json.NewEncoder(w).Encode(map[string]string{"code": "slot_not_found", "message": "staged slot not found"})
+			return
+		}
+		staged = append(staged[:idx], staged[idx+1:]...)
+		_ = json.NewEncoder(w).Encode(LauncherSlotStatus{
+			Supported:      true,
+			Mode:           "docker",
+			BaseVersion:    "v2.0.0-beta.1",
+			BaseEpoch:      1,
+			RunningVersion: "v2.0.0-beta.2",
+			ActiveSlot:     "v2.0.0-beta.2",
+			State:          "committed",
+			StagedSlots:    append([]string(nil), staged...),
+		})
+	}))
+	defer srv.Close()
+
+	client, err := NewLauncherClient(srv.URL, tokenFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	svcNoLauncher := seedUpdateStateWithRelease(t, &memoryStore{}, "v2.0.0-beta.1", "v2.0.0-beta.2", slotFixture("v2.0.0-beta.2"))
+	var suErr *SelfUpdateError
+	if _, err := svcNoLauncher.DeleteStagedSlot(context.Background(), "bad-tag"); !errors.As(err, &suErr) || suErr.HTTPStatus != http.StatusBadRequest || suErr.Code != "invalid_request" {
+		t.Fatalf("expected 400 invalid_request for bad tag, got %v", err)
+	}
+	if _, err := svcNoLauncher.DeleteStagedSlot(context.Background(), "v2.0.0-beta.3"); !errors.As(err, &suErr) || suErr.HTTPStatus != http.StatusServiceUnavailable || suErr.Code != "self_update_unsupported" {
+		t.Fatalf("expected 503 self_update_unsupported without launcher, got %v", err)
+	}
+
+	svc := seedUpdateStateWithRelease(t, &memoryStore{}, "v2.0.0-beta.2", "v2.0.0-beta.3", slotFixture("v2.0.0-beta.3"))
+	svc.WithLauncherClient(client)
+
+	// TrialHold blocks DeleteStagedSlot before touching launcher.
+	gate := middleware.NewTrialHoldGate(false, "")
+	middleware.SetProcessTrialHoldGate(gate)
+	middleware.EngageProcessTrialHold()
+	if _, err := svc.DeleteStagedSlot(context.Background(), "v2.0.0-beta.3"); !errors.As(err, &suErr) || suErr.HTTPStatus != http.StatusServiceUnavailable || suErr.Code != middleware.TrialHoldErrorCode {
+		t.Fatalf("expected 503 %s under TrialHold, got %v", middleware.TrialHoldErrorCode, err)
+	}
+	if deleteCalls.Load() != 0 {
+		t.Fatalf("expected 0 launcher calls while TrialHold active, got %d", deleteCalls.Load())
+	}
+	middleware.ReleaseProcessTrialHold()
+	middleware.SetProcessTrialHoldGate(nil)
+
+	// Conflict and not-found propagate cleanly.
+	if _, err := svc.DeleteStagedSlot(context.Background(), "v2.0.0-beta.2"); !errors.As(err, &suErr) || suErr.HTTPStatus != http.StatusConflict || suErr.Code != "slot_conflict" {
+		t.Fatalf("expected 409 slot_conflict, got %v", err)
+	}
+	if _, err := svc.DeleteStagedSlot(context.Background(), "v2.0.0-beta.9"); !errors.As(err, &suErr) || suErr.HTTPStatus != http.StatusNotFound || suErr.Code != "slot_not_found" {
+		t.Fatalf("expected 404 slot_not_found, got %v", err)
+	}
+
+	// Successful delete returns updated SelfUpdateStatus.
+	status, err := svc.DeleteStagedSlot(context.Background(), "v2.0.0-beta.3")
+	if err != nil {
+		t.Fatalf("DeleteStagedSlot success failed: %v", err)
+	}
+	if slices.Contains(status.StagedSlots, "v2.0.0-beta.3") || !slices.Contains(status.StagedSlots, "v2.0.0-beta.2") {
+		t.Fatalf("unexpected StagedSlots after delete: %+v", status.StagedSlots)
 	}
 }

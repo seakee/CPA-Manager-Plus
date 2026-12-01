@@ -1111,6 +1111,7 @@ export function ProviderRowActionGroup({
 
       <div className={styles.toggleWrap}>
         <ToggleSwitch
+          size="sm"
           ariaLabel={t('ai_providers.config_toggle_label')}
           checked={row.enabled}
           disabled={toggleDisabled}
