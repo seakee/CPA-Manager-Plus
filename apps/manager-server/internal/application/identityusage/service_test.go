@@ -334,20 +334,21 @@ func TestDetailReportsTheUpgradeMarkThatBoundsTheWindow(t *testing.T) {
 }
 
 func TestDetailUsesTheLaterOfCollectionAndAttributionStart(t *testing.T) {
-	// The binding is older than the collection start, so the provable window
-	// starts when collection actually began. It is still inside the requested
-	// window, which therefore becomes a lower bound.
+	// The binding predates the default 24h window while collection restarted 3h
+	// ago: attributed visibility still spans the full 24h [dataFromMS, toMS)
+	// window, while coverage reports partial/window_partial because continuous
+	// collection only covers the last 3h.
 	repo := healthy()
 	repo.collectingAt = testNowMS - 3*3_600_000
 	response := detail(t, repo, PhaseRunning)
-	if response.FromMS != testNowMS-3*3_600_000 {
-		t.Fatalf("from = %d, want the collection start", response.FromMS)
+	if response.FromMS != testNowMS-DefaultWindowMS {
+		t.Fatalf("from = %d, want full 24h dataFromMS %d", response.FromMS, testNowMS-DefaultWindowMS)
 	}
 	if repo.windowFromMS != response.FromMS || repo.windowToMS != testNowMS {
 		t.Fatalf("repo window = [%d,%d)", repo.windowFromMS, repo.windowToMS)
 	}
 	if response.Coverage.State != "partial" || response.Coverage.Reason != "window_partial" {
-		t.Fatalf("coverage = %+v, want a lower bound for the truncated window", response.Coverage)
+		t.Fatalf("coverage = %+v, want a lower bound for the window with mid-window collection start", response.Coverage)
 	}
 	if response.Totals == nil || response.Totals.Calls != 3 {
 		t.Fatalf("partial window must keep its observed lower bound, totals = %+v", response.Totals)
@@ -732,9 +733,10 @@ func TestSummaryAndDetailAgreeAcrossPreCollectionAndPreBindingEvents(t *testing.
 		}
 	}
 
-	// Explicit expectations: pre-collection and pre-binding events are excluded from published counts.
-	if summary.Items[0].Calls != 4 || summary.Items[0].Coverage.State != "partial" || summary.Items[0].Coverage.Reason != "window_partial" {
-		t.Fatalf("preCollectKey summary item = %+v, want calls=4 partial/window_partial", summary.Items[0])
+	// Explicit expectations: post-binding events before collectingAt remain visible under partial/window_partial,
+	// while pre-binding events (< FirstSeenAtMS) remain strictly excluded.
+	if summary.Items[0].Calls != 6 || summary.Items[0].Coverage.State != "partial" || summary.Items[0].Coverage.Reason != "window_partial" {
+		t.Fatalf("preCollectKey summary item = %+v, want calls=6 partial/window_partial", summary.Items[0])
 	}
 	if summary.Items[1].Calls != 5 || summary.Items[1].Coverage.State != "partial" || summary.Items[1].Coverage.Reason != "window_partial" {
 		t.Fatalf("preBindingKey summary item = %+v, want calls=5 partial/window_partial", summary.Items[1])
@@ -743,20 +745,25 @@ func TestSummaryAndDetailAgreeAcrossPreCollectionAndPreBindingEvents(t *testing.
 		t.Fatalf("futureKey summary item = %+v, want calls=0 unknown/window_unobserved", summary.Items[2])
 	}
 
-	// Also verify catching-up parity when a key has ONLY pre-collection calls: neither Summary nor Detail may
-	// leak pre-collection calls into a partial lower bound while projection is catching up.
+	// Catching-up parity: post-binding pre-collectingAt mapped calls surface as a partial lower bound in both
+	// Summary and Detail, whereas pre-binding calls never leak into either while projection is catching up.
 	preOnlyKeyID := identity.APIKeyID("44444444444444444444444444444444")
 	hashPreOnly := seedKey(preOnlyKeyID, "cpamp_sk_"+strings.Repeat("d", 64), "workspace", testNowMS-12*3_600_000)
 	seedEvent("pre-only-1", testNowMS-9*3_600_000, hashPreOnly, 10)
+
+	preBindOnlyKeyID := identity.APIKeyID("45454545454545454545454545454545")
+	hashPreBindOnly := seedKey(preBindOnlyKeyID, "cpamp_sk_"+strings.Repeat("e", 64), "adopted", testNowMS-2*3_600_000)
+	seedEvent("pre-bind-only-1", testNowMS-4*3_600_000, hashPreBindOnly, 10)
+
 	if res, err := projRepo.CatchUp(ctx, 100, testNowMS); err != nil || res.Pending {
-		t.Fatalf("CatchUp(preOnly) = %+v (%v)", res, err)
+		t.Fatalf("CatchUp(catching-up parity) = %+v (%v)", res, err)
 	}
 	if _, err := db.ExecContext(ctx,
 		`update gateway_usage_identity_projection_state set status = 'backfilling' where state_name = ?`,
 		projectionadapter.StateName); err != nil {
 		t.Fatal(err)
 	}
-	sumCatchUp, err := svc.Summary(ctx, []identity.APIKeyID{preOnlyKeyID})
+	sumCatchUp, err := svc.Summary(ctx, []identity.APIKeyID{preOnlyKeyID, preBindOnlyKeyID})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -764,9 +771,23 @@ func TestSummaryAndDetailAgreeAcrossPreCollectionAndPreBindingEvents(t *testing.
 	if err != nil {
 		t.Fatal(err)
 	}
-	if sumCatchUp.Items[0].Coverage.State != detCatchUp.Coverage.State || sumCatchUp.Items[0].Coverage.Reason != detCatchUp.Coverage.Reason || sumCatchUp.Items[0].Coverage.State != "unknown" ||
-		sumCatchUp.Items[0].Coverage.Reason != "projection_catching_up" || sumCatchUp.Items[0].Calls != 0 {
-		t.Fatalf("catching-up pre-collection parity: Summary=%+v Detail=%+v", sumCatchUp.Items[0], detCatchUp)
+	if sumCatchUp.Items[0].Coverage.State != detCatchUp.Coverage.State ||
+		sumCatchUp.Items[0].Coverage.Reason != detCatchUp.Coverage.Reason ||
+		sumCatchUp.Items[0].Coverage.State != "partial" ||
+		sumCatchUp.Items[0].Coverage.Reason != "projection_catching_up" ||
+		sumCatchUp.Items[0].Calls != 1 || detCatchUp.Totals == nil || detCatchUp.Totals.Calls != 1 {
+		t.Fatalf("catching-up post-binding parity: Summary=%+v Detail=%+v", sumCatchUp.Items[0], detCatchUp)
+	}
+	detPreBindCatchUp, err := svc.Detail(ctx, preBindOnlyKeyID, 0, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sumCatchUp.Items[1].Coverage.State != detPreBindCatchUp.Coverage.State ||
+		sumCatchUp.Items[1].Coverage.Reason != detPreBindCatchUp.Coverage.Reason ||
+		sumCatchUp.Items[1].Coverage.State != "unknown" ||
+		sumCatchUp.Items[1].Coverage.Reason != "projection_catching_up" ||
+		sumCatchUp.Items[1].Calls != 0 || detPreBindCatchUp.Totals != nil {
+		t.Fatalf("catching-up pre-binding parity: Summary=%+v Detail=%+v", sumCatchUp.Items[1], detPreBindCatchUp)
 	}
 }
 
@@ -1256,19 +1277,104 @@ func TestPreCollectionPriorLastUsedSuppressedAcrossUncollectedGap(t *testing.T) 
 	svc := newTestService(repo, PhaseRunning)
 	ctx := context.Background()
 
+	// Attributed post-binding LastUsedAtMS before collectingAt is preserved when
+	// no raw deletion or incomplete-day blind spot exists in (priorTS, dataFromMS).
 	det, err := svc.Detail(ctx, testKeyID, 0, 0)
 	if err != nil {
 		t.Fatalf("Detail: %v", err)
 	}
-	if det.Coverage.State != string(ports.StateComplete) || det.Totals == nil || det.Totals.LastUsedAtMS != nil {
-		t.Fatalf("Detail with pre-collectingAt prior LastUsedAtMS = %+v totals=%+v, want complete + nil LastUsedAtMS", det.Coverage, det.Totals)
+	if det.Coverage.State != string(ports.StateComplete) || det.Totals == nil ||
+		det.Totals.LastUsedAtMS == nil || *det.Totals.LastUsedAtMS != priorPreCollectionTS {
+		t.Fatalf("Detail with pre-collectingAt prior LastUsedAtMS = %+v totals=%+v, want complete + LastUsedAtMS=%d", det.Coverage, det.Totals, priorPreCollectionTS)
 	}
 	sum, err := svc.Summary(ctx, []identity.APIKeyID{testKeyID})
 	if err != nil {
 		t.Fatalf("Summary: %v", err)
 	}
-	if sum.Items[0].Coverage.State != string(ports.StateComplete) || sum.Items[0].LastUsedAtMS != nil {
-		t.Fatalf("Summary with pre-collectingAt prior LastUsedAtMS = %+v, want complete + nil LastUsedAtMS", sum.Items[0])
+	if sum.Items[0].Coverage.State != string(ports.StateComplete) ||
+		sum.Items[0].LastUsedAtMS == nil || *sum.Items[0].LastUsedAtMS != priorPreCollectionTS {
+		t.Fatalf("Summary with pre-collectingAt prior LastUsedAtMS = %+v, want complete + LastUsedAtMS=%d", sum.Items[0], priorPreCollectionTS)
+	}
+
+	// A raw deletion inside (priorPreCollectionTS, dataFromMS) still suppresses LastUsedAtMS.
+	deletedInGap := testNowMS - 35*3_600_000
+	repo.latestRawDeletedMS = &deletedInGap
+	detGap, err := svc.Detail(ctx, testKeyID, 0, 0)
+	if err != nil {
+		t.Fatalf("Detail(gap): %v", err)
+	}
+	if detGap.Totals == nil || detGap.Totals.LastUsedAtMS != nil {
+		t.Fatalf("Detail with raw deletion in gap = %+v, want nil LastUsedAtMS", detGap.Totals)
+	}
+	sumGap, err := svc.Summary(ctx, []identity.APIKeyID{testKeyID})
+	if err != nil {
+		t.Fatalf("Summary(gap): %v", err)
+	}
+	if sumGap.Items[0].LastUsedAtMS != nil {
+		t.Fatalf("Summary with raw deletion in gap = %+v, want nil LastUsedAtMS", sumGap.Items[0])
+	}
+
+	// A raw deletion inside the active window [dataFromMS, toMS) must also suppress
+	// fallback to an older pre-window LastUsedAtMS (full gap check covers (priorTS, toMS)).
+	deletedInWindow := testNowMS - 3*3_600_000
+	repo.latestRawDeletedMS = &deletedInWindow
+	repo.rawDeleted = false
+	detWinDel, err := svc.Detail(ctx, testKeyID, 0, 0)
+	if err != nil {
+		t.Fatalf("Detail(in-window raw delete): %v", err)
+	}
+	if detWinDel.Totals == nil || detWinDel.Totals.LastUsedAtMS != nil {
+		t.Fatalf("Detail with in-window raw deletion = %+v, want nil LastUsedAtMS", detWinDel.Totals)
+	}
+	sumWinDel, err := svc.Summary(ctx, []identity.APIKeyID{testKeyID})
+	if err != nil {
+		t.Fatalf("Summary(in-window raw delete): %v", err)
+	}
+	if sumWinDel.Items[0].LastUsedAtMS != nil {
+		t.Fatalf("Summary with in-window raw deletion = %+v, want nil LastUsedAtMS", sumWinDel.Items[0])
+	}
+
+	// An upgrade-incomplete day overlapping [dataFromMS, toMS) must likewise suppress
+	// fallback to a pre-window LastUsedAtMS while keeping in-window calls intact.
+	repo.latestRawDeletedMS = nil
+	inWindowDay := time.UnixMilli(testNowMS - 2*3_600_000).UTC().Format("2006-01-02")
+	repo.incomplete = []ports.IncompleteDay{{Day: inWindowDay, Reason: "upgrade_cutoff"}}
+	detWinInc, err := svc.Detail(ctx, testKeyID, 0, 0)
+	if err != nil {
+		t.Fatalf("Detail(in-window incomplete day): %v", err)
+	}
+	if detWinInc.Totals == nil || detWinInc.Totals.LastUsedAtMS != nil {
+		t.Fatalf("Detail with in-window incomplete day = %+v, want nil LastUsedAtMS", detWinInc.Totals)
+	}
+	sumWinInc, err := svc.Summary(ctx, []identity.APIKeyID{testKeyID})
+	if err != nil {
+		t.Fatalf("Summary(in-window incomplete day): %v", err)
+	}
+	if sumWinInc.Items[0].LastUsedAtMS != nil {
+		t.Fatalf("Summary with in-window incomplete day = %+v, want nil LastUsedAtMS", sumWinInc.Items[0])
+	}
+
+	// Actual in-window calls still publish their own in-window LastUsedAtMS even on an incomplete day.
+	inWindowCallTS := testNowMS - 30*60_000
+	repo.windows[testKeyID] = ports.Window{
+		Totals: ports.Totals{
+			Calls:        1,
+			LastUsedAtMS: &inWindowCallTS,
+		},
+	}
+	detInWinCall, err := svc.Detail(ctx, testKeyID, 0, 0)
+	if err != nil {
+		t.Fatalf("Detail(in-window call on incomplete day): %v", err)
+	}
+	if detInWinCall.Totals == nil || detInWinCall.Totals.LastUsedAtMS == nil || *detInWinCall.Totals.LastUsedAtMS != inWindowCallTS {
+		t.Fatalf("Detail in-window call lost LastUsedAtMS = %+v, want %d", detInWinCall.Totals, inWindowCallTS)
+	}
+	sumInWinCall, err := svc.Summary(ctx, []identity.APIKeyID{testKeyID})
+	if err != nil {
+		t.Fatalf("Summary(in-window call on incomplete day): %v", err)
+	}
+	if sumInWinCall.Items[0].LastUsedAtMS == nil || *sumInWinCall.Items[0].LastUsedAtMS != inWindowCallTS {
+		t.Fatalf("Summary in-window call lost LastUsedAtMS = %+v, want %d", sumInWinCall.Items[0], inWindowCallTS)
 	}
 }
 
@@ -1876,5 +1982,245 @@ func TestPreAdmissionGatewayBoundaryRequiresStrictFirstSeenAtMS(t *testing.T) {
 	}
 	if lateDet.Coverage.State != "partial" || lateDet.Coverage.Reason != "window_partial" {
 		t.Fatalf("Detail(late) = %+v, want partial/window_partial", lateDet.Coverage)
+	}
+}
+
+func TestRestartAdvancesSubscribeCollectingAtWithoutHidingAttributedUsageOrLifetimeLastUsed(t *testing.T) {
+	db, err := sqliterepo.Open(filepath.Join(t.TempDir(), "restart-continuity.sqlite"))
+	if err != nil {
+		t.Fatalf("open test db: %v", err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	if err := sqliterepo.Migrate(db); err != nil {
+		t.Fatalf("migrate test db: %v", err)
+	}
+	ctx := context.Background()
+
+	const (
+		runtimeID   = "runtime-restart-1"
+		activeKeyID = identity.APIKeyID("ccccccccccccccccccccccccccccccc1")
+		emptyKeyID  = identity.APIKeyID("ccccccccccccccccccccccccccccccc2")
+		t0          = int64(1_760_000_000_000)
+	)
+	for _, kv := range [][2]string{
+		{sqliterepo.FreshUsageMonitoringDisableSeqKey, "0"},
+		{sqliterepo.FreshUsageCompletionDisableSeqKey, "0"},
+	} {
+		if _, err := db.ExecContext(ctx,
+			`insert into settings (key, value, updated_at_ms) values (?, ?, ?)`,
+			kv[0], kv[1], t0); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	seedKey := func(id identity.APIKeyID, secret, origin string, firstSeenMS int64) string {
+		t.Helper()
+		sum := sha256.Sum256([]byte(secret))
+		hash := hex.EncodeToString(sum[:])
+		if _, err := db.ExecContext(ctx,
+			`insert into gateway_api_key_identities (id, revision, lifecycle, created_at_ms, updated_at_ms) values (?, 1, 'active', ?, ?)`,
+			string(id), firstSeenMS, firstSeenMS); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.ExecContext(ctx,
+			`insert into fresh_client_api_keys (request_id, api_key_id, secret_ciphertext, secret_hash, masked_preview, origin) values (?, ?, 'cipher', ?, 'cpamp_sk_…0000', ?)`,
+			hash[:32], string(id), hash, origin); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.ExecContext(ctx,
+			`insert into gateway_api_key_source_bindings (api_key_id, runtime_identity, api_key_hash, first_seen_at_ms, last_seen_at_ms, retired_at_ms) values (?, ?, ?, ?, ?, null)`,
+			string(id), runtimeID, hash, firstSeenMS, firstSeenMS); err != nil {
+			t.Fatal(err)
+		}
+		return hash
+	}
+	seedEvent := func(name string, ts int64, secretHash string, tokens int64) {
+		t.Helper()
+		if _, err := db.ExecContext(ctx,
+			`insert into usage_events (event_hash, timestamp_ms, timestamp, api_key_hash, endpoint, model, input_tokens, output_tokens, total_tokens, failed, created_at_ms)
+			 values (?, ?, 'synthetic', ?, '/v1/responses', 'gpt-5', ?, 0, ?, 0, ?)`,
+			name, ts, secretHash, tokens, tokens, ts); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	repo := sqliteusage.New(db)
+	nowMS := t0
+	svc := New(repo, func() CollectionPhase { return PhaseRunning })
+	svc.SetClock(func() int64 { return nowMS })
+
+	// Initial collector start at T0 on subscribe transport.
+	if err := svc.RecordObservedCollectionStart(ctx, ports.ObservedCollectionStart{
+		ObservedAtMS:       t0,
+		RetainedQueue:      false,
+		Transport:          "subscribe",
+		SourceID:           "cpa-run-1",
+		ObservedDisableSeq: 0,
+		HasDisableSeq:      true,
+		InitialRunObserve:  true,
+	}); err != nil {
+		t.Fatalf("initial RecordObservedCollectionStart: %v", err)
+	}
+
+	activeHash := seedKey(activeKeyID, "cpamp_sk_"+strings.Repeat("a", 64), "workspace", t0)
+	emptyHash := seedKey(emptyKeyID, "cpamp_sk_"+strings.Repeat("b", 64), "adopted", t0)
+
+	// Pre-binding events (< FirstSeenAtMS == T0) must remain strictly excluded.
+	seedEvent("active-pre-binding", t0-15*60_000, activeHash, 999)
+	seedEvent("empty-pre-binding", t0-5*60_000, emptyHash, 888)
+
+	// 2 real post-binding events at T0+10m and T0+2h.
+	call1MS := t0 + 10*60_000
+	call2MS := t0 + 2*3_600_000
+	seedEvent("active-call-1", call1MS, activeHash, 100)
+	seedEvent("active-call-2", call2MS, activeHash, 200)
+
+	projRepo := projectionadapter.New(db)
+	if res, err := projRepo.CatchUp(ctx, 100, call2MS); err != nil || res.Pending {
+		t.Fatalf("CatchUp = %+v (%v)", res, err)
+	}
+
+	// Collector restart at T0+3h advances collectingAt via subscribe transport.
+	tRestart := t0 + 3*3_600_000
+	nowMS = tRestart
+	if err := svc.RecordObservedCollectionStart(ctx, ports.ObservedCollectionStart{
+		ObservedAtMS:       tRestart,
+		RetainedQueue:      false,
+		Transport:          "subscribe",
+		SourceID:           "cpa-run-2",
+		ObservedDisableSeq: 0,
+		HasDisableSeq:      true,
+		InitialRunObserve:  true,
+	}); err != nil {
+		t.Fatalf("restart RecordObservedCollectionStart: %v", err)
+	}
+	if gotStart, err := repo.CollectionStartedAtMS(ctx); err != nil || gotStart != tRestart {
+		t.Fatalf("CollectionStartedAtMS after restart = (%d, %v), want %d", gotStart, err, tRestart)
+	}
+
+	// 1. At T0+3h5m: both Summary and Detail return Calls == 2, LastUsedAtMS == T0+2h,
+	// Coverage == partial/window_partial, with Series and RecentSlots populated.
+	nowMS = t0 + 3*3_600_000 + 5*60_000
+	sumPostRestart, err := svc.Summary(ctx, []identity.APIKeyID{activeKeyID, emptyKeyID})
+	if err != nil {
+		t.Fatalf("Summary(T0+3h5m): %v", err)
+	}
+	activeSum := sumPostRestart.Items[0]
+	if activeSum.Coverage.State != "partial" || activeSum.Coverage.Reason != "window_partial" {
+		t.Fatalf("Summary(T0+3h5m) coverage = %+v, want partial/window_partial", activeSum.Coverage)
+	}
+	if activeSum.Calls != 2 || activeSum.TotalTokens != 300 ||
+		activeSum.LastUsedAtMS == nil || *activeSum.LastUsedAtMS != call2MS {
+		t.Fatalf("Summary(T0+3h5m) item = %+v, want Calls=2 TotalTokens=300 LastUsedAtMS=%d", activeSum, call2MS)
+	}
+	if len(activeSum.RecentSlots) != ports.RecentStatusSlotCount {
+		t.Fatalf("Summary(T0+3h5m) RecentSlots len = %d, want %d", len(activeSum.RecentSlots), ports.RecentStatusSlotCount)
+	}
+	var slotSuccessTotal int64
+	for _, slot := range activeSum.RecentSlots {
+		slotSuccessTotal += slot.Success
+	}
+	if slotSuccessTotal != 2 {
+		t.Fatalf("Summary(T0+3h5m) RecentSlots total success = %d, want 2", slotSuccessTotal)
+	}
+	if sumPostRestart.Items[1].Calls != 0 || sumPostRestart.Items[1].LastUsedAtMS != nil ||
+		sumPostRestart.Items[1].Coverage.State != "partial" || sumPostRestart.Items[1].Coverage.Reason != "window_partial" {
+		t.Fatalf("Summary(T0+3h5m) emptyKey with pre-binding event = %+v, want Calls=0 nil LastUsedAtMS partial/window_partial", sumPostRestart.Items[1])
+	}
+
+	detPostRestart, err := svc.Detail(ctx, activeKeyID, 0, 0)
+	if err != nil {
+		t.Fatalf("Detail(T0+3h5m): %v", err)
+	}
+	if detPostRestart.Coverage.State != "partial" || detPostRestart.Coverage.Reason != "window_partial" ||
+		detPostRestart.Coverage.CollectingSinceMS != tRestart {
+		t.Fatalf("Detail(T0+3h5m) coverage = %+v, want partial/window_partial collectingSince=%d", detPostRestart.Coverage, tRestart)
+	}
+	if detPostRestart.FromMS != t0 || detPostRestart.Totals == nil ||
+		detPostRestart.Totals.Calls != 2 || detPostRestart.Totals.TotalTokens != 300 ||
+		detPostRestart.Totals.LastUsedAtMS == nil || *detPostRestart.Totals.LastUsedAtMS != call2MS {
+		t.Fatalf("Detail(T0+3h5m) = %+v totals=%+v, want FromMS=%d Calls=2 TotalTokens=300 LastUsedAtMS=%d",
+			detPostRestart, detPostRestart.Totals, t0, call2MS)
+	}
+	if len(detPostRestart.Series) != 2 || detPostRestart.Series[0].Calls+detPostRestart.Series[1].Calls != 2 {
+		t.Fatalf("Detail(T0+3h5m) Series = %+v, want 2 populated buckets summing to 2 calls", detPostRestart.Series)
+	}
+
+	// 2. Explicit pre-restart window [T0, T0+2h30m):
+	//    - activeKeyID with recorded calls returns Calls == 2, partial/window_partial;
+	//    - emptyKeyID with 0 attributed calls returns unknown/window_unobserved with Totals == nil.
+	preRestartTo := t0 + 2*3_600_000 + 30*60_000
+	detPreRestartCalls, err := svc.Detail(ctx, activeKeyID, t0, preRestartTo)
+	if err != nil {
+		t.Fatalf("Detail(pre-restart with calls): %v", err)
+	}
+	if detPreRestartCalls.Coverage.State != "partial" || detPreRestartCalls.Coverage.Reason != "window_partial" ||
+		detPreRestartCalls.Totals == nil || detPreRestartCalls.Totals.Calls != 2 ||
+		detPreRestartCalls.Totals.LastUsedAtMS == nil || *detPreRestartCalls.Totals.LastUsedAtMS != call2MS ||
+		len(detPreRestartCalls.Series) != 2 {
+		t.Fatalf("Detail(pre-restart with calls) = %+v totals=%+v, want partial/window_partial Calls=2", detPreRestartCalls, detPreRestartCalls.Totals)
+	}
+	sumPreRestartCalls, err := svc.SummaryWindow(ctx, []identity.APIKeyID{activeKeyID}, t0, preRestartTo)
+	if err != nil {
+		t.Fatalf("SummaryWindow(pre-restart with calls): %v", err)
+	}
+	if sumPreRestartCalls.Items[0].Coverage.State != "partial" || sumPreRestartCalls.Items[0].Coverage.Reason != "window_partial" ||
+		sumPreRestartCalls.Items[0].Calls != 2 || sumPreRestartCalls.Items[0].LastUsedAtMS == nil || *sumPreRestartCalls.Items[0].LastUsedAtMS != call2MS {
+		t.Fatalf("SummaryWindow(pre-restart with calls) = %+v, want partial/window_partial Calls=2", sumPreRestartCalls.Items[0])
+	}
+
+	detPreRestartEmpty, err := svc.Detail(ctx, emptyKeyID, t0, preRestartTo)
+	if err != nil {
+		t.Fatalf("Detail(pre-restart empty): %v", err)
+	}
+	if detPreRestartEmpty.Coverage.State != "unknown" || detPreRestartEmpty.Coverage.Reason != "window_unobserved" ||
+		detPreRestartEmpty.Totals != nil || len(detPreRestartEmpty.Series) != 0 {
+		t.Fatalf("Detail(pre-restart empty) = %+v totals=%+v, want unknown/window_unobserved Totals=nil", detPreRestartEmpty, detPreRestartEmpty.Totals)
+	}
+	sumPreRestartEmpty, err := svc.SummaryWindow(ctx, []identity.APIKeyID{emptyKeyID}, t0, preRestartTo)
+	if err != nil {
+		t.Fatalf("SummaryWindow(pre-restart empty): %v", err)
+	}
+	if sumPreRestartEmpty.Items[0].Coverage.State != "unknown" || sumPreRestartEmpty.Items[0].Coverage.Reason != "window_unobserved" ||
+		sumPreRestartEmpty.Items[0].Calls != 0 || sumPreRestartEmpty.Items[0].LastUsedAtMS != nil {
+		t.Fatalf("SummaryWindow(pre-restart empty) = %+v, want unknown/window_unobserved Calls=0", sumPreRestartEmpty.Items[0])
+	}
+
+	// 3. At T0+27h: 24h window [T0+3h, T0+27h) is complete/observed with Calls == 0,
+	//    and both Summary and Detail preserve lifetime LastUsedAtMS == T0+2h while
+	//    emptyKeyID's pre-binding event stays strictly excluded (LastUsedAtMS == nil).
+	nowMS = t0 + 27*3_600_000
+	sumNextDay, err := svc.Summary(ctx, []identity.APIKeyID{activeKeyID, emptyKeyID})
+	if err != nil {
+		t.Fatalf("Summary(T0+27h): %v", err)
+	}
+	if sumNextDay.Coverage.State != "complete" || sumNextDay.Coverage.Reason != "observed" {
+		t.Fatalf("Summary(T0+27h) coverage = %+v, want complete/observed", sumNextDay.Coverage)
+	}
+	if sumNextDay.Items[0].Coverage.State != "complete" || sumNextDay.Items[0].Calls != 0 ||
+		sumNextDay.Items[0].LastUsedAtMS == nil || *sumNextDay.Items[0].LastUsedAtMS != call2MS {
+		t.Fatalf("Summary(T0+27h) activeKey = %+v, want complete Calls=0 LastUsedAtMS=%d", sumNextDay.Items[0], call2MS)
+	}
+	if sumNextDay.Items[1].Coverage.State != "complete" || sumNextDay.Items[1].Calls != 0 ||
+		sumNextDay.Items[1].LastUsedAtMS != nil {
+		t.Fatalf("Summary(T0+27h) emptyKey = %+v, want complete Calls=0 LastUsedAtMS=nil", sumNextDay.Items[1])
+	}
+
+	detNextDay, err := svc.Detail(ctx, activeKeyID, 0, 0)
+	if err != nil {
+		t.Fatalf("Detail(T0+27h): %v", err)
+	}
+	if detNextDay.Coverage.State != "complete" || detNextDay.Coverage.Reason != "observed" ||
+		detNextDay.Totals == nil || detNextDay.Totals.Calls != 0 ||
+		detNextDay.Totals.LastUsedAtMS == nil || *detNextDay.Totals.LastUsedAtMS != call2MS {
+		t.Fatalf("Detail(T0+27h) activeKey = %+v totals=%+v, want complete Calls=0 LastUsedAtMS=%d", detNextDay.Coverage, detNextDay.Totals, call2MS)
+	}
+	detEmptyNextDay, err := svc.Detail(ctx, emptyKeyID, 0, 0)
+	if err != nil {
+		t.Fatalf("Detail(T0+27h emptyKey): %v", err)
+	}
+	if detEmptyNextDay.Coverage.State != "complete" || detEmptyNextDay.Totals == nil ||
+		detEmptyNextDay.Totals.Calls != 0 || detEmptyNextDay.Totals.LastUsedAtMS != nil {
+		t.Fatalf("Detail(T0+27h emptyKey) = %+v totals=%+v, want complete Calls=0 LastUsedAtMS=nil", detEmptyNextDay.Coverage, detEmptyNextDay.Totals)
 	}
 }
