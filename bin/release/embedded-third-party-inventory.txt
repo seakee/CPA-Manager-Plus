@@ -114,7 +114,7 @@
     "apps/runtime-supervisor/go.mod": "sha256:05ddebf81d0e395d7629c0dc2ae61368065f1c8427dd845aca9f50152ff06589",
     "apps/runtime-supervisor/go.sum": "sha256:5e4167f8c1008dfa3925975b218562277120fe05cebbdad6c06f91271c206f03",
     "apps/web/package.json": "sha256:89f7001f4ef4f8bbe9fd6c0df824abe5cc2965594ecb53ac6030a3345c091bd9",
-    "package-lock.json": "sha256:980e4bc24992f07c0d2585e55bad495d1cbc2329264b9bd1e61a9ee298db5aaa"
+    "package-lock.json": "sha256:112437ce355965efab65d3b02a470c3095021b214e319fa09c6f92b46dc74e45"
   },
   "schemaVersion": 1,
   "status": "SOURCE_MANIFESTS_VERIFIED",

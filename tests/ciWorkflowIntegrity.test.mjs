@@ -400,13 +400,14 @@ describe('GitHub Actions workflow integrity', () => {
     atLeast('follow-redirects', '1.16.2');
     expect(locked('vitepress')).toBeUndefined();
 
-    // GHSA-g3hv-75wg-m249 (minimatch < 11.0.1) is closed only inside the
-    // typescript-eslint path; eslint's own minimatch 3 line, which filelist,
-    // jake and ejs still need, must stay untouched.
+    // GHSA-g3hv-75wg-m249, GHSA-cf2h-pxjq-68xw, and GHSA-c859-jr93-m5j4
+    // (minimatch 7.4.0 - 11.0.7) are closed inside the typescript-eslint path;
+    // eslint's own minimatch 3 line, which filelist, jake and ejs still need,
+    // must stay untouched.
     expectAtLeast(
       lock.packages['node_modules/@typescript-eslint/typescript-estree/node_modules/minimatch']
         ?.version,
-      '11.0.1',
+      '11.0.10',
       'typescript-estree minimatch'
     );
     expect(locked('minimatch')).toMatch(/^3\./);
