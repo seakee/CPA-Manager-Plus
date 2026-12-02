@@ -48,6 +48,7 @@ import {
   type UsageServiceStatus,
 } from '@/services/api/usageService';
 import { useAuthStore, useNotificationStore } from '@/stores';
+import { copyToClipboard } from '@/utils/clipboard';
 import { formatDateTime, formatFileSize } from '@/utils/format';
 import { UsageMaintenanceCreateDrawerContent } from './UsageMaintenanceCreateDrawerContent';
 import { UsageMaintenanceDiagnosticsSection } from './UsageMaintenanceDiagnosticsSection';
@@ -697,13 +698,12 @@ function UsageMaintenancePageContent() {
   };
 
   const handleCopyText = async (text: string, message: string) => {
-    try {
-      if (!navigator.clipboard?.writeText) return;
-      await navigator.clipboard.writeText(text);
+    const copied = await copyToClipboard(text);
+    if (copied) {
       showNotification(message, 'success');
-    } catch {
-      // Clipboard unavailable in restricted contexts
+      return;
     }
+    showNotification(t('notification.copy_failed', { defaultValue: 'Copy failed' }), 'error');
   };
 
   const filteredRuns = useMemo(

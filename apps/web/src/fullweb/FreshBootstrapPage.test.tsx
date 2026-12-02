@@ -1344,7 +1344,7 @@ describe('FreshBootstrapPage product preview workflow', () => {
         `seakee/cpamp:${__APP_VERSION__} -c 'chown -h 10002:10002 /data/usage.sqlite* /data/data.key'`
       );
       expect(ownershipCommand).toContain('docker start <v2_container>');
-      expect(ownershipCommand).not.toContain('2.0.0-beta.1');
+      expect(ownershipCommand.match(/seakee\/cpamp:(\S+)/)?.[1]).toBe(__APP_VERSION__);
       expect(textOf(findByTestId(renderer.root, 'legacy-upgrade-preflight-command'))).toContain(
         `seakee/cpamp:${__APP_VERSION__}`
       );

@@ -79,7 +79,7 @@ canonical_dir() {
 }
 
 prepare_host_dir() {
-  local label="$1" raw_path="$2" allow_create="$3" require_empty="$4" clean_path='' first_entry=''
+  local label="$1" raw_path="$2" allow_create="$3" require_empty="$4" clean_path='' entries='' first_entry=''
   clean_path="$(validate_host_dir_syntax "$label" "$raw_path")" || exit 1
   if [ -L "$clean_path" ]; then
     fail "$label must not be a symbolic link: $clean_path"
@@ -95,9 +95,13 @@ prepare_host_dir() {
   clean_path="$(canonical_dir "$clean_path")" || exit 1
   [ "$clean_path" != / ] || fail "$label cannot resolve to /"
   if [ "$require_empty" = 1 ]; then
-    first_entry="$(find "$clean_path" -mindepth 1 -maxdepth 1 -print -quit)" ||
+    entries="$(LC_ALL=C ls -A -- "$clean_path" && printf .)" ||
       fail "Failed to inspect $label entries: $clean_path"
-    [ -z "$first_entry" ] || fail "$label is not empty: $clean_path (found $first_entry)"
+    entries="${entries%.}"
+    if [ -n "$entries" ]; then
+      first_entry="${entries%%$'\n'*}"
+      fail "$label is not empty: $clean_path (found ${first_entry:-<entry>})"
+    fi
   fi
   printf '%s\n' "$clean_path"
 }
@@ -525,8 +529,9 @@ cmd_migrate() {
   allocation="$(docker run --rm --network none --user 0:0 \
     --mount "type=bind,src=$target_data_dir,dst=/dst" --entrypoint /bin/sh "$target_image" -ceu '
       cd /dst
-      first=$(find . -mindepth 1 -maxdepth 1 -print -quit) || exit 1
-      [ -z "$first" ] || exit 1
+      entries=$(LC_ALL=C ls -A -- . && printf .) || exit 1
+      entries=${entries%.}
+      [ -z "$entries" ] || exit 1
       umask 077
       dir=$(mktemp -d .cpamp-migrate-staging-XXXXXX)
       chmod 0700 "$dir"

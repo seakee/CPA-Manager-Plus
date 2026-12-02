@@ -75,6 +75,7 @@ import {
 } from '@/features/monitoring/model/credentialInspectionSnapshot';
 import type { AuthFilesApiRequestScope } from '@/services/api/authFiles';
 import { useAuthStore, useConfigStore, useNotificationStore } from '@/stores';
+import { copyToClipboard } from '@/utils/clipboard';
 import styles from './CodexInspectionPage.module.scss';
 
 interface CodexInspectionPageProps {
@@ -1213,10 +1214,10 @@ export function CodexInspectionPage({
 
   const handleCopyLogs = useCallback(async () => {
     if (localLogEntries.length === 0) return;
-    try {
-      await navigator.clipboard.writeText(formatInspectionLogsForClipboard(localLogEntries));
+    const copied = await copyToClipboard(formatInspectionLogsForClipboard(localLogEntries));
+    if (copied) {
       showNotification(t('monitoring.codex_inspection_logs_copied'), 'success');
-    } catch {
+    } else {
       showNotification(t('monitoring.codex_inspection_logs_copy_failed'), 'error');
     }
   }, [localLogEntries, showNotification, t]);

@@ -7,6 +7,7 @@ import {
   type ApiKeyAlias,
   type ApiKeyAliasesResponse,
   type ModelPricesResponse,
+  type ModelPriceSyncOptions,
   type ModelPriceSyncResponse,
   type UsageExportResponse,
   type UsageImportResponse,
@@ -61,7 +62,10 @@ export interface UseUsageDataReturn {
    * or a newer price operation superseded it, so callers never publish a stale
    * candidate set.
    */
-  syncModelPrices: (models?: string[]) => Promise<ModelPriceSyncResponse | null>;
+  syncModelPrices: (
+    models?: string[],
+    options?: ModelPriceSyncOptions
+  ) => Promise<ModelPriceSyncResponse | null>;
   exportUsage: () => Promise<UsageExportResponse>;
   importUsage: (file: File, options?: UsageImportOptions) => Promise<UsageImportResponse>;
   cancelUsageImport: (sessionId: string, file?: File) => Promise<UsageImportSession | null>;
@@ -176,11 +180,14 @@ export function useUsageData({
   );
 
   const syncModelPricesFromApi = useCallback(
-    async (models?: string[]): Promise<ModelPriceSyncResponse> => {
+    async (
+      models?: string[],
+      options?: ModelPriceSyncOptions
+    ): Promise<ModelPriceSyncResponse> => {
       if (!modelPriceServiceBase) {
         throw new Error('model_price_sync_requires_usage_service');
       }
-      return usageServiceApi.syncModelPrices(modelPriceServiceBase, managementKey, models);
+      return usageServiceApi.syncModelPrices(modelPriceServiceBase, managementKey, models, options);
     },
     [managementKey, modelPriceServiceBase]
   );
@@ -443,7 +450,7 @@ export function useUsageData({
   );
 
   const syncModelPrices = useCallback(
-    async (models?: string[]) => {
+    async (models?: string[], options?: ModelPriceSyncOptions) => {
       if (modelPricesScopeRef.current !== modelPricesScopeKey) return null;
       const requestId = modelPricesRequestIdRef.current + 1;
       modelPricesRequestIdRef.current = requestId;
@@ -452,7 +459,7 @@ export function useUsageData({
         modelPricesRequestIdRef.current === requestId &&
         modelPricesScopeRef.current === requestScope;
       try {
-        const response = await syncModelPricesFromApi(models);
+        const response = await syncModelPricesFromApi(models, options);
         // A superseded sync must not hand its candidates to the caller: they
         // belong to the previous scope and would be saved to the current one.
         if (!isCurrentRequest()) return null;

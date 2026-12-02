@@ -401,6 +401,8 @@ func TestLegacyBridgePathAllowlistCoversExistingReadAndAuthFlows(t *testing.T) {
 		{resource: "v8/management/oauth/siwc/bind/extra", method: http.MethodPost, allowed: false},
 		{resource: "v8/management/oauth/status/extra", method: http.MethodGet, allowed: false},
 		{resource: "v8/management/oauth/unknown", method: http.MethodGet, allowed: false},
+		{resource: "v0/management/model-prices/runtime-models", method: http.MethodGet, allowed: true},
+		{resource: "v0/management/model-prices/runtime-models", method: http.MethodPost, allowed: false},
 	} {
 		t.Run(test.method+" "+test.resource, func(t *testing.T) {
 			if got := legacyBridgePathAllowed(test.resource, test.method); got != test.allowed {
@@ -1735,5 +1737,68 @@ func TestTrialHoldServerHandlerWrapsStartupAndFreshSurface(t *testing.T) {
 	case <-startup.shutdownCtx.Done():
 	default:
 		t.Fatal("BeginShutdown was not forwarded to startupHTTPHandler")
+	}
+}
+
+func TestFreshCanonicalModelPricesRuntimeModels(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v8/management/config/access/api-keys":
+			if r.Header.Get("Authorization") != "Bearer "+externalAuthorityManagement {
+				http.Error(w, "unauthorized", http.StatusUnauthorized)
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`["client-key-runtime"]`))
+		case "/v1/models":
+			if r.Header.Get("Authorization") != "Bearer client-key-runtime" {
+				http.Error(w, "unauthorized", http.StatusUnauthorized)
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"object":"list","data":[{"id":"zebra-model"},{"id":"priced-model"},{"id":"alpha-model"}]}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+
+	app := newExternalApp(t, srv.URL, externalAuthorityManagement)
+	app.routing = freshrouting.New(app.store, activeAdoptRoutingDriver{store: app.store})
+	if err := app.legacyApp.Store.SaveModelPrices(t.Context(), map[string]store.ModelPrice{
+		"priced-model": {Prompt: 1.0, Completion: 2.0, Source: "manual"},
+	}); err != nil {
+		t.Fatalf("save initial model price: %v", err)
+	}
+
+	req := httptest.NewRequest(
+		http.MethodGet,
+		currentInstallManagementAPIV2Prefix+"cpamp/v0/management/model-prices/runtime-models",
+		nil,
+	)
+	req.Header.Set("Authorization", "Bearer "+strategyTestAdmin)
+	rr := httptest.NewRecorder()
+	app.ServeHTTP(rr, req)
+
+	if rr.Code != http.StatusOK {
+		t.Fatalf("GET cpamp/v0/management/model-prices/runtime-models = %d %s, want 200", rr.Code, rr.Body.String())
+	}
+	var payload struct {
+		Models         []string `json:"models"`
+		UnpricedModels []string `json:"unpricedModels"`
+		Count          int      `json:"count"`
+		UnpricedCount  int      `json:"unpricedCount"`
+	}
+	if err := json.Unmarshal(rr.Body.Bytes(), &payload); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
+	if payload.Count != 3 || payload.UnpricedCount != 2 {
+		t.Fatalf("unexpected counts: %+v", payload)
+	}
+	if !slices.Equal(payload.Models, []string{"alpha-model", "priced-model", "zebra-model"}) {
+		t.Fatalf("models = %v", payload.Models)
+	}
+	if !slices.Equal(payload.UnpricedModels, []string{"alpha-model", "zebra-model"}) {
+		t.Fatalf("unpricedModels = %v", payload.UnpricedModels)
 	}
 }

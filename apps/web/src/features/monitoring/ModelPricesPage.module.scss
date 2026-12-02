@@ -28,16 +28,6 @@
   min-width: 0;
 }
 
-.tierClearNotice {
-  grid-column: 1 / -1;
-  padding: 7px 9px;
-  border: 1px solid color-mix(in srgb, var(--warning-color) 35%, var(--border-color));
-  border-radius: var(--app-radius-md);
-  background: color-mix(in srgb, var(--warning-color) 8%, var(--bg-primary));
-  color: var(--text-secondary);
-  font-size: 11px;
-}
-
 .statusPill {
   box-sizing: border-box;
   display: inline-flex;
@@ -289,6 +279,97 @@
   padding-bottom: 1px;
 }
 
+.pricingRulesEditor {
+  display: grid;
+  grid-column: 1 / -1;
+  gap: 8px;
+  min-width: 0;
+}
+
+.ruleSection {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  padding: 8px;
+  border: 1px solid var(--border-color);
+  border-radius: var(--app-radius-md);
+  background: var(--pricing-surface-elevated);
+}
+
+.ruleSectionHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.ruleSectionHeader > div {
+  display: grid;
+  gap: 2px;
+}
+
+.ruleSectionHeader strong {
+  color: var(--text-primary);
+  font-size: 12px;
+}
+
+.ruleSectionHeader span,
+.ruleEmpty {
+  color: var(--text-secondary);
+  font-size: 11px;
+}
+
+.ruleSectionHeader :global(.btn > span) {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.ruleList {
+  display: grid;
+  gap: 7px;
+  min-width: 0;
+  overflow-x: auto;
+}
+
+.contextRuleRow,
+.serviceRuleRow {
+  display: grid;
+  align-items: end;
+  gap: 7px;
+  min-width: 920px;
+  padding-top: 7px;
+  border-top: 1px solid color-mix(in srgb, var(--border-color) 70%, transparent);
+}
+
+.contextRuleRow {
+  grid-template-columns: minmax(120px, 1.1fr) repeat(5, minmax(105px, 1fr)) auto;
+}
+
+.serviceRuleRow {
+  grid-template-columns: repeat(2, minmax(110px, 1.1fr)) repeat(5, minmax(105px, 1fr)) auto;
+  min-width: 1060px;
+}
+
+.ruleDeleteButton {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--control-height-sm);
+  height: var(--control-height-sm);
+  padding: 0;
+  border: 1px solid var(--border-color);
+  border-radius: var(--app-radius-sm);
+  background: var(--bg-primary);
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+
+.ruleDeleteButton:hover {
+  border-color: color-mix(in srgb, var(--data-red-base) 35%, var(--border-color));
+  color: var(--error-color);
+}
+
 .tableWrap {
   overflow-x: auto;
   border: 1px solid var(--border-color);
@@ -497,4 +578,41 @@
   .candidateControl {
     grid-template-columns: 1fr;
   }
+  .ruleSectionHeader {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+}
+
+.pendingBadge {
+  display: inline-flex;
+  align-items: center;
+  margin-left: 6px;
+  padding: 1px 6px;
+  border: 1px solid var(--data-badge-warning-border);
+  border-radius: var(--app-radius-xs);
+  background-color: var(--data-badge-warning-bg);
+  color: var(--data-badge-warning-text);
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+  vertical-align: middle;
+}
+
+.syncButtonBadge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  margin-left: 6px;
+  padding: 0 5px;
+  border-radius: var(--app-radius-pill);
+  background-color: var(--data-rank-1-bg);
+  color: var(--data-rank-1-text);
+  font-size: 11px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  white-space: nowrap;
 }

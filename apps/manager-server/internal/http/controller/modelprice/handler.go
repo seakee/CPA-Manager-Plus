@@ -26,6 +26,16 @@ func (h *Handler) Handle(w http.ResponseWriter, r *http.Request) {
 
 	path := strings.TrimRight(r.URL.Path, "/")
 	switch {
+	case path == "/v0/management/model-prices/runtime-models" && r.Method == http.MethodGet:
+		status, err := h.App.ModelPriceService.RuntimeModelPricingStatus(r.Context())
+		if err != nil {
+			if writeExternalGateError(w, err) {
+				return
+			}
+			response.Error(w, http.StatusInternalServerError, err)
+			return
+		}
+		response.JSON(w, http.StatusOK, status)
 	case path == "/v0/management/model-prices/usage-summary" && r.Method == http.MethodGet:
 		summary, err := h.App.ModelPriceService.UsageSummary(r.Context(), h.App.Config.QueryLimit)
 		if err != nil {
@@ -60,16 +70,7 @@ func (h *Handler) Handle(w http.ResponseWriter, r *http.Request) {
 		}
 		result, err := h.App.ModelPriceService.Sync(r.Context(), req)
 		if err != nil {
-			if errors.Is(err, cpa.ErrManagementRejected) {
-				response.JSON(w, http.StatusConflict, map[string]string{"code": freshconfig.ReasonManagementRejected})
-				return
-			}
-			if errors.Is(err, cpa.ErrExternalTargetMoved) {
-				response.JSON(w, http.StatusConflict, map[string]string{"code": freshconfig.ReasonTargetMoved})
-				return
-			}
-			if errors.Is(err, cpa.ErrExternalRejectionUnavailable) {
-				response.JSON(w, http.StatusServiceUnavailable, map[string]string{"code": "external_cpa_authority_unavailable"})
+			if writeExternalGateError(w, err) {
 				return
 			}
 			response.Error(w, modelPriceMutationStatus(err, response.ModelPriceErrorStatus(err)), err)
@@ -86,4 +87,20 @@ func modelPriceMutationStatus(err error, fallback int) int {
 		return http.StatusConflict
 	}
 	return fallback
+}
+
+func writeExternalGateError(w http.ResponseWriter, err error) bool {
+	if errors.Is(err, cpa.ErrManagementRejected) {
+		response.JSON(w, http.StatusConflict, map[string]string{"code": freshconfig.ReasonManagementRejected})
+		return true
+	}
+	if errors.Is(err, cpa.ErrExternalTargetMoved) {
+		response.JSON(w, http.StatusConflict, map[string]string{"code": freshconfig.ReasonTargetMoved})
+		return true
+	}
+	if errors.Is(err, cpa.ErrExternalRejectionUnavailable) {
+		response.JSON(w, http.StatusServiceUnavailable, map[string]string{"code": "external_cpa_authority_unavailable"})
+		return true
+	}
+	return false
 }

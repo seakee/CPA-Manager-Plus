@@ -11,6 +11,7 @@ import {
   DrawerStatusPill,
 } from '../components/common/WorkspaceDrawer';
 import { FullWebIcon } from './FullWebIcon';
+import { copyToClipboard } from '../utils/clipboard';
 import {
   PublicApiError,
   type FullWebCredential,
@@ -599,14 +600,10 @@ export function AccessInfoSummary({
     if (!textValue) return;
     const seq = ++copySeqRef.current;
     try {
-      if (
-        typeof navigator === 'undefined' ||
-        !navigator.clipboard ||
-        typeof navigator.clipboard.writeText !== 'function'
-      ) {
+      const copied = await copyToClipboard(textValue);
+      if (!copied) {
         throw new Error('clipboard_unavailable');
       }
-      await navigator.clipboard.writeText(textValue);
       if (activeRef.current && seq === copySeqRef.current) {
         setCopyFeedback({ target, state: 'copied' });
         setCopiedTarget(target);

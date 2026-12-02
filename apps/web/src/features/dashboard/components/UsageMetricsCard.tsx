@@ -2,6 +2,7 @@ import type { CSSProperties } from 'react';
 import { Link } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { MetricSummaryGrid, type MetricSummaryCardProps } from '@/components/common/MetricSummaryCard';
+import { ModelPriceAttentionLink } from '@/features/model-price-attention';
 import type { DashboardSummaryResponse } from '@/services/api/usageService';
 import { formatCompactNumber, formatDurationMs, formatUsd } from '@/utils/usage';
 import styles from './UsageMetricsCard.module.scss';
@@ -96,6 +97,7 @@ export function UsageMetricsCard({
         : '',
       icon: 'cost',
       accent: 'amber',
+      headerAccessory: <ModelPriceAttentionLink variant="inline" />,
     },
     {
       label: t('dashboard.success_rate'),

@@ -359,6 +359,32 @@ describe('useUsageData model price scope', () => {
     expect(latest.modelPrices).toEqual({});
   });
 
+  it('forwards includeRuntimeModels sync options to usageServiceApi.syncModelPrices', async () => {
+    mocks.getModelPrices.mockResolvedValue({ prices: {} });
+    mocks.syncModelPrices.mockResolvedValueOnce({
+      prices: { 'runtime-model': price(2) },
+      imported: 1,
+      skipped: 0,
+      runtimeModelCount: 1,
+    });
+    await mount();
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    await act(async () => {
+      await latest.syncModelPrices([], { includeRuntimeModels: true });
+    });
+
+    expect(mocks.syncModelPrices).toHaveBeenCalledWith(
+      'http://manager-a.local',
+      'key-a',
+      [],
+      { includeRuntimeModels: true }
+    );
+    expect(latest.modelPrices).toEqual({ 'runtime-model': price(2) });
+  });
+
   it('ignores a stale scope save without disturbing the current scope', async () => {
     mocks.getModelPrices.mockResolvedValueOnce({ prices: { 'a-model': price(1) } });
     await mount();

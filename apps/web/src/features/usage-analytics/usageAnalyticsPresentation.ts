@@ -25,7 +25,9 @@ export type UsageSummaryCardAccent = MetricSummaryCardAccent;
 
 export type UsageSummaryCardTone = MetricSummaryCardTone;
 
-export type UsageSummaryCard = MetricSummaryCardProps;
+export type UsageSummaryCard = MetricSummaryCardProps & {
+  showModelPriceAttention?: boolean;
+};
 
 type CommonSummaryContext = {
   locale: string;
@@ -191,6 +193,7 @@ export const buildUsageOverviewSummaryCards = ({
       label: t('usage_analytics.metric_estimated_cost'),
       meta: deltaMeta(summaryDelta, 'estimatedCost', t, t('usage_analytics.summary_cost_meta')),
       value: formatMetricValue('estimatedCost', summary.estimatedCost),
+      showModelPriceAttention: true,
     },
     {
       accent: 'teal',
@@ -293,6 +296,7 @@ export const buildUsageTrendSummaryCards = ({
       label: t('usage_analytics.trend_cost_change'),
       meta: t('usage_analytics.summary_vs_previous'),
       value: summaryDelta.hasComparison ? formatDelta(summaryDelta.estimatedCost) : '-',
+      showModelPriceAttention: true,
     },
     {
       accent: 'red',
@@ -354,6 +358,7 @@ export const buildUsageEntitySummaryCards = ({
     label: t('usage_analytics.metric_estimated_cost'),
     meta: t('usage_analytics.summary_cost_meta'),
     value: formatMetricValue('estimatedCost', summary.estimatedCost),
+    showModelPriceAttention: true,
   },
   {
     accent: anomalyCount === undefined ? 'amber' : 'red',
@@ -434,6 +439,7 @@ export const buildUsageModelSummaryCards = ({
       label: t('usage_analytics.metric_estimated_cost'),
       meta: t('usage_analytics.summary_cost_meta'),
       value: formatMetricValue('estimatedCost', summary.estimatedCost),
+      showModelPriceAttention: true,
     },
   ];
 };
@@ -494,6 +500,7 @@ export const buildUsageApiKeySummaryCards = ({
       label: t('usage_analytics.metric_average_cost_per_call'),
       meta: t('usage_analytics.summary_cost_meta'),
       value: formatMetricValue('estimatedCost', summary.averageCostPerCall),
+      showModelPriceAttention: true,
     },
     {
       accent: 'red',
@@ -533,6 +540,7 @@ export const buildUsageHeatmapSummaryCards = ({
     label: t('usage_analytics.metric_estimated_cost'),
     meta: t('usage_analytics.summary_cost_meta'),
     value: formatMetricValue('estimatedCost', summary.estimatedCost),
+    showModelPriceAttention: true,
   },
   {
     accent: 'red',
@@ -580,6 +588,7 @@ export const buildCredentialDetailCards = ({
       label: t('usage_analytics.average_cost'),
       meta: `${t('usage_analytics.metric_estimated_cost')} ${formatMetricValue('estimatedCost', row.estimatedCost)}`,
       value: formatMetricValue('estimatedCost', averageCost),
+      showModelPriceAttention: true,
     },
     {
       accent: 'teal',

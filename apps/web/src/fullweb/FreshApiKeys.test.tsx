@@ -484,6 +484,46 @@ describe('Fresh client key persistence UI', () => {
     expect(view()).not.toContain(t('keysCopyFailed'));
   });
 
+  it('copies one-time secret via execCommand fallback when navigator.clipboard is unavailable and reports failure when execCommand returns false', async () => {
+    const execCommand = vi.fn(() => true);
+    const textarea = {
+      value: '',
+      style: {} as Record<string, string>,
+      setAttribute: vi.fn(),
+      focus: vi.fn(),
+      select: vi.fn(),
+      setSelectionRange: vi.fn(),
+      remove: vi.fn(),
+    };
+    vi.stubGlobal('navigator', {});
+    vi.stubGlobal('document', {
+      createElement: vi.fn(() => textarea),
+      body: { appendChild: vi.fn(), removeChild: vi.fn() },
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      execCommand,
+    });
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(empty())
+      .mockResolvedValueOnce(Response.json({ key, createdSecret: secret }, { status: 201 }));
+    await mount(fetchMock);
+    await click(t('keysCreate'));
+
+    await click(t('keysCopy'));
+    expect(execCommand).toHaveBeenCalledWith('copy');
+    expect(textarea.value).toBe(secret);
+    expect(view()).toContain(t('keysCopied'));
+    expect(view()).not.toContain(t('keysCopyFailed'));
+
+    execCommand.mockReturnValueOnce(false);
+    await click(t('keysCopy'));
+    expect(execCommand).toHaveBeenCalledTimes(2);
+    expect(view()).toContain(t('keysCopyFailed'));
+    expect(view()).not.toContain(t('keysCopied'));
+    expect(view()).toContain(secret);
+  });
+
   it('blocks double submission, reconciles lost reply with GET and never resends creation', async () => {
     let reject!: (reason: Error) => void;
     const fetchMock = vi

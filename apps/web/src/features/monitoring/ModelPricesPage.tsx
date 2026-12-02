@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { PageControlBar } from '@/components/common/PageControlBar';
 import { usePageTransitionLayer } from '@/components/common/PageTransitionLayer';
@@ -7,7 +8,14 @@ import { Button } from '@/components/ui/Button';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { Input } from '@/components/ui/Input';
 import { SegmentedTabs, type SegmentedTabItem } from '@/components/ui/SegmentedTabs';
-import { IconPencil, IconRefreshCw, IconSearch, IconTrash2, IconX } from '@/components/ui/icons';
+import {
+  IconPencil,
+  IconPlus,
+  IconRefreshCw,
+  IconSearch,
+  IconTrash2,
+  IconX,
+} from '@/components/ui/icons';
 import { useClientPagination } from '@/hooks/list';
 import { useHeaderRefresh } from '@/hooks/useHeaderRefresh';
 import { usePanelFeatureAvailability } from '@/hooks/usePanelFeatureAvailability';
@@ -21,12 +29,19 @@ import {
 import { useAuthStore, useNotificationStore } from '@/stores';
 import { useUsageData } from '@/features/monitoring/hooks/useUsageData';
 import {
+  resolveAcknowledgedPendingModelsAfterSync,
+  useModelPriceAttention,
+} from '@/features/model-price-attention';
+import { resolveModelPriceSyncNotification } from '@/features/monitoring/model/modelPriceSyncFeedback';
+import {
   applyCandidatePrice,
   buildModelPriceRows,
   buildModelPriceSummary,
   buildPriceFromDraft,
   buildSyncPriceModelsFromSummary,
+  createEmptyContextTierDraft,
   createEmptyPriceDraft,
+  createEmptyServiceTierDraft,
   createPriceDraft,
   filterModelPriceRows,
   formatContextThreshold,
@@ -36,8 +51,11 @@ import {
   groupModelPriceCandidatesBySource,
   resolveContextTierDisplayPrice,
   resolveServiceTierDisplayPrice,
+  validatePriceDraft,
+  type ContextTierDraft,
   type ModelPriceFilter,
   type PriceDraft,
+  type ServiceTierDraft,
 } from '@/features/monitoring/model/modelPricesPageModel';
 import { readModelPricesPageUiState, writeModelPricesPageUiState } from './modelPricesPageUiState';
 import styles from './ModelPricesPage.module.scss';
@@ -68,9 +86,18 @@ export function ModelPricesPage() {
     ? (pageTransitionLayer.isCurrentLayer ?? pageTransitionLayer.status === 'current')
     : true;
   const usageSummaryLoadedRef = useRef(false);
+  const [searchParams] = useSearchParams();
+  const queryFilter = searchParams.get('filter');
+  const validQueryFilter =
+    queryFilter && FILTERS.includes(queryFilter as ModelPriceFilter)
+      ? (queryFilter as ModelPriceFilter)
+      : null;
+  const lastAppliedQueryFilterRef = useRef<ModelPriceFilter | null>(validQueryFilter);
   const initialUiState = useRef(readModelPricesPageUiState());
   const [search, setSearch] = useState(() => initialUiState.current.search);
-  const [filter, setFilter] = useState<ModelPriceFilter>(() => initialUiState.current.filter);
+  const [filter, setFilter] = useState<ModelPriceFilter>(
+    () => validQueryFilter ?? initialUiState.current.filter
+  );
   const [syncing, setSyncing] = useState(false);
   const [saving, setSaving] = useState(false);
   const saveInFlightRef = useRef(false);
@@ -90,15 +117,21 @@ export function ModelPricesPage() {
   const summaryScopeKey = `${managementKey}\u0000${modelPriceServiceBase}`;
   const summaryScopeRef = useRef(summaryScopeKey);
 
+  const attention = useModelPriceAttention();
+  const attentionCheck = attention.check;
+  const pendingModelSet = useMemo(
+    () => new Set(attention.pendingModels),
+    [attention.pendingModels]
+  );
   const syncModels = useMemo(
-    () => buildSyncPriceModelsFromSummary(usageSummary, modelPrices),
-    [modelPrices, usageSummary]
+    () => buildSyncPriceModelsFromSummary(usageSummary, modelPrices, attention.runtimeModels),
+    [attention.runtimeModels, modelPrices, usageSummary]
   );
 
   const candidateSets = useMemo(() => syncResult?.candidates ?? [], [syncResult?.candidates]);
   const rows = useMemo(
-    () => buildModelPriceRows(usageSummary, modelPrices, candidateSets),
-    [candidateSets, modelPrices, usageSummary]
+    () => buildModelPriceRows(usageSummary, modelPrices, candidateSets, attention.runtimeModels),
+    [attention.runtimeModels, candidateSets, modelPrices, usageSummary]
   );
   const summary = useMemo(() => buildModelPriceSummary(rows), [rows]);
   const visibleRows = useMemo(
@@ -154,6 +187,15 @@ export function ModelPricesPage() {
   useEffect(() => {
     writeModelPricesPageUiState({ search, filter });
   }, [filter, search]);
+
+  useEffect(() => {
+    if (validQueryFilter !== lastAppliedQueryFilterRef.current) {
+      lastAppliedQueryFilterRef.current = validQueryFilter;
+      if (validQueryFilter) {
+        setFilter(validQueryFilter);
+      }
+    }
+  }, [validQueryFilter]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -220,36 +262,37 @@ export function ModelPricesPage() {
   const handleRefresh = useCallback(async () => {
     if (saveInFlightRef.current || syncInFlightRef.current) return;
     setSummaryRefreshNonce((current) => current + 1);
+    void Promise.resolve(attentionCheck({ force: true })).catch(() => {});
     await reloadModelPrices?.();
-  }, [reloadModelPrices]);
+  }, [attentionCheck, reloadModelPrices]);
 
   useHeaderRefresh(handleRefresh, isCurrentLayer);
 
   const handleSync = async () => {
     if (!priceBaselineReady || saveInFlightRef.current || syncInFlightRef.current) return;
-    if (syncModels.length === 0) {
-      showNotification(t('usage_stats.model_price_sync_no_models'), 'warning');
-      return;
-    }
     const token = syncTokenRef.current + 1;
     syncTokenRef.current = token;
     syncInFlightRef.current = true;
     setSyncing(true);
+    const pendingSnapshot = attention.capturePendingSnapshot();
     try {
-      const result = await syncModelPrices(syncModels);
+      const result = await syncModelPrices(syncModels, { includeRuntimeModels: true });
       // A superseded sync (another connection or a newer price operation) must
       // not refill this page's candidates.
       if (!result || syncTokenRef.current !== token) return;
       setSyncResult(result);
-      showNotification(
-        t('model_prices.sync_success_detail', {
-          imported: result.imported,
-          candidates: result.candidates?.length ?? 0,
-          unmatched: result.unmatched?.length ?? 0,
-          preserved: result.preserved?.length ?? 0,
-        }),
-        result.preserved?.length ? 'warning' : 'success'
-      );
+      const notification = resolveModelPriceSyncNotification({ result, syncModels, t });
+      showNotification(notification.message, notification.type);
+      const acknowledgedSnapshot = resolveAcknowledgedPendingModelsAfterSync({
+        pendingSnapshot,
+        syncModels,
+        runtimeModelDiscoveryError: result.runtimeModelDiscoveryError,
+      });
+      if (acknowledgedSnapshot.models.length > 0) {
+        void Promise.resolve(attention.acknowledgeSnapshot(acknowledgedSnapshot)).catch(() => {});
+      } else if (!result.runtimeModelDiscoveryError) {
+        void Promise.resolve(attention.check({ force: true })).catch(() => {});
+      }
     } catch (error: unknown) {
       if (syncTokenRef.current !== token) return;
       const message = resolveActionErrorMessage(error, t('common.unknown_error'));
@@ -280,6 +323,7 @@ export function ModelPricesPage() {
           : previous
       );
       showNotification(t('model_prices.candidate_confirmed'), 'success');
+      void Promise.resolve(attention.check({ force: true })).catch(() => {});
     } catch (error: unknown) {
       if (pageActionTokenRef.current !== actionToken) return;
       showNotification(
@@ -296,8 +340,13 @@ export function ModelPricesPage() {
 
   const handleSaveDraft = async () => {
     if (!priceBaselineReady || saveInFlightRef.current || syncInFlightRef.current) return;
+    const validationError = validatePriceDraft(draft);
+    if (validationError) {
+      showNotification(t(`model_prices.rule_error_${validationError}`), 'warning');
+      return;
+    }
     const model = draft.model.trim();
-    const price = buildPriceFromDraft(draft, modelPrices[model]);
+    const price = buildPriceFromDraft(draft);
     if (!model || !price) {
       showNotification(t('usage_stats.model_price_model_required'), 'warning');
       return;
@@ -316,6 +365,7 @@ export function ModelPricesPage() {
       setDraft(createEmptyPriceDraft());
       setManualEditorOpen(false);
       showNotification(t('usage_stats.model_price_saved'), 'success');
+      void Promise.resolve(attention.check({ force: true })).catch(() => {});
     } catch (error: unknown) {
       if (pageActionTokenRef.current !== actionToken) return;
       showNotification(
@@ -344,6 +394,7 @@ export function ModelPricesPage() {
         setDraft(createEmptyPriceDraft());
         setManualEditorOpen(false);
       }
+      void Promise.resolve(attention.check({ force: true })).catch(() => {});
     } catch (error: unknown) {
       if (pageActionTokenRef.current !== actionToken) return;
       showNotification(
@@ -358,10 +409,73 @@ export function ModelPricesPage() {
     }
   };
 
-  const setDraftField = (field: keyof PriceDraft, value: string) => {
+  const setDraftField = (
+    field: 'model' | 'prompt' | 'completion' | 'cache' | 'cacheRead' | 'cacheCreation',
+    value: string
+  ) => {
+    if (saveInFlightRef.current || syncInFlightRef.current) return;
     setDraft((previous) => ({ ...previous, [field]: value }));
   };
 
+  const addContextTierRule = () => {
+    if (saveInFlightRef.current || syncInFlightRef.current) return;
+    setDraft((previous) => ({
+      ...previous,
+      contextTiers: [...previous.contextTiers, createEmptyContextTierDraft()],
+    }));
+  };
+
+  const updateContextTierRule = (
+    index: number,
+    field: keyof ContextTierDraft,
+    value: string
+  ) => {
+    if (saveInFlightRef.current || syncInFlightRef.current) return;
+    setDraft((previous) => ({
+      ...previous,
+      contextTiers: previous.contextTiers.map((tier, tierIndex) =>
+        tierIndex === index ? { ...tier, [field]: value } : tier
+      ),
+    }));
+  };
+
+  const removeContextTierRule = (index: number) => {
+    if (saveInFlightRef.current || syncInFlightRef.current) return;
+    setDraft((previous) => ({
+      ...previous,
+      contextTiers: previous.contextTiers.filter((_tier, tierIndex) => tierIndex !== index),
+    }));
+  };
+
+  const addServiceTierRule = () => {
+    if (saveInFlightRef.current || syncInFlightRef.current) return;
+    setDraft((previous) => ({
+      ...previous,
+      serviceTiers: [...previous.serviceTiers, createEmptyServiceTierDraft()],
+    }));
+  };
+
+  const updateServiceTierRule = (
+    index: number,
+    field: keyof ServiceTierDraft,
+    value: string
+  ) => {
+    if (saveInFlightRef.current || syncInFlightRef.current) return;
+    setDraft((previous) => ({
+      ...previous,
+      serviceTiers: previous.serviceTiers.map((tier, tierIndex) =>
+        tierIndex === index ? { ...tier, [field]: value } : tier
+      ),
+    }));
+  };
+
+  const removeServiceTierRule = (index: number) => {
+    if (saveInFlightRef.current || syncInFlightRef.current) return;
+    setDraft((previous) => ({
+      ...previous,
+      serviceTiers: previous.serviceTiers.filter((_tier, tierIndex) => tierIndex !== index),
+    }));
+  };
   const openManualEditor = (model = '', price = modelPrices[model]) => {
     if (!priceBaselineReady || saveInFlightRef.current || syncInFlightRef.current) return;
     setDraft(createPriceDraft(model, price));
@@ -369,6 +483,7 @@ export function ModelPricesPage() {
   };
 
   const closeManualEditor = () => {
+    if (saveInFlightRef.current || syncInFlightRef.current) return;
     setDraft(createEmptyPriceDraft());
     setManualEditorOpen(false);
   };
@@ -417,8 +532,14 @@ export function ModelPricesPage() {
               onClick={() => void handleSync()}
               loading={syncing}
               disabled={!priceBaselineReady || saving}
+              data-testid="sync-prices-button"
             >
-              {t('usage_stats.model_price_sync')}
+              <span>{t('usage_stats.model_price_sync')}</span>
+              {attention.pendingCount > 0 ? (
+                <span className={styles.syncButtonBadge} data-testid="sync-pending-badge">
+                  {attention.pendingCount}
+                </span>
+              ) : null}
             </Button>
           </>
         }
@@ -497,6 +618,7 @@ export function ModelPricesPage() {
               label={t('usage_stats.model_name')}
               className={styles.compactInput}
               value={draft.model}
+              disabled={saving || syncing}
               onChange={(event) => setDraftField('model', event.target.value)}
               placeholder="gpt-5.5"
             />
@@ -505,6 +627,7 @@ export function ModelPricesPage() {
               className={styles.compactInput}
               type="number"
               value={draft.prompt}
+              disabled={saving || syncing}
               onChange={(event) => setDraftField('prompt', event.target.value)}
               placeholder="0.0000"
               step="0.0001"
@@ -514,6 +637,7 @@ export function ModelPricesPage() {
               className={styles.compactInput}
               type="number"
               value={draft.completion}
+              disabled={saving || syncing}
               onChange={(event) => setDraftField('completion', event.target.value)}
               placeholder="0.0000"
               step="0.0001"
@@ -524,6 +648,7 @@ export function ModelPricesPage() {
                 className={styles.compactInput}
                 type="number"
                 value={draft.cache}
+                disabled={saving || syncing}
                 onChange={(event) => setDraftField('cache', event.target.value)}
                 placeholder="0.0000"
                 step="0.0001"
@@ -533,6 +658,7 @@ export function ModelPricesPage() {
                 className={styles.compactInput}
                 type="number"
                 value={draft.cacheRead}
+                disabled={saving || syncing}
                 onChange={(event) => setDraftField('cacheRead', event.target.value)}
                 placeholder={t('model_prices.optional_price_placeholder')}
                 step="0.0001"
@@ -542,6 +668,7 @@ export function ModelPricesPage() {
                 className={styles.compactInput}
                 type="number"
                 value={draft.cacheCreation}
+                disabled={saving || syncing}
                 onChange={(event) => setDraftField('cacheCreation', event.target.value)}
                 placeholder={t('model_prices.optional_price_placeholder')}
                 step="0.0001"
@@ -553,6 +680,7 @@ export function ModelPricesPage() {
                 variant="ghost"
                 iconOnly
                 aria-label={t('common.cancel')}
+                disabled={saving || syncing}
                 onClick={closeManualEditor}
               >
                 <IconX size={14} />
@@ -566,17 +694,235 @@ export function ModelPricesPage() {
                 {t('common.save')}
               </Button>
             </div>
-            {(modelPrices[draft.model.trim()]?.contextTiers?.length ?? 0) +
-              (modelPrices[draft.model.trim()]?.serviceTiers?.length ?? 0) >
-            0 ? (
-              <div className={styles.tierClearNotice}>
-                {t('model_prices.manual_preserves_pricing_rules', {
-                  count:
-                    (modelPrices[draft.model.trim()]?.contextTiers?.length ?? 0) +
-                    (modelPrices[draft.model.trim()]?.serviceTiers?.length ?? 0),
-                })}
+            <div className={styles.pricingRulesEditor}>
+              <div className={styles.ruleSection}>
+                <div className={styles.ruleSectionHeader}>
+                  <div>
+                    <strong>{t('model_prices.context_rules')}</strong>
+                    <span>{t('model_prices.context_rules_hint')}</span>
+                  </div>
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    disabled={saving || syncing}
+                    onClick={addContextTierRule}
+                  >
+                    <IconPlus size={14} />
+                    {t('model_prices.add_context_rule')}
+                  </Button>
+                </div>
+                {draft.contextTiers.length > 0 ? (
+                  <div className={styles.ruleList}>
+                    {draft.contextTiers.map((tier, index) => (
+                      <div key={`context-${index}`} className={styles.contextRuleRow}>
+                        <Input
+                          label={t('model_prices.threshold_tokens')}
+                          className={styles.compactInput}
+                          type="number"
+                          value={tier.thresholdTokens}
+                          disabled={saving || syncing}
+                          onChange={(event) =>
+                            updateContextTierRule(index, 'thresholdTokens', event.target.value)
+                          }
+                          placeholder="128000"
+                          step="1"
+                        />
+                        <Input
+                          label={`${t('usage_stats.model_price_prompt')} ($/1M)`}
+                          className={styles.compactInput}
+                          type="number"
+                          value={tier.prompt}
+                          disabled={saving || syncing}
+                          onChange={(event) =>
+                            updateContextTierRule(index, 'prompt', event.target.value)
+                          }
+                          placeholder={t('model_prices.inherit_price_placeholder')}
+                          step="0.0001"
+                        />
+                        <Input
+                          label={`${t('usage_stats.model_price_completion')} ($/1M)`}
+                          className={styles.compactInput}
+                          type="number"
+                          value={tier.completion}
+                          disabled={saving || syncing}
+                          onChange={(event) =>
+                            updateContextTierRule(index, 'completion', event.target.value)
+                          }
+                          placeholder={t('model_prices.inherit_price_placeholder')}
+                          step="0.0001"
+                        />
+                        <Input
+                          label={`${t('usage_stats.model_price_cache')} ($/1M)`}
+                          className={styles.compactInput}
+                          type="number"
+                          value={tier.cache}
+                          disabled={saving || syncing}
+                          onChange={(event) =>
+                            updateContextTierRule(index, 'cache', event.target.value)
+                          }
+                          placeholder={t('model_prices.inherit_price_placeholder')}
+                          step="0.0001"
+                        />
+                        <Input
+                          label={`${t('usage_stats.model_price_cache_read')} ($/1M)`}
+                          className={styles.compactInput}
+                          type="number"
+                          value={tier.cacheRead}
+                          disabled={saving || syncing}
+                          onChange={(event) =>
+                            updateContextTierRule(index, 'cacheRead', event.target.value)
+                          }
+                          placeholder={t('model_prices.inherit_price_placeholder')}
+                          step="0.0001"
+                        />
+                        <Input
+                          label={`${t('usage_stats.model_price_cache_creation')} ($/1M)`}
+                          className={styles.compactInput}
+                          type="number"
+                          value={tier.cacheCreation}
+                          disabled={saving || syncing}
+                          onChange={(event) =>
+                            updateContextTierRule(index, 'cacheCreation', event.target.value)
+                          }
+                          placeholder={t('model_prices.inherit_price_placeholder')}
+                          step="0.0001"
+                        />
+                        <button
+                          type="button"
+                          className={styles.ruleDeleteButton}
+                          disabled={saving || syncing}
+                          onClick={() => removeContextTierRule(index)}
+                          aria-label={t('common.delete')}
+                          title={t('common.delete')}
+                        >
+                          <IconTrash2 size={14} />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <div className={styles.ruleEmpty}>{t('model_prices.no_pricing_rules')}</div>
+                )}
               </div>
-            ) : null}
+
+              <div className={styles.ruleSection}>
+                <div className={styles.ruleSectionHeader}>
+                  <div>
+                    <strong>{t('model_prices.service_tier_rules')}</strong>
+                    <span>{t('model_prices.service_tier_rules_hint')}</span>
+                  </div>
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    disabled={saving || syncing}
+                    onClick={addServiceTierRule}
+                  >
+                    <IconPlus size={14} />
+                    {t('model_prices.add_service_rule')}
+                  </Button>
+                </div>
+                {draft.serviceTiers.length > 0 ? (
+                  <div className={styles.ruleList}>
+                    {draft.serviceTiers.map((tier, index) => (
+                      <div key={`service-${index}`} className={styles.serviceRuleRow}>
+                        <Input
+                          label={t('model_prices.service_mode')}
+                          className={styles.compactInput}
+                          value={tier.mode}
+                          disabled={saving || syncing}
+                          onChange={(event) =>
+                            updateServiceTierRule(index, 'mode', event.target.value)
+                          }
+                          placeholder="fast"
+                        />
+                        <Input
+                          label={t('model_prices.service_tier')}
+                          className={styles.compactInput}
+                          value={tier.serviceTier}
+                          disabled={saving || syncing}
+                          onChange={(event) =>
+                            updateServiceTierRule(index, 'serviceTier', event.target.value)
+                          }
+                          placeholder="priority"
+                        />
+                        <Input
+                          label={`${t('usage_stats.model_price_prompt')} ($/1M)`}
+                          className={styles.compactInput}
+                          type="number"
+                          value={tier.prompt}
+                          disabled={saving || syncing}
+                          onChange={(event) =>
+                            updateServiceTierRule(index, 'prompt', event.target.value)
+                          }
+                          placeholder={t('model_prices.inherit_price_placeholder')}
+                          step="0.0001"
+                        />
+                        <Input
+                          label={`${t('usage_stats.model_price_completion')} ($/1M)`}
+                          className={styles.compactInput}
+                          type="number"
+                          value={tier.completion}
+                          disabled={saving || syncing}
+                          onChange={(event) =>
+                            updateServiceTierRule(index, 'completion', event.target.value)
+                          }
+                          placeholder={t('model_prices.inherit_price_placeholder')}
+                          step="0.0001"
+                        />
+                        <Input
+                          label={`${t('usage_stats.model_price_cache')} ($/1M)`}
+                          className={styles.compactInput}
+                          type="number"
+                          value={tier.cache}
+                          disabled={saving || syncing}
+                          onChange={(event) =>
+                            updateServiceTierRule(index, 'cache', event.target.value)
+                          }
+                          placeholder={t('model_prices.inherit_price_placeholder')}
+                          step="0.0001"
+                        />
+                        <Input
+                          label={`${t('usage_stats.model_price_cache_read')} ($/1M)`}
+                          className={styles.compactInput}
+                          type="number"
+                          value={tier.cacheRead}
+                          disabled={saving || syncing}
+                          onChange={(event) =>
+                            updateServiceTierRule(index, 'cacheRead', event.target.value)
+                          }
+                          placeholder={t('model_prices.inherit_price_placeholder')}
+                          step="0.0001"
+                        />
+                        <Input
+                          label={`${t('usage_stats.model_price_cache_creation')} ($/1M)`}
+                          className={styles.compactInput}
+                          type="number"
+                          value={tier.cacheCreation}
+                          disabled={saving || syncing}
+                          onChange={(event) =>
+                            updateServiceTierRule(index, 'cacheCreation', event.target.value)
+                          }
+                          placeholder={t('model_prices.inherit_price_placeholder')}
+                          step="0.0001"
+                        />
+                        <button
+                          type="button"
+                          className={styles.ruleDeleteButton}
+                          disabled={saving || syncing}
+                          onClick={() => removeServiceTierRule(index)}
+                          aria-label={t('common.delete')}
+                          title={t('common.delete')}
+                        >
+                          <IconTrash2 size={14} />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <div className={styles.ruleEmpty}>{t('model_prices.no_pricing_rules')}</div>
+                )}
+              </div>
+            </div>
           </div>
         ) : null}
 
@@ -641,7 +987,17 @@ export function ModelPricesPage() {
                     <tr key={row.model}>
                       <td className={styles.modelCell}>
                         <div className={styles.modelContent}>
-                          <strong>{row.model}</strong>
+                          <strong>
+                            {row.model}
+                            {pendingModelSet.has(row.model) ? (
+                              <span
+                                className={styles.pendingBadge}
+                                data-testid={`pending-badge-${row.model}`}
+                              >
+                                {t('model_prices.pending_sync_badge')}
+                              </span>
+                            ) : null}
+                          </strong>
                           {!row.hasPrice && candidates.length > 0 ? (
                             <span>{t('model_prices.needs_confirmation')}</span>
                           ) : !row.hasPrice ? (

@@ -1147,6 +1147,62 @@ describe('FreshSystemWorkspace component', () => {
     }
   });
 
+  it('copies entry path via execCommand fallback when navigator.clipboard is unavailable and keeps button unchanged when copy fails', async () => {
+    await i18n.changeLanguage('en');
+    const execCommand = vi.fn(() => false);
+    const textarea = {
+      value: '',
+      style: {} as Record<string, string>,
+      setAttribute: vi.fn(),
+      focus: vi.fn(),
+      select: vi.fn(),
+      setSelectionRange: vi.fn(),
+      remove: vi.fn(),
+    };
+    vi.stubGlobal('window', {
+      location: new URL('http://10.10.10.3:18317/console'),
+      setTimeout,
+      clearTimeout,
+    });
+    vi.stubGlobal('navigator', {});
+    vi.stubGlobal('document', {
+      createElement: vi.fn(() => textarea),
+      body: { appendChild: vi.fn(), removeChild: vi.fn() },
+      execCommand,
+    });
+
+    try {
+      await mount('/console');
+      await act(async () => {
+        await renderer.root
+          .findByProps({ 'data-testid': 'system-copy-entry-btn' })
+          .props.onClick();
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      expect(execCommand).toHaveBeenCalledWith('copy');
+      expect(textarea.value).toBe('http://10.10.10.3:18317/console');
+      expect(
+        renderer.root.findByProps({ 'data-testid': 'system-copy-entry-btn' }).props.children
+      ).toBe(c('copyEntryPath'));
+
+      execCommand.mockReturnValueOnce(true);
+      await act(async () => {
+        await renderer.root
+          .findByProps({ 'data-testid': 'system-copy-entry-btn' })
+          .props.onClick();
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      expect(execCommand).toHaveBeenCalledTimes(2);
+      expect(
+        renderer.root.findByProps({ 'data-testid': 'system-copy-entry-btn' }).props.children
+      ).toBe(c('copiedEntryPath'));
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('hosts External CPA usage collection inside the monitoring tab and clears usage blockers after retry', async () => {
     vi.stubGlobal('window', { location: new URL('https://manager.example/console') });
     vi.stubGlobal('crypto', { getRandomValues: (bytes: Uint8Array) => bytes.fill(0xbb) });

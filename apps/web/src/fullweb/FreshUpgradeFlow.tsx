@@ -38,6 +38,7 @@ import {
   uploadArtifact,
 } from './freshArtifact';
 import { FullWebIcon } from './FullWebIcon';
+import { copyToClipboard } from '../utils/clipboard';
 import { isValidExactHeaderCredentialValue, PublicApiError, type PublicApiClient } from './publicApi';
 import { readRoutingContext } from './routingContext';
 // Recorded operations and worker observations are authoritative; accepted jobs
@@ -891,15 +892,53 @@ export function FreshUpgradeFlow({
   const [routingError, setRoutingError] = useState('');
   const [routingDrawerOpen, setRoutingDrawerOpen] = useState(false);
   const [copiedPreviewId, setCopiedPreviewId] = useState<string | null>(null);
-  const copyPreviewUrl = (id: string, value: string) => {
+  const previewCopyTimerRef = useRef<number | null>(null);
+  const previewCopySeqRef = useRef(0);
+  const previewMountedRef = useRef(true);
+  useEffect(() => {
+    previewMountedRef.current = true;
+    return () => {
+      previewMountedRef.current = false;
+      if (previewCopyTimerRef.current !== null) {
+        if (typeof window !== 'undefined' && typeof window.clearTimeout === 'function') {
+          window.clearTimeout(previewCopyTimerRef.current);
+        } else {
+          globalThis.clearTimeout(previewCopyTimerRef.current);
+        }
+        previewCopyTimerRef.current = null;
+      }
+    };
+  }, []);
+  const copyPreviewUrl = async (id: string, value: string) => {
     if (!value || value === '—') return;
-    if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
-      void navigator.clipboard.writeText(value);
+    const seq = ++previewCopySeqRef.current;
+    const copied = await copyToClipboard(value);
+    if (!previewMountedRef.current || seq !== previewCopySeqRef.current) return;
+    if (previewCopyTimerRef.current !== null) {
+      if (typeof window !== 'undefined' && typeof window.clearTimeout === 'function') {
+        window.clearTimeout(previewCopyTimerRef.current);
+      } else {
+        globalThis.clearTimeout(previewCopyTimerRef.current);
+      }
+      previewCopyTimerRef.current = null;
+    }
+    if (!copied) {
+      setCopiedPreviewId(null);
+      return;
     }
     setCopiedPreviewId(id);
-    if (typeof window !== 'undefined' && typeof window.setTimeout === 'function') {
-      window.setTimeout(() => setCopiedPreviewId((cur) => (cur === id ? null : cur)), 1800);
-    }
+    const schedule =
+      typeof window !== 'undefined' && typeof window.setTimeout === 'function'
+        ? window.setTimeout.bind(window)
+        : globalThis.setTimeout.bind(globalThis);
+    previewCopyTimerRef.current = Number(
+      schedule(() => {
+        previewCopyTimerRef.current = null;
+        if (previewMountedRef.current && seq === previewCopySeqRef.current) {
+          setCopiedPreviewId((cur) => (cur === id ? null : cur));
+        }
+      }, 1800)
+    );
   };
   const executeRef = useRef(execute);
   executeRef.current = execute;

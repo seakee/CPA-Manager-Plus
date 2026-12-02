@@ -12,6 +12,8 @@ import (
 	"github.com/seakee/cpa-manager-plus/apps/manager-server/internal/model"
 	sqliterepo "github.com/seakee/cpa-manager-plus/apps/manager-server/internal/repository/sqlite"
 	adminauthsvc "github.com/seakee/cpa-manager-plus/apps/manager-server/internal/service/adminauth"
+	"github.com/seakee/cpa-manager-plus/apps/manager-server/internal/service/cpa"
+	"github.com/seakee/cpa-manager-plus/apps/manager-server/internal/service/freshconfig"
 	modelpricesvc "github.com/seakee/cpa-manager-plus/apps/manager-server/internal/service/modelprice"
 	"github.com/seakee/cpa-manager-plus/apps/manager-server/internal/store"
 	"github.com/seakee/cpa-manager-plus/apps/manager-server/internal/testutil"
@@ -251,4 +253,154 @@ type staticSetupResolver struct {
 
 func (r staticSetupResolver) ResolveSetup(ctx context.Context) (store.Setup, bool, error) {
 	return r.setup, true, nil
+}
+
+func TestHandleRuntimeModels_AuthorizationAndResponse(t *testing.T) {
+	cpaServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v8/management/config/access/api-keys":
+			if r.Header.Get("Authorization") != "Bearer mgmt-key" {
+				http.Error(w, "unauthorized", http.StatusUnauthorized)
+				return
+			}
+			_ = json.NewEncoder(w).Encode([]string{"test-key"})
+		case "/v1/models":
+			if r.Header.Get("Authorization") != "Bearer test-key" {
+				http.Error(w, "unauthorized", http.StatusUnauthorized)
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"data": []map[string]any{
+					{"id": "m2"},
+					{"id": "m1"},
+				},
+			})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer cpaServer.Close()
+
+	cfg := testutil.NewConfig(t)
+	st := testutil.NewStore(t, cfg)
+	if err := st.SaveModelPrices(context.Background(), map[string]store.ModelPrice{
+		"m1": {Prompt: 1.0, Completion: 2.0, Source: "manual"},
+	}); err != nil {
+		t.Fatalf("save initial price: %v", err)
+	}
+	resolver := staticSetupResolver{
+		setup: store.Setup{
+			CPAUpstreamURL: cpaServer.URL,
+			ManagementKey:  "mgmt-key",
+		},
+	}
+
+	handler := &Handler{App: &app.Context{
+		Config:            cfg,
+		AdminAuthService:  adminauthsvc.New(cfg, st),
+		ModelPriceService: modelpricesvc.New(st, nil, resolver),
+	}}
+
+	unauth := httptest.NewRecorder()
+	handler.Handle(unauth, httptest.NewRequest(http.MethodGet, "/v0/management/model-prices/runtime-models", nil))
+	if unauth.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401, got %d", unauth.Code)
+	}
+
+	req := httptest.NewRequest(http.MethodGet, "/v0/management/model-prices/runtime-models", nil)
+	req.Header.Set("Authorization", "Bearer "+testutil.AdminKey)
+	recorder := httptest.NewRecorder()
+	handler.Handle(recorder, req)
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d, body: %s", recorder.Code, recorder.Body.String())
+	}
+
+	var status modelpricesvc.RuntimeModelPricingStatus
+	if err := json.NewDecoder(recorder.Body).Decode(&status); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if status.Count != 2 || status.UnpricedCount != 1 {
+		t.Fatalf("expected count=2 and unpricedCount=1, got %d, %d", status.Count, status.UnpricedCount)
+	}
+	if len(status.Models) != 2 || status.Models[0] != "m1" || status.Models[1] != "m2" {
+		t.Fatalf("unexpected models: %#v", status.Models)
+	}
+	if len(status.UnpricedModels) != 1 || status.UnpricedModels[0] != "m2" {
+		t.Fatalf("unexpected unpricedModels: %#v", status.UnpricedModels)
+	}
+}
+
+func TestHandleRuntimeModelsAndSync_ExternalGateErrorMapping(t *testing.T) {
+	cases := []struct {
+		name       string
+		gateErr    error
+		wantStatus int
+		wantCode   string
+	}{
+		{
+			name:       "management_rejected",
+			gateErr:    cpa.ErrManagementRejected,
+			wantStatus: http.StatusConflict,
+			wantCode:   freshconfig.ReasonManagementRejected,
+		},
+		{
+			name:       "target_moved",
+			gateErr:    cpa.ErrExternalTargetMoved,
+			wantStatus: http.StatusConflict,
+			wantCode:   freshconfig.ReasonTargetMoved,
+		},
+		{
+			name:       "authority_unavailable",
+			gateErr:    cpa.ErrExternalRejectionUnavailable,
+			wantStatus: http.StatusServiceUnavailable,
+			wantCode:   "external_cpa_authority_unavailable",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := testutil.NewConfig(t)
+			st := testutil.NewStore(t, cfg)
+			handler := &Handler{App: &app.Context{
+				Config:            cfg,
+				AdminAuthService:  adminauthsvc.New(cfg, st),
+				ModelPriceService: modelpricesvc.New(st, nil),
+			}}
+			gatedCtx := cpa.WithExternalSavedCredentialGate(context.Background(), func(context.Context, func(context.Context, cpa.ExternalSavedCredentialTarget) error) error {
+				return tc.gateErr
+			})
+
+			// GET /v0/management/model-prices/runtime-models
+			getReq := httptest.NewRequest(http.MethodGet, "/v0/management/model-prices/runtime-models", nil).WithContext(gatedCtx)
+			getReq.Header.Set("Authorization", "Bearer "+testutil.AdminKey)
+			getRec := httptest.NewRecorder()
+			handler.Handle(getRec, getReq)
+			if getRec.Code != tc.wantStatus {
+				t.Fatalf("GET runtime-models status = %d, want %d body = %s", getRec.Code, tc.wantStatus, getRec.Body.String())
+			}
+			var getPayload map[string]string
+			if err := json.NewDecoder(getRec.Body).Decode(&getPayload); err != nil {
+				t.Fatalf("decode GET payload: %v", err)
+			}
+			if getPayload["code"] != tc.wantCode {
+				t.Fatalf("GET runtime-models code = %q, want %q", getPayload["code"], tc.wantCode)
+			}
+
+			// POST /v0/management/model-prices/sync with includeRuntimeModels: true
+			syncReq := httptest.NewRequest(http.MethodPost, "/v0/management/model-prices/sync", bytes.NewReader([]byte(`{"includeRuntimeModels":true}`))).WithContext(gatedCtx)
+			syncReq.Header.Set("Authorization", "Bearer "+testutil.AdminKey)
+			syncReq.Header.Set("Content-Type", "application/json")
+			syncRec := httptest.NewRecorder()
+			handler.Handle(syncRec, syncReq)
+			if syncRec.Code != tc.wantStatus {
+				t.Fatalf("POST sync status = %d, want %d body = %s", syncRec.Code, tc.wantStatus, syncRec.Body.String())
+			}
+			var syncPayload map[string]string
+			if err := json.NewDecoder(syncRec.Body).Decode(&syncPayload); err != nil {
+				t.Fatalf("decode POST payload: %v", err)
+			}
+			if syncPayload["code"] != tc.wantCode {
+				t.Fatalf("POST sync code = %q, want %q", syncPayload["code"], tc.wantCode)
+			}
+		})
+	}
 }

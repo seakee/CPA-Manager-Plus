@@ -651,5 +651,42 @@ describe('FreshAccessInfo', () => {
     expect(hasID('access-info-not-ready')).toBe(true);
   });
 
+  it('uses execCommand fallback when navigator.clipboard is unavailable and reports failure when execCommand returns false', async () => {
+    const execCommand = vi.fn(() => true);
+    const textarea = {
+      value: '',
+      style: {} as Record<string, string>,
+      setAttribute: vi.fn(),
+      focus: vi.fn(),
+      select: vi.fn(),
+      setSelectionRange: vi.fn(),
+      remove: vi.fn(),
+    };
+    vi.stubGlobal('navigator', {});
+    vi.stubGlobal('document', {
+      createElement: vi.fn(() => textarea),
+      body: { appendChild: vi.fn(), removeChild: vi.fn() },
+      execCommand,
+    });
+    const fetchMock = vi.fn<typeof fetch>();
+
+    await mount(fetchMock, { kind: 'admin', value: 'k' }, { info: managedInfo });
+    await act(async () => {
+      await byID('access-info-copy-openai').props.onClick();
+    });
+    expect(execCommand).toHaveBeenCalledWith('copy');
+    expect(textarea.value).toBe('https://manager.example/my-api/v1');
+    expect(byID('access-info-copy-feedback').props.children).toBe(accessInfoText('copied', 'en'));
+
+    execCommand.mockReturnValueOnce(false);
+    await act(async () => {
+      await byID('access-info-copy-openai').props.onClick();
+    });
+    expect(execCommand).toHaveBeenCalledTimes(2);
+    expect(byID('access-info-copy-feedback').props.children).toBe(
+      accessInfoText('copyFailed', 'en')
+    );
+  });
+
 
 });

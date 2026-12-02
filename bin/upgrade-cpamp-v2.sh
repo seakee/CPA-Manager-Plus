@@ -632,14 +632,18 @@ validate_host_bind_dir_syntax() {
     [[ "$p" != */./* ]] && [[ "$p" != */../* ]] || fail "$label must be a clean path without dot segments"
 }
 validate_target_data_dir_ready() {
-  local dir="$1" require_empty="${2:-0}" first_entry=''
+  local dir="$1" require_empty="${2:-0}" entries='' first_entry=''
   [ -e "$dir" ] || fail "Target data directory does not exist: $dir"
   [ ! -L "$dir" ] || fail "Target data directory must not be a symlink: $dir"
   [ -d "$dir" ] || fail "Target data directory is not a directory: $dir"
   if [ "$require_empty" = 1 ]; then
-    first_entry="$(find "$dir" -mindepth 1 -maxdepth 1 -print -quit)" ||
+    entries="$(LC_ALL=C ls -A -- "$dir" && printf .)" ||
       fail "Failed to inspect target data directory entries: $dir"
-    [ -z "$first_entry" ] || fail "Target data directory is not empty: $dir (found $first_entry)"
+    entries="${entries%.}"
+    if [ -n "$entries" ]; then
+      first_entry="${entries%%$'\n'*}"
+      fail "Target data directory is not empty: $dir (found ${first_entry:-<entry>})"
+    fi
   fi
 }
 valid_storage_id() {

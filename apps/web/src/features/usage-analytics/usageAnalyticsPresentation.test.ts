@@ -10,6 +10,7 @@ import {
   buildCredentialDetailCards,
   buildUsageApiKeySummaryCards,
   buildUsageEntitySummaryCards,
+  buildUsageHeatmapSummaryCards,
   buildUsageModelSummaryCards,
   buildUsageOverviewSummaryCards,
   buildUsageTrendSummaryCards,
@@ -311,5 +312,79 @@ describe('usageAnalyticsPresentation', () => {
     expect(singleCostedCards[1].tone).toBeUndefined();
     expect(singleCostedCards[1].value).toBe('100.0%');
     expect(singleCostedCards[4].tone).toBeUndefined();
+  });
+
+  it('marks exactly one primary cost card with showModelPriceAttention per summary group', () => {
+    const rankRow: UsageRankRow = {
+      id: 'gpt-4o',
+      label: 'gpt-4o',
+      requestCount: 100,
+      successCount: 98,
+      failureCount: 2,
+      successRate: 0.98,
+      totalTokens: 50000,
+      inputTokens: 30000,
+      outputTokens: 20000,
+      cachedTokens: 0,
+      cacheReadTokens: 0,
+      cacheCreationTokens: 0,
+      estimatedCost: 12.5,
+      averageLatencyMs: 240,
+      share: 1,
+    };
+
+    const groups = [
+      buildUsageOverviewSummaryCards({
+        anomalyCount: 1,
+        locale: 'en',
+        reasoningTokens: 0,
+        summary,
+        summaryDelta,
+        t,
+      }),
+      buildUsageTrendSummaryCards({
+        locale: 'en',
+        summaryDelta,
+        t,
+        timeline: [timelinePoint()],
+      }),
+      buildUsageEntitySummaryCards({
+        activeAccent: 'blue',
+        activeCount: 2,
+        activeIcon: 'model',
+        activeLabel: 'usage_analytics.active_providers',
+        activeMeta: 'usage_analytics.summary_meta',
+        locale: 'en',
+        summary,
+        t,
+      }),
+      buildUsageModelSummaryCards({
+        locale: 'en',
+        modelRows: [rankRow],
+        summary,
+        t,
+      }),
+      buildUsageApiKeySummaryCards({
+        apiKeyRows: [rankRow],
+        keyAnomalyCount: 0,
+        locale: 'en',
+        summary,
+        t,
+      }),
+      buildUsageHeatmapSummaryCards({
+        locale: 'en',
+        summary,
+        t,
+      }),
+      buildCredentialDetailCards({
+        locale: 'en',
+        row: rankRow,
+        t,
+      }),
+    ];
+
+    for (const cards of groups) {
+      expect(cards.filter((card) => card.showModelPriceAttention)).toHaveLength(1);
+    }
   });
 });

@@ -32,6 +32,21 @@ const mocks = vi.hoisted(() => {
       modelPricesLoading: false,
       modelPricesScopeKey: 'scope-a',
     },
+    searchParams: new URLSearchParams(),
+    attention: {
+      runtimeModels: [] as string[],
+      unpricedModels: [] as string[],
+      acknowledgedModels: [] as string[],
+      pendingModels: [] as string[],
+      loading: false,
+      lastCheckedAtMs: null as number | null,
+      pendingCount: 0,
+      hasAttention: false,
+      modelPricesAvailable: true,
+      check: vi.fn(),
+      capturePendingSnapshot: vi.fn(() => ({ scope: 'scope-a', models: [] as string[] })),
+      acknowledgeSnapshot: vi.fn(async () => undefined),
+    },
   };
 });
 
@@ -39,7 +54,10 @@ vi.mock('react-i18next', async (importOriginal) => ({
   ...(await importOriginal<typeof import('react-i18next')>()),
   useTranslation: () => ({ t: (key: string) => key }),
 }));
-vi.mock('react-router-dom', () => ({ Link: 'a' }));
+vi.mock('react-router-dom', () => ({
+  Link: 'a',
+  useSearchParams: () => [mocks.searchParams],
+}));
 vi.mock('@/stores', () => ({
   useAuthStore: (selector: (state: { managementKey: string }) => unknown) =>
     selector({ managementKey: '' }),
@@ -66,6 +84,13 @@ vi.mock('@/services/api', async (importOriginal) => {
       ...actual.usageServiceApi,
       getModelPriceUsageSummary: mocks.usageSummary,
     },
+  };
+});
+vi.mock('@/features/model-price-attention', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/features/model-price-attention')>();
+  return {
+    ...actual,
+    useModelPriceAttention: () => mocks.attention,
   };
 });
 vi.mock('@/features/monitoring/hooks/useUsageData', () => ({
@@ -159,6 +184,21 @@ beforeEach(() => {
     modelPricesScopeKey: 'scope-a',
   };
   mocks.usageSummary.mockResolvedValue({ summary: {} });
+  mocks.searchParams = new URLSearchParams();
+  mocks.attention = {
+    runtimeModels: [],
+    unpricedModels: [],
+    acknowledgedModels: [],
+    pendingModels: [],
+    loading: false,
+    lastCheckedAtMs: null,
+    pendingCount: 0,
+    hasAttention: false,
+    modelPricesAvailable: true,
+    check: vi.fn(),
+    capturePendingSnapshot: vi.fn(() => ({ scope: 'scope-a', models: [] })),
+    acknowledgeSnapshot: vi.fn(async () => undefined),
+  };
 });
 afterEach(async () => {
   await act(async () => {
@@ -174,21 +214,36 @@ const deferred = <T,>() => {
   return { promise, resolve };
 };
 
-describe('ModelPricesPage base price edits', () => {
+describe('ModelPricesPage base price and special rule edits', () => {
   it('saves existing rules, inherited rates and explicit zero through the real Save action', async () => {
     const original = structuredClone(mocks.prices);
     await editFirstModel();
-    expect(
-      renderer.root
-        .findAllByType('div')
-        .some((node) => node.children.includes('model_prices.manual_preserves_pricing_rules'))
-    ).toBe(true);
     await changeField('usage_stats.model_price_prompt ($/1M)', '3');
     await changeField('usage_stats.model_price_completion ($/1M)', '5');
     const saved = await save();
     expect(saved['tiered-model']).toMatchObject({ prompt: 3, completion: 5, source: 'manual' });
-    expect(saved['tiered-model'].contextTiers).toEqual(original['tiered-model'].contextTiers);
-    expect(saved['tiered-model'].serviceTiers).toEqual(original['tiered-model'].serviceTiers);
+    expect(saved['tiered-model'].contextTiers).toEqual([
+      expect.objectContaining({
+        thresholdTokens: 200_000,
+        prompt: 8,
+        promptConfigured: true,
+        completionConfigured: false,
+        cacheConfigured: false,
+        cacheRead: 0,
+        cacheReadConfigured: true,
+      }),
+    ]);
+    expect(saved['tiered-model'].serviceTiers).toEqual([
+      expect.objectContaining({
+        mode: 'fast',
+        serviceTier: 'priority',
+        prompt: 0,
+        completion: 7,
+        promptConfigured: true,
+        completionConfigured: true,
+        cacheConfigured: false,
+      }),
+    ]);
     expect(mocks.prices).toEqual(original);
     expect(saved['tiered-model'].contextTiers![0]).not.toBe(
       mocks.prices['tiered-model'].contextTiers![0]
@@ -217,44 +272,72 @@ describe('ModelPricesPage base price edits', () => {
     ).toBeCloseTo(0.7);
   });
 
-  it('uses the target model rules when the model name is changed', async () => {
-    mocks.prices['z-target'] = {
-      ...tieredPrice(),
-      contextTiers: [{ ...tieredPrice().contextTiers![0], thresholdTokens: 500_000 }],
-      serviceTiers: [{ ...tieredPrice().serviceTiers![0], completion: 12 }],
-    };
-    await editFirstModel();
-    await changeField('usage_stats.model_name', ' z-target ');
-    const saved = await save();
-    expect(saved['z-target'].contextTiers).toEqual(mocks.prices['z-target'].contextTiers);
-    expect(saved['z-target'].serviceTiers).toEqual(mocks.prices['z-target'].serviceTiers);
-    expect(saved['tiered-model']).toEqual(mocks.prices['tiered-model']);
-  });
-
-  it('does not copy the original model rules into a new model', async () => {
-    await editFirstModel();
-    await changeField('usage_stats.model_name', 'new-model');
-    const saved = await save();
-    expect(saved['new-model'].contextTiers).toEqual([]);
-    expect(saved['new-model'].serviceTiers).toEqual([]);
-    expect(saved['tiered-model']).toEqual(mocks.prices['tiered-model']);
-  });
-
-  it('preserves current rules when prices refresh while the editor is open', async () => {
-    await editFirstModel();
+  it('adds, edits, validates, and removes context and service-tier pricing rules', async () => {
     mocks.prices = {
-      'tiered-model': {
-        ...tieredPrice(),
-        serviceTiers: [],
-        contextTiers: [{ ...tieredPrice().contextTiers![0], thresholdTokens: 400_000 }],
+      'plain-model': {
+        prompt: 2,
+        completion: 4,
+        cache: 1,
+        source: 'manual',
       },
     };
+    await editFirstModel();
+
+    const clickButtonBySpan = async (label: string) => {
+      const button = renderer.root
+        .findAllByType('button')
+        .find((node) => node.findAllByType('span').some((span) => span.children.includes(label)));
+      expect(button).toBeDefined();
+      await act(async () => {
+        button!.props.onClick();
+      });
+    };
+
+    await clickButtonBySpan('model_prices.add_context_rule');
+    await clickButtonBySpan('model_prices.add_service_rule');
+
+    // Empty rules should be rejected before saving.
     await act(async () => {
-      renderer.update(<ModelPricesPage />);
+      renderer.root
+        .findAllByType('button')
+        .find((button) =>
+          button.findAllByType('span').some((span) => span.children.includes('common.save'))
+        )!
+        .props.onClick();
     });
+    expect(mocks.save).not.toHaveBeenCalled();
+    expect(mocks.notify).toHaveBeenCalledWith('model_prices.rule_error_context_threshold', 'warning');
+
+    // Fill valid context & service rules and save.
+    await changeField('model_prices.threshold_tokens', '128000');
+    const promptInputs = renderer.root
+      .findAllByType(Input)
+      .filter((input) => input.props.label === 'usage_stats.model_price_prompt ($/1M)');
+    await act(async () => {
+      promptInputs[1].props.onChange({ target: { value: '6' } });
+      promptInputs[2].props.onChange({ target: { value: '9' } });
+    });
+    await changeField('model_prices.service_mode', 'FAST');
+    await changeField('model_prices.service_tier', 'Priority');
+
     const saved = await save();
-    expect(saved['tiered-model'].contextTiers).toEqual(mocks.prices['tiered-model'].contextTiers);
-    expect(saved['tiered-model'].serviceTiers).toEqual([]);
+    expect(saved['plain-model'].contextTiers).toEqual([
+      expect.objectContaining({
+        thresholdTokens: 128_000,
+        prompt: 6,
+        promptConfigured: true,
+        completionConfigured: false,
+      }),
+    ]);
+    expect(saved['plain-model'].serviceTiers).toEqual([
+      expect.objectContaining({
+        mode: 'fast',
+        serviceTier: 'priority',
+        prompt: 9,
+        promptConfigured: true,
+      }),
+    ]);
+    expect(mocks.attention.check).toHaveBeenCalledWith({ force: true });
   });
 });
 
@@ -613,7 +696,7 @@ describe('ModelPricesPage price action scope isolation', () => {
     const pendingSave = deferred<undefined>();
     mocks.save.mockReturnValueOnce(pendingSave.promise);
     await act(async () => {
-      renderer.root.findAllByProps({ 'aria-label': 'common.delete' })[0].props.onClick();
+      renderer.root.findByType('table').findAllByProps({ 'aria-label': 'common.delete' })[0].props.onClick();
     });
 
     await switchToScopeB();
@@ -706,7 +789,7 @@ describe('ModelPricesPage price action scope isolation', () => {
     expect(hasDraftEditor()).toBe(true);
     mocks.save.mockRejectedValueOnce(new Error('unexpected failure'));
     await act(async () => {
-      renderer.root.findAllByProps({ 'aria-label': 'common.delete' })[0].props.onClick();
+      renderer.root.findByType('table').findAllByProps({ 'aria-label': 'common.delete' })[0].props.onClick();
       await Promise.resolve();
     });
     expect(mocks.notify).toHaveBeenCalledWith('unexpected failure', 'error');
@@ -768,7 +851,7 @@ describe('ModelPricesPage price action scope isolation', () => {
         button.findAllByType('span').some((span) => span.children.includes('common.save'))
       )!;
     const findDeleteButton = () =>
-      renderer.root.findAllByProps({ 'aria-label': 'common.delete' })[0];
+      renderer.root.findByType('table').findAllByProps({ 'aria-label': 'common.delete' })[0];
 
     await act(async () => {
       findSaveButton().props.onClick();
@@ -892,7 +975,31 @@ describe('ModelPricesPage price action scope isolation', () => {
     expect(toolbarAddBtn().props.disabled).toBe(true);
     expect(rowAddButtons().every((btn) => btn.props.disabled === true)).toBe(true);
     expect(editButtons().every((btn) => btn.props.disabled === true)).toBe(true);
-
+    const cancelBtn = renderer.root.findByProps({ 'aria-label': 'common.cancel' });
+    expect(cancelBtn.props.disabled).toBe(true);
+    const addContextBtn = renderer.root
+      .findAllByType('button')
+      .find((btn) =>
+        btn.findAllByType('span').some((span) => span.children.includes('model_prices.add_context_rule'))
+      )!;
+    const addServiceBtn = renderer.root
+      .findAllByType('button')
+      .find((btn) =>
+        btn.findAllByType('span').some((span) => span.children.includes('model_prices.add_service_rule'))
+      )!;
+    expect(addContextBtn.props.disabled).toBe(true);
+    expect(addServiceBtn.props.disabled).toBe(true);
+    const editorInputs = renderer.root
+      .findAllByType(Input)
+      .filter((input) => input.props.placeholder !== 'model_prices.search_placeholder');
+    expect(editorInputs.length).toBeGreaterThan(0);
+    expect(editorInputs.every((input) => input.props.disabled === true)).toBe(true);
+    // Clicking disabled cancel or add-rule while save is in flight must be ignored.
+    await act(async () => {
+      cancelBtn.props.onClick();
+      addContextBtn.props.onClick();
+    });
+    expect(hasDraftEditor()).toBe(true);
     await act(async () => {
       pendingSave.resolve(undefined);
       await Promise.resolve();
@@ -1163,5 +1270,134 @@ describe('ModelPricesPage price action scope isolation', () => {
       searchInput?.props.onChange({ target: { value: 'model-0' } });
     });
     expect(renderer.root.findByType(PaginationFooter).props.currentPage).toBe(1);
+  });
+});
+
+describe('ModelPricesPage runtime discovery and attention integration', () => {
+  it('surfaces runtime models with zero usage history, respects ?filter=missing initially, and lets users switch tabs freely', async () => {
+    mocks.prices = { 'saved-model': tieredPrice() };
+    mocks.searchParams = new URLSearchParams('filter=missing');
+    mocks.attention.runtimeModels = ['runtime-new-model', 'saved-model'];
+    mocks.attention.unpricedModels = ['runtime-new-model'];
+    mocks.attention.pendingModels = ['runtime-new-model'];
+    mocks.attention.pendingCount = 1;
+    mocks.attention.hasAttention = true;
+
+    await act(async () => {
+      renderer = create(<ModelPricesPage />);
+    });
+
+    const tabs = renderer.root.findByType(SegmentedTabs);
+    expect(tabs.props.activeTab).toBe('missing');
+
+    // Runtime-only model appears under missing filter with pending badge and sync badge.
+    expect(
+      renderer.root.findAllByProps({ 'data-testid': 'pending-badge-runtime-new-model' })
+    ).toHaveLength(1);
+    expect(
+      renderer.root.findByProps({ 'data-testid': 'sync-pending-badge' }).children
+    ).toContain('1');
+
+    // Clicking another tab must NOT snap back to 'missing'.
+    await act(async () => {
+      tabs.props.onChange('all');
+    });
+    expect(renderer.root.findByType(SegmentedTabs).props.activeTab).toBe('all');
+    expect(JSON.stringify(renderer.toJSON())).toContain('saved-model');
+    expect(JSON.stringify(renderer.toJSON())).toContain('runtime-new-model');
+  });
+
+  it('syncs with includeRuntimeModels even when syncModels is empty and handles 4-state feedback', async () => {
+    mocks.prices = {};
+    mocks.sync.mockResolvedValueOnce({
+      imported: 2,
+      skipped: 0,
+      prices: {},
+      runtimeModelCount: 2,
+    });
+
+    await act(async () => {
+      renderer = create(<ModelPricesPage />);
+    });
+
+    await act(async () => {
+      renderer.root.findByProps({ 'data-testid': 'sync-prices-button' }).props.onClick();
+    });
+
+    expect(mocks.sync).toHaveBeenCalledWith([], { includeRuntimeModels: true });
+    expect(mocks.notify).toHaveBeenCalledWith('model_prices.sync_success_detail', 'success');
+  });
+
+  it('acknowledges all pending models on discovery success, only intersection on fallback (Case B), and none on empty failure (Case C)', async () => {
+    mocks.prices = { 'known-model-A': tieredPrice() };
+    mocks.attention.runtimeModels = [];
+    mocks.attention.pendingModels = ['known-model-A', 'runtime-only-model-B'];
+    mocks.attention.pendingCount = 2;
+    mocks.attention.hasAttention = true;
+    mocks.attention.capturePendingSnapshot = vi.fn(() => ({
+      scope: 'scope-a',
+      models: ['known-model-A', 'runtime-only-model-B'],
+    }));
+
+    await act(async () => {
+      renderer = create(<ModelPricesPage />);
+    });
+
+    // Case B: runtime discovery failed, fallback synced known-model-A only.
+    mocks.sync.mockResolvedValueOnce({
+      imported: 1,
+      skipped: 0,
+      prices: mocks.prices,
+      runtimeModelDiscoveryError: 'cpa unreachable',
+    });
+    await act(async () => {
+      renderer.root.findByProps({ 'data-testid': 'sync-prices-button' }).props.onClick();
+    });
+    expect(mocks.attention.acknowledgeSnapshot).toHaveBeenCalledWith({
+      scope: 'scope-a',
+      models: ['known-model-A'],
+    });
+    expect(mocks.notify).toHaveBeenCalledWith(
+      'model_prices.sync_runtime_discovery_failed_fallback model_prices.sync_success_detail',
+      'warning'
+    );
+
+    // Case A: runtime discovery succeeded -> acknowledge entire snapshot.
+    mocks.attention.acknowledgeSnapshot.mockClear();
+    mocks.sync.mockResolvedValueOnce({
+      imported: 2,
+      skipped: 0,
+      prices: mocks.prices,
+      runtimeModelCount: 2,
+    });
+    await act(async () => {
+      renderer.root.findByProps({ 'data-testid': 'sync-prices-button' }).props.onClick();
+    });
+    expect(mocks.attention.acknowledgeSnapshot).toHaveBeenCalledWith({
+      scope: 'scope-a',
+      models: ['known-model-A', 'runtime-only-model-B'],
+    });
+
+    // Case C: runtime discovery failed with empty syncModels -> never acknowledge.
+    mocks.attention.acknowledgeSnapshot.mockClear();
+    mocks.prices = {};
+    await act(async () => {
+      renderer.update(<ModelPricesPage />);
+    });
+    mocks.sync.mockResolvedValueOnce({
+      imported: 0,
+      skipped: 0,
+      prices: {},
+      runtimeModelCount: 0,
+      runtimeModelDiscoveryError: 'cpa offline',
+    });
+    await act(async () => {
+      renderer.root.findByProps({ 'data-testid': 'sync-prices-button' }).props.onClick();
+    });
+    expect(mocks.attention.acknowledgeSnapshot).not.toHaveBeenCalled();
+    expect(mocks.notify).toHaveBeenCalledWith(
+      'model_prices.sync_runtime_discovery_failed_empty',
+      'warning'
+    );
   });
 });

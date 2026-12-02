@@ -27,6 +27,7 @@ import {
   type AccountActionStatus,
 } from '@/services/api/usageService';
 import { useAuthStore, useNotificationStore } from '@/stores';
+import { copyToClipboard } from '@/utils/clipboard';
 import { formatDateTime, maskSensitiveText } from '@/utils/format';
 import styles from './AccountActionCandidatesPage.module.scss';
 
@@ -354,15 +355,15 @@ function AccountActionCandidatesPageContent() {
 
   const handleCopyEvidence = useCallback(async () => {
     if (!evidenceText) return;
-    try {
-      await navigator.clipboard?.writeText(evidenceText);
+    const copied = await copyToClipboard(evidenceText);
+    if (copied) {
       showNotification(
         t('account_actions.evidence_copied', { defaultValue: 'Evidence copied' }),
         'success'
       );
-    } catch {
-      // Clipboard API unavailable in restricted contexts
+      return;
     }
+    showNotification(t('notification.copy_failed', { defaultValue: 'Copy failed' }), 'error');
   }, [evidenceText, showNotification, t]);
 
   const searchPlaceholder = t('account_actions.search_placeholder', {
