@@ -942,5 +942,121 @@
       }
     },
     "digest": "sha256:4d52c12aa504ac520c7f8ed31741d6afbbd995232bc6c11e3a93fe059ca90a51"
+  },
+  "v2.0.0-beta.2": {
+    "info": {
+      "schema_version": 2,
+      "release": {
+        "version": "v2.0.0-beta.2",
+        "stage": "beta",
+        "source_commit": "bb85090e14b8903f27cf809e8d15bf7f65e5e895"
+      },
+      "content": {
+        "summary": {
+          "zh": "CPAMP v2.0.0-beta.2 修复首个公测版在真机与 NAS 实测中暴露的高频问题：恢复模型价格页的运行时模型发现、一键同步、特价规则编辑与跨页缺价提醒；修复 NAS / BusyBox 环境运行宿主机存储与升级脚本报错；统一局域网 HTTP 环境剪贴板复制回退；并在 SIWC 绑定弹窗显示后端具体失败原因。支持从 v2.0.0-beta.1 在后台直接一键签名自更新。",
+          "en": "CPAMP v2.0.0-beta.2 addresses real-world NAS and LAN issues reported on beta.1: restores runtime model discovery, one-click sync, special pricing rule editing, and cross-page missing-price alerts; fixes POSIX/BusyBox shell compatibility in host storage and 1.x upgrade scripts; adds a unified clipboard fallback for non-HTTPS LAN access; and surfaces backend error details in the SIWC bind dialog. Supports direct signed in-app self-update from v2.0.0-beta.1.",
+          "ja": "CPAMP v2.0.0-beta.2 では beta.1 の実機・NAS 検証で見つかった課題を修正しました。モデル料金ページの実行時モデル自動検出・ワンクリック同期・特別料金ルール編集・ページ横断の未設定アラートを復元し、NAS／BusyBox 環境での補助スクリプト互換性を修正、LAN 上の非 HTTPS アクセス向けクリップボードコピーフォールバックを統一し、SIWC 連携ダイアログにバックエンドの詳細エラーを表示します。v2.0.0-beta.1 から管理画面の署名付きセルフアップデートで直接更新できます。"
+        },
+        "notes": {
+          "zh": "https://github.com/cpamp-hq/cpamp/blob/v2.0.0-beta.2/docs/release-notes/v2.0.0-beta.2-zh.md",
+          "en": "https://github.com/cpamp-hq/cpamp/blob/v2.0.0-beta.2/docs/release-notes/v2.0.0-beta.2-en.md",
+          "ja": "https://github.com/cpamp-hq/cpamp/blob/v2.0.0-beta.2/docs/release-notes/v2.0.0-beta.2-ja.md"
+        }
+      },
+      "update": {
+        "breaking": false,
+        "migration_required": false,
+        "minimum_direct_upgrade_version": "v2.0.0-beta.1",
+        "upgrade_guide_url": "https://cpamp-docs.seakee.dev/next/"
+      },
+      "distribution": {
+        "docker": {
+          "version_tag": "2.0.0-beta.2",
+          "images": [
+            {
+              "role": "slim",
+              "name": "seakee/cpamp",
+              "tag": "2.0.0-beta.2",
+              "digest": "sha256:40d67c159853a921525eced06449684ee27bb1b692c4aad8ce3ae0a8adc14306",
+              "platforms": [
+                "linux/amd64"
+              ]
+            },
+            {
+              "role": "full",
+              "name": "seakee/cpamp",
+              "tag": "2.0.0-beta.2-full",
+              "digest": "sha256:3373ed00f63a800b77e0ab53c33f4a14b9b806bdc510685e73275dbaec833b35",
+              "platforms": [
+                "linux/amd64"
+              ]
+            },
+            {
+              "role": "slim",
+              "name": "ghcr.io/cpamp-hq/cpamp",
+              "tag": "2.0.0-beta.2",
+              "digest": "sha256:40d67c159853a921525eced06449684ee27bb1b692c4aad8ce3ae0a8adc14306",
+              "platforms": [
+                "linux/amd64"
+              ]
+            },
+            {
+              "role": "full",
+              "name": "ghcr.io/cpamp-hq/cpamp",
+              "tag": "2.0.0-beta.2-full",
+              "digest": "sha256:3373ed00f63a800b77e0ab53c33f4a14b9b806bdc510685e73275dbaec833b35",
+              "platforms": [
+                "linux/amd64"
+              ]
+            }
+          ]
+        },
+        "native": {
+          "assets": [
+            "cpamp-native-v2_v2.0.0-beta.2_linux_amd64.tar.gz"
+          ]
+        },
+        "compose": {
+          "filename": "docker-compose.v2-embedded.yml",
+          "sha256": "sha256:a9996b8a1a7b10d5e7d6a88867c836d8ea0e69b98d3e21d1ac4be28567b7dec0"
+        },
+        "slot": {
+          "assets": [
+            {
+              "name": "cpamp-slot_v2.0.0-beta.2_linux_amd64.tar.gz",
+              "platform": "linux/amd64",
+              "sha256": "sha256:ce7dffa50fb3a353155c5cf45201a16823a1aec953074a72ba26dce855a8a457",
+              "size": 27898078,
+              "min_base_epoch": 1,
+              "schema_generation": 1
+            }
+          ]
+        }
+      },
+      "compatibility": {
+        "minimum_cpa_version": "v8.0.55"
+      },
+      "supported_modes": [
+        "docker",
+        "native",
+        "panel-only"
+      ],
+      "supported_platforms": {
+        "docker": [
+          "linux/amd64"
+        ],
+        "native": [
+          "linux/amd64"
+        ]
+      },
+      "pairing": {
+        "filename": "embedded-release-pairing.json",
+        "source_commit": "bb85090e14b8903f27cf809e8d15bf7f65e5e895",
+        "fullweb_manifest_sha256": "sha256:139709e106a4530cdda5a65e8554cfb0faac3a06184e50e3a2fafad1dc160eb0",
+        "api_contract_sha256": "sha256:3c58e25f608451675f2ab7c68f5dcfcc410680e0d4fcf355de9352d442cbd8d5",
+        "compose_sha256": "sha256:a9996b8a1a7b10d5e7d6a88867c836d8ea0e69b98d3e21d1ac4be28567b7dec0"
+      }
+    },
+    "digest": "sha256:b5f235534fade27f79f30fd514cb334cc36ea327221b50e9ffe7fafb401617c2"
   }
 }
