@@ -33,6 +33,7 @@ import {
 } from '../bin/release/update-contract.mjs';
 import {
   parseReleaseTag,
+  releaseTagFromPath,
   validateChangedReleaseContent,
   validateReleaseContent,
   validateReleaseNotes,
@@ -343,14 +344,30 @@ describe('v2 beta release content continuity', () => {
   const v2Tag = 'v2.0.0-beta.1';
   it('validates the Beta release copy in both dry-run and real-publish modes with strict boolean gates', () => {
     expect(validateReleaseContent({ tag: v2Tag, dryRun: true, allowV2Beta: true })).toMatchObject({
-      paths: { telegram: `docs/release-posts/${v2Tag}-telegram.html` },
+      paths: {
+        japanese: `docs/release-notes/${v2Tag}-ja.md`,
+        telegram: `docs/release-posts/${v2Tag}-telegram.html`,
+      },
+      notes: {
+        chineseCharacters: expect.any(Number),
+        englishCharacters: expect.any(Number),
+        japaneseCharacters: expect.any(Number),
+      },
     });
     expect(validateReleaseContent({ tag: v2Tag, dryRun: false, allowV2Beta: true })).toMatchObject({
-      paths: { telegram: `docs/release-posts/${v2Tag}-telegram.html` },
+      paths: {
+        japanese: `docs/release-notes/${v2Tag}-ja.md`,
+        telegram: `docs/release-posts/${v2Tag}-telegram.html`,
+      },
     });
     // The first Beta must direct 1.x users to the Next migration docs, not an in-place 1.x update.
     const notes = readFileSync(new URL(`../docs/release-notes/${v2Tag}-zh.md`, import.meta.url), 'utf8');
     const metadata = JSON.parse(notes.match(/<!-- cpamp-update\n([\s\S]*?)-->/)[1]);
+    expect(metadata.summary).toMatchObject({
+      zh: expect.any(String),
+      en: expect.any(String),
+      ja: expect.any(String),
+    });
     expect(metadata.update).toMatchObject({
       breaking: true,
       migration_required: true,
@@ -393,7 +410,7 @@ describe('v2 beta release content continuity', () => {
     };
     expect(validateReleaseTopology({ tag: v2Tag, sha, v2Ref: 'origin/v2', dryRun: true, allowV2Beta: true, git }))
       .toMatchObject({ candidateSha: sha, sourceRef: 'origin/v2', sourceSha: sha, dryRun: true });
-    expect(calls.filter((args) => args[0] === 'show')).toHaveLength(3);
+    expect(calls.filter((args) => args[0] === 'show')).toHaveLength(4);
 
     // Non-dry-run v2 Beta binds refs/tags/<tag> === candidateSha === origin/v2 (even when v2Ref is omitted).
     expect(validateReleaseTopology({ tag: v2Tag, sha, dryRun: false, allowV2Beta: true, git }))
@@ -425,9 +442,21 @@ describe('v2 beta release content continuity', () => {
   });
 
   it('validates newly added Beta content through the same changed-content PR gate', () => {
-    const changedFiles = [`docs/release-notes/${v2Tag}-zh.md`, `docs/release-notes/${v2Tag}-en.md`, `docs/release-posts/${v2Tag}-telegram.html`];
+    const changedFiles = [
+      `docs/release-notes/${v2Tag}-zh.md`,
+      `docs/release-notes/${v2Tag}-en.md`,
+      `docs/release-notes/${v2Tag}-ja.md`,
+      `docs/release-posts/${v2Tag}-telegram.html`,
+    ];
     expect(() => validateChangedReleaseContent({ changedFiles })).toThrow(/fail-closed/);
     expect(validateChangedReleaseContent({ changedFiles, dryRun: true, allowV2Beta: true }).tags).toEqual([v2Tag]);
+    expect(
+      validateChangedReleaseContent({
+        changedFiles: [`docs/release-notes/${v2Tag}-ja.md`],
+        dryRun: true,
+        allowV2Beta: true,
+      }).tags
+    ).toEqual([v2Tag]);
     const original = readFileSync(new URL(`../docs/release-notes/${v2Tag}-zh.md`, import.meta.url), 'utf8');
     const baseMetadata = JSON.parse(/<!-- cpamp-update\s*([\s\S]*?)-->/.exec(original)[1]);
 
@@ -454,7 +483,10 @@ describe('v2 beta release content continuity', () => {
     ).not.toThrow();
 
     for (const [field, value] of [
-      ['summary', { zh: '', en: 'Beta' }],
+      ['summary', { zh: '', en: 'Beta', ja: 'ベータ' }],
+      ['summary', { zh: 'Beta', en: 'Beta' }],
+      ['summary', { zh: 'Beta', en: 'Beta', ja: '   ' }],
+      ['summary', { zh: 'Beta', en: 'Beta', ja: 'あ'.repeat(1366) }],
       [
         'update',
         {
@@ -521,26 +553,185 @@ describe('v2 beta release content continuity', () => {
     ).toThrow();
   });
 
+  it('recognizes -ja.md paths and enforces trilingual links and feedback channels for v2 while keeping 1.x backward-compatible', () => {
+    expect(releaseTagFromPath('docs/release-notes/v2.0.0-beta.1-zh.md')).toBe('v2.0.0-beta.1');
+    expect(releaseTagFromPath('docs/release-notes/v2.0.0-beta.1-en.md')).toBe('v2.0.0-beta.1');
+    expect(releaseTagFromPath('docs/release-notes/v2.0.0-beta.1-ja.md')).toBe('v2.0.0-beta.1');
+    expect(releaseTagFromPath('docs/release-posts/v2.0.0-beta.1-telegram.html')).toBe('v2.0.0-beta.1');
+    expect(releaseTagFromPath('README.md')).toBeNull();
+    expect(() => releaseTagFromPath('docs/release-notes/v2.0.0-beta.1-fr.md')).toThrow(
+      'Unexpected release content path'
+    );
+
+    const tag = 'v2.0.0-beta.2';
+    const issuesUrl = 'https://github.com/cpamp-hq/cpamp/issues';
+    const tgUrl = 'https://t.me/cpa_mp';
+    const qqUrl = 'https://qm.qq.com/q/p75iBd47Xc';
+    const blobLink = (lang) =>
+      `https://github.com/cpamp-hq/cpamp/blob/${tag}/docs/release-notes/${tag}-${lang}.md`;
+    const trilingualMeta = {
+      summary: { zh: '中文摘要', en: 'English summary', ja: '日本語サマリー' },
+      update: {
+        breaking: false,
+        migration_required: false,
+        minimum_direct_upgrade_version: 'v2.0.0-beta.1',
+        upgrade_guide_url: 'https://cpamp-docs.seakee.dev/next/operations/update.html',
+      },
+      compatibility: { minimum_cpa_version: 'v8.0.55' },
+    };
+    const validZh = `# CPAMP ${tag}\n\n> [English ->](${blobLink('en')}) · [日本語 ->](${blobLink('ja')})\n\n<!-- cpamp-update\n${JSON.stringify(trilingualMeta, null, 2)}\n-->\n\n## 反馈与交流\n- [GitHub Issues](${issuesUrl})\n- [Telegram](${tgUrl})\n- [QQ](${qqUrl})\n`;
+    const validEn = `# CPAMP ${tag}\n\n> [中文 ->](${blobLink('zh')}) · [日本語 ->](${blobLink('ja')})\n\n## Feedback\n- [GitHub Issues](${issuesUrl})\n`;
+    const validJa = `# CPAMP ${tag}\n\n> [中文 ->](${blobLink('zh')}) · [English ->](${blobLink('en')})\n\n## フィードバック\n- [GitHub Issues](${issuesUrl})\n`;
+    const validTg = `<b>CPAMP ${tag}</b>\n\n• Release update`;
+
+    const runV2Content = (overrides = {}) => {
+      const files = {
+        [`docs/release-notes/${tag}-zh.md`]: validZh,
+        [`docs/release-notes/${tag}-en.md`]: validEn,
+        [`docs/release-notes/${tag}-ja.md`]: validJa,
+        [`docs/release-posts/${tag}-telegram.html`]: validTg,
+        ...overrides,
+      };
+      const resolveKey = (filePath) =>
+        Object.keys(files).find(
+          (rel) => files[rel] !== undefined && (filePath === rel || filePath.endsWith(`/${rel}`))
+        );
+      return validateReleaseContent({
+        tag,
+        dryRun: true,
+        allowV2Beta: true,
+        fileExists: (filePath) => Boolean(resolveKey(filePath)),
+        readFile: (filePath) => files[resolveKey(filePath)],
+      });
+    };
+
+    expect(runV2Content()).toMatchObject({
+      paths: {
+        chinese: `docs/release-notes/${tag}-zh.md`,
+        english: `docs/release-notes/${tag}-en.md`,
+        japanese: `docs/release-notes/${tag}-ja.md`,
+        telegram: `docs/release-posts/${tag}-telegram.html`,
+      },
+      notes: {
+        chineseCharacters: expect.any(Number),
+        englishCharacters: expect.any(Number),
+        japaneseCharacters: expect.any(Number),
+      },
+    });
+
+    // Missing -ja.md fails v2 validation.
+    expect(() => runV2Content({ [`docs/release-notes/${tag}-ja.md`]: undefined })).toThrow(
+      `Missing required release files: docs/release-notes/${tag}-ja.md`
+    );
+    // Empty -ja.md fails.
+    expect(() => runV2Content({ [`docs/release-notes/${tag}-ja.md`]: '   \n' })).toThrow(
+      'Japanese release notes are empty'
+    );
+    // 3-way reciprocal link failures.
+    expect(() =>
+      runV2Content({ [`docs/release-notes/${tag}-zh.md`]: validZh.replace(blobLink('ja'), '') })
+    ).toThrow(`Chinese release notes must link to ${blobLink('ja')}`);
+    expect(() =>
+      runV2Content({ [`docs/release-notes/${tag}-en.md`]: validEn.replace(blobLink('ja'), '') })
+    ).toThrow(`English release notes must link to ${blobLink('ja')}`);
+    expect(() =>
+      runV2Content({ [`docs/release-notes/${tag}-ja.md`]: validJa.replace(blobLink('zh'), '') })
+    ).toThrow(`Japanese release notes must link to ${blobLink('zh')}`);
+    expect(() =>
+      runV2Content({ [`docs/release-notes/${tag}-ja.md`]: validJa.replace(blobLink('en'), '') })
+    ).toThrow(`Japanese release notes must link to ${blobLink('en')}`);
+    expect(() =>
+      runV2Content({
+        [`docs/release-notes/${tag}-ja.md`]: `${validJa}\n[bad](./docs/release-notes/${tag}-zh.md)\n`,
+      })
+    ).toThrow('tag-pinned GitHub blob URLs');
+
+    // Missing summary.ja fails v2 metadata validation.
+    const noJaMeta = structuredClone(trilingualMeta);
+    delete noJaMeta.summary.ja;
+    expect(() =>
+      runV2Content({
+        [`docs/release-notes/${tag}-zh.md`]: validZh.replace(
+          /<!-- cpamp-update[\s\S]*?-->/,
+          `<!-- cpamp-update\n${JSON.stringify(noJaMeta, null, 2)}\n-->`
+        ),
+      })
+    ).toThrow('Invalid v2 release content');
+
+    // Feedback channel requirements: zh requires Issues + TG + QQ; en/ja require Issues and forbid TG/QQ.
+    expect(() =>
+      runV2Content({ [`docs/release-notes/${tag}-zh.md`]: validZh.replace(issuesUrl, '') })
+    ).toThrow('Chinese release notes must include GitHub Issues');
+    expect(() =>
+      runV2Content({ [`docs/release-notes/${tag}-zh.md`]: validZh.replace(tgUrl, '') })
+    ).toThrow('Chinese release notes must include Telegram group');
+    expect(() =>
+      runV2Content({ [`docs/release-notes/${tag}-zh.md`]: validZh.replace(qqUrl, '') })
+    ).toThrow('Chinese release notes must include QQ group');
+    expect(() =>
+      runV2Content({ [`docs/release-notes/${tag}-en.md`]: validEn.replace(issuesUrl, '') })
+    ).toThrow('English release notes must include GitHub Issues');
+    expect(() =>
+      runV2Content({ [`docs/release-notes/${tag}-ja.md`]: validJa.replace(issuesUrl, '') })
+    ).toThrow('Japanese release notes must include GitHub Issues');
+    expect(() =>
+      runV2Content({ [`docs/release-notes/${tag}-en.md`]: `${validEn}\n- ${tgUrl}\n` })
+    ).toThrow('English release notes must not include Chinese-only Telegram or QQ group links');
+    expect(() =>
+      runV2Content({ [`docs/release-notes/${tag}-en.md`]: `${validEn}\n- ${qqUrl}\n` })
+    ).toThrow('English release notes must not include Chinese-only Telegram or QQ group links');
+    expect(() =>
+      runV2Content({ [`docs/release-notes/${tag}-ja.md`]: `${validJa}\n- ${tgUrl}\n` })
+    ).toThrow('Japanese release notes must not include Chinese-only Telegram or QQ group links');
+    expect(() =>
+      runV2Content({ [`docs/release-notes/${tag}-ja.md`]: `${validJa}\n- ${qqUrl}\n` })
+    ).toThrow('Japanese release notes must not include Chinese-only Telegram or QQ group links');
+
+    // 1.x optional -ja.md support: validated when present without requiring v2 feedback channels.
+    const v1Tag = 'v1.17.2';
+    const v1Blob = (lang) =>
+      `https://github.com/cpamp-hq/cpamp/blob/${v1Tag}/docs/release-notes/${v1Tag}-${lang}.md`;
+    const v1Meta = {
+      summary: { zh: '1.x 更新', en: '1.x update' },
+      update: {
+        breaking: false,
+        migration_required: false,
+        minimum_direct_upgrade_version: null,
+        upgrade_guide_url: `https://github.com/seakee/CPA-Manager-Plus/releases/tag/${v1Tag}`,
+      },
+      compatibility: { minimum_cpa_version: null },
+    };
+    const v1Files = {
+      [`docs/release-notes/${v1Tag}-zh.md`]: `# CPAMP ${v1Tag}\n${v1Blob('en')}\n${v1Blob('ja')}\n<!-- cpamp-update\n${JSON.stringify(v1Meta)}\n-->\n`,
+      [`docs/release-notes/${v1Tag}-en.md`]: `# CPAMP ${v1Tag}\n${v1Blob('zh')}\n${v1Blob('ja')}\n`,
+      [`docs/release-notes/${v1Tag}-ja.md`]: `# CPAMP ${v1Tag}\n${v1Blob('zh')}\n${v1Blob('en')}\n`,
+      [`docs/release-posts/${v1Tag}-telegram.html`]: `<b>${v1Tag}</b>`,
+    };
+    const resolveV1 = (filePath) =>
+      Object.keys(v1Files).find((rel) => filePath === rel || filePath.endsWith(`/${rel}`));
+    expect(
+      validateReleaseContent({
+        tag: v1Tag,
+        fileExists: (filePath) => Boolean(resolveV1(filePath)),
+        readFile: (filePath) => v1Files[resolveV1(filePath)],
+      })
+    ).toMatchObject({
+      paths: { japanese: `docs/release-notes/${v1Tag}-ja.md` },
+      notes: { japaneseCharacters: expect.any(Number) },
+    });
+  });
+
   it('validates v2.0.0-beta.2 release notes, changed-content gate, and topology continuity', () => {
     const beta2Tag = 'v2.0.0-beta.2';
     expect(parseReleaseTag(beta2Tag)).toEqual({ tag: beta2Tag, prerelease: true });
     const sha = 'b'.repeat(40);
-    const beta1Chinese = readFileSync(
-      new URL('../docs/release-notes/v2.0.0-beta.1-zh.md', import.meta.url),
-      'utf8'
-    );
-    const beta1English = readFileSync(
-      new URL('../docs/release-notes/v2.0.0-beta.1-en.md', import.meta.url),
-      'utf8'
-    );
-    const beta1Telegram = readFileSync(
-      new URL('../docs/release-posts/v2.0.0-beta.1-telegram.html', import.meta.url),
-      'utf8'
-    );
+    const beta2Blob = (lang) =>
+      `https://github.com/cpamp-hq/cpamp/blob/${beta2Tag}/docs/release-notes/${beta2Tag}-${lang}.md`;
     const beta2Metadata = {
       summary: {
         zh: 'v2.0.0-beta.2：离线 Ed25519 签名槽位自更新引擎。',
         en: 'v2.0.0-beta.2: offline Ed25519 signed-slot self-update engine.',
+        ja: 'v2.0.0-beta.2：オフライン Ed25519 署名スロット自己更新エンジン。',
       },
       update: {
         breaking: false,
@@ -550,14 +741,38 @@ describe('v2 beta release content continuity', () => {
       },
       compatibility: { minimum_cpa_version: 'v8.0.55' },
     };
-    const beta2Chinese = beta1Chinese
-      .replaceAll('v2.0.0-beta.1', beta2Tag)
-      .replace(/<!-- cpamp-update[\s\S]*?-->/, `<!-- cpamp-update\n${JSON.stringify(beta2Metadata)}\n-->`);
-    const beta2English = beta1English.replaceAll('v2.0.0-beta.1', beta2Tag);
-    const beta2Telegram = beta1Telegram.replaceAll('v2.0.0-beta.1', beta2Tag);
+    const beta2Chinese = `# CPAMP ${beta2Tag}
+
+> [English ->](${beta2Blob('en')}) · [日本語 ->](${beta2Blob('ja')})
+
+<!-- cpamp-update
+${JSON.stringify(beta2Metadata, null, 2)}
+-->
+
+## 反馈与交流
+- https://github.com/cpamp-hq/cpamp/issues
+- https://t.me/cpa_mp
+- https://qm.qq.com/q/p75iBd47Xc
+`;
+    const beta2English = `# CPAMP ${beta2Tag}
+
+> [中文 ->](${beta2Blob('zh')}) · [日本語 ->](${beta2Blob('ja')})
+
+## Feedback
+- https://github.com/cpamp-hq/cpamp/issues
+`;
+    const beta2Japanese = `# CPAMP ${beta2Tag}
+
+> [中文 ->](${beta2Blob('zh')}) · [English ->](${beta2Blob('en')})
+
+## フィードバック
+- https://github.com/cpamp-hq/cpamp/issues
+`;
+    const beta2Telegram = `<b>CPAMP ${beta2Tag}</b>\n\n• Offline Ed25519 signed-slot self-update engine.`;
     const files = {
       [`docs/release-notes/${beta2Tag}-zh.md`]: beta2Chinese,
       [`docs/release-notes/${beta2Tag}-en.md`]: beta2English,
+      [`docs/release-notes/${beta2Tag}-ja.md`]: beta2Japanese,
       [`docs/release-posts/${beta2Tag}-telegram.html`]: beta2Telegram,
     };
     const resolveFixtureKey = (filePath) =>
@@ -571,10 +786,27 @@ describe('v2 beta release content continuity', () => {
 
     expect(
       validateReleaseContent({ tag: beta2Tag, dryRun: true, allowV2Beta: true, readFile, fileExists })
-    ).toMatchObject({ paths: { telegram: `docs/release-posts/${beta2Tag}-telegram.html` } });
+    ).toMatchObject({
+      paths: {
+        japanese: `docs/release-notes/${beta2Tag}-ja.md`,
+        telegram: `docs/release-posts/${beta2Tag}-telegram.html`,
+      },
+      notes: {
+        japaneseCharacters: expect.any(Number),
+      },
+    });
     expect(
       validateChangedReleaseContent({
         changedFiles: Object.keys(files),
+        dryRun: true,
+        allowV2Beta: true,
+        readFile,
+        fileExists,
+      }).tags
+    ).toEqual([beta2Tag]);
+    expect(
+      validateChangedReleaseContent({
+        changedFiles: [`docs/release-notes/${beta2Tag}-ja.md`],
         dryRun: true,
         allowV2Beta: true,
         readFile,
@@ -600,6 +832,8 @@ describe('v2 beta release content continuity', () => {
         tag: beta2Tag,
         chinese: beta2Chinese,
         english: beta2English.replaceAll(beta2Tag, 'v2.0.0-beta.1'),
+        japanese: beta2Japanese,
+        enforceFeedbackChannels: true,
       })
     ).toThrow();
   });
@@ -779,7 +1013,7 @@ describe('v2 slot archive verification in verify-published-release', () => {
       ],
     };
     const notes = `<!-- cpamp-update\n${JSON.stringify({
-      summary: { zh: 'Beta 2', en: 'Beta 2' },
+      summary: { zh: 'Beta 2', en: 'Beta 2', ja: 'Beta 2' },
       update: {
         breaking: false,
         migration_required: false,
@@ -977,7 +1211,7 @@ describe('v2 slot archive verification in verify-published-release', () => {
     writeFileSync(
       path.join(genWorkDir, 'docs', 'release-notes', `${tag}-zh.md`),
       `<!-- cpamp-update\n${JSON.stringify({
-        summary: { zh: 'Beta 2', en: 'Beta 2' },
+        summary: { zh: 'Beta 2', en: 'Beta 2', ja: 'Beta 2' },
         update: {
           breaking: false,
           migration_required: false,

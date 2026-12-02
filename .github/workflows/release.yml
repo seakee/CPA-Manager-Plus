@@ -665,7 +665,6 @@ jobs:
       packages: write
     outputs:
       dockerhub_enabled: ${{ steps.docker_targets.outputs.dockerhub_enabled }}
-      dockerhub_image: ${{ steps.docker_targets.outputs.dockerhub_image }}
     env:
       RELEASE_TAG: ${{ needs.preflight.outputs.release_tag }}
       VERSION_TAG: ${{ needs.preflight.outputs.version_tag }}
@@ -718,7 +717,6 @@ jobs:
             echo "images<<EOF"
             echo "${images}"
             echo "EOF"
-            echo "dockerhub_image=${dockerhub_image}"
             echo "dockerhub_enabled=${dockerhub_enabled}"
           } >> "${GITHUB_OUTPUT}"
 
@@ -857,7 +855,7 @@ jobs:
         with:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
-          repository: ${{ needs.build_and_push_docker.outputs.dockerhub_image }}
+          repository: ${{ secrets.DOCKERHUB_USERNAME }}/${{ needs.preflight.outputs.release_major == '2' && 'cpamp' || 'cpa-manager-plus' }}
           short-description: CPAMP with Dockerized Manager Server
           readme-filepath: ./README.md
 

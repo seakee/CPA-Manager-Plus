@@ -76,7 +76,7 @@ Commands / evidence:
 
 User documentation lives in [cpamp-hq/docs](https://github.com/cpamp-hq/docs) (1.x on `main`, v2 on `next`); this repository no longer builds a docs site.
 
-- [ ] README / README_CN updated for user-visible capabilities
+- [ ] README / README_CN / README_JA updated for user-visible capabilities
 - [ ] Linked the `cpamp-hq/docs` PR (1.x → `main`, v2 → `next`), or state why it is not needed
 - [ ] Release notes needed
 - [ ] Not needed — explanation included below

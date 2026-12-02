@@ -91,17 +91,44 @@ requiring unrelated local changes to be stashed or cleaned.
 docs/release-notes/<tag>-<lang>.md
 ```
 
-- `<tag>` keeps the `v` prefix, for example `v1.0.2` or `v1.1.0-beta.1`.
-- `<lang>` is `zh` for the authored Chinese source or `en` for the English
-  mirror translation. The release validator requires both exact filenames;
-  historical `zh-CN` files are not used as a publishing fallback.
+- `<tag>` keeps the `v` prefix, for example `v1.0.2` or `v2.0.0-beta.1`.
+- `<lang>` is `zh` for the authored Chinese source, `en` for the English mirror
+  translation, or `ja` for the Japanese mirror translation.
+- For `1.x` releases, the validator requires exact `-zh.md` and `-en.md`
+  filenames (plus optional `-ja.md`, which is validated for 3-way reciprocal
+  links when present).
+- For `v2+` releases, Japanese (`-ja.md`) is a first-class required release
+  note alongside `-zh.md` and `-en.md`, making **four** versioned release files
+  per tag together with `docs/release-posts/<tag>-telegram.html`.
+- Historical `zh-CN` files are not used as a publishing fallback.
+- Every language note must link to the other language notes for the same tag
+  using exact tag-pinned GitHub blob URLs
+  (`https://github.com/cpamp-hq/cpamp/blob/<tag>/docs/release-notes/<tag>-<lang>.md`);
+  relative `./` links are rejected. For `v2+`, this forms a strict 3-way
+  reciprocal link set (`zh -> en, ja`, `en -> zh, ja`, `ja -> zh, en`).
 
 Examples:
 
 ```text
 docs/release-notes/v1.0.2-zh.md
 docs/release-notes/v1.0.2-en.md
+
+docs/release-notes/v2.0.0-beta.1-zh.md
+docs/release-notes/v2.0.0-beta.1-en.md
+docs/release-notes/v2.0.0-beta.1-ja.md
 ```
+
+### Feedback Channels
+
+All `v2+` release notes must include a feedback section following language-scoped
+channel rules enforced by `validate-release.mjs`:
+
+- **Non-Chinese notes (`en`, `ja`)**: direct users to GitHub Issues
+  (`https://github.com/cpamp-hq/cpamp/issues`) and **must not** include the
+  Chinese-only Telegram or QQ group links.
+- **Chinese notes (`zh`)**: direct users to GitHub Issues
+  (`https://github.com/cpamp-hq/cpamp/issues`), the Telegram group
+  (`https://t.me/cpa_mp`), and the QQ group (`https://qm.qq.com/q/p75iBd47Xc`).
 
 ### Release Metadata Block (`cpamp-update`)
 
@@ -109,7 +136,7 @@ Every new release's Chinese notes file (`docs/release-notes/<tag>-zh.md`) must c
 
 This metadata serves as the reviewed input within the Release PR. PR validation CI validates it, and the release workflow reuses this exact block to generate the immutable `release-info.json` asset. No second metadata source is maintained.
 
-Minimal template:
+Minimal 1.x schema-1 template:
 
 ```html
 <!-- cpamp-update
@@ -131,16 +158,40 @@ Minimal template:
 -->
 ```
 
+Minimal v2+ schema-2 template:
+
+```html
+<!-- cpamp-update
+{
+  "summary": {
+    "zh": "更新说明",
+    "en": "Release update",
+    "ja": "リリース概要"
+  },
+  "update": {
+    "breaking": true,
+    "migration_required": true,
+    "minimum_direct_upgrade_version": null,
+    "upgrade_guide_url": "https://cpamp-docs.seakee.dev/next/"
+  },
+  "compatibility": {
+    "minimum_cpa_version": "v8.0.55"
+  }
+}
+-->
+```
+
 Field requirements:
-- `summary.zh`: Concise summary in Chinese (required non-empty string, max 4096 bytes).
-- `summary.en`: Concise summary in English (required non-empty string, max 4096 bytes).
+- `summary.zh`: Concise summary in Chinese (required non-empty string, max 4096 UTF-8 bytes).
+- `summary.en`: Concise summary in English (required non-empty string, max 4096 UTF-8 bytes).
+- `summary.ja`: Concise summary in Japanese (required non-empty string, max 4096 UTF-8 bytes for `v2+` releases).
 - `update.breaking`: Must be an explicit boolean (`true` or `false`).
 - `update.migration_required`: Must be an explicit boolean (`true` or `false`).
 - `update.minimum_direct_upgrade_version`: Valid SemVer tag string, or `null` if there is no lower bound for direct upgrades.
-- `update.upgrade_guide_url`: Valid HTTPS URL pointing to the upgrade guide within `https://github.com/seakee/CPA-Manager-Plus/`.
-- `compatibility.minimum_cpa_version`: Valid SemVer tag string, or `null` if there is no minimum CPA version requirement.
+- `update.upgrade_guide_url`: Valid HTTPS URL pointing to the upgrade guide within `https://github.com/seakee/CPA-Manager-Plus/` (1.x schema-1) or within `https://github.com/cpamp-hq/cpamp/` or `https://cpamp-docs.seakee.dev/` (v2 schema-2).
+- `compatibility.minimum_cpa_version`: Valid SemVer tag string, or `null` if there is no minimum CPA version requirement (v2 Beta requires `"v8.0.55"`).
 
-The URL and artifact namespaces above describe the retained 1.x schema-1 contract. For v2, use guides under `https://github.com/cpamp-hq/cpamp/` and publish distribution metadata only for `seakee/cpamp` and `ghcr.io/cpamp-hq/cpamp`.
+For 1.x schema-1, `release-info.json` emits `content.summary.{zh,en}` and `content.notes.{zh,en}` under the retained `https://github.com/seakee/CPA-Manager-Plus/` prefix. For v2 schema-2, `release-info.json` emits `content.summary.{zh,en,ja}` and `content.notes.{zh,en,ja}` under `https://github.com/cpamp-hq/cpamp/`, and publishes distribution metadata only for `seakee/cpamp` and `ghcr.io/cpamp-hq/cpamp`.
 
 ## Community Release Post
 
@@ -246,23 +297,34 @@ suffix such as `-rc.1`; build metadata, floating tags, and malformed versions
 are rejected. Numeric prerelease identifiers must not contain leading zeroes.
 
 The PR workflow automatically validates newly added versioned files under
-`docs/release-notes/` and `docs/release-posts/` before they can pass the stable
-`Required checks` aggregate. The three files for each new release tag must
+`docs/release-notes/` and `docs/release-posts/` (including `-zh.md`, `-en.md`,
+`-ja.md`, and `-telegram.html`) before they can pass the stable
+`Required checks` aggregate. All required files for each new release tag must
 exist and satisfy the same content rules used by release preflight.
 
 The preflight validates all of the following before building or publishing:
 
-- `docs/release-notes/<tag>-zh.md`, `docs/release-notes/<tag>-en.md`, and
-  `docs/release-posts/<tag>-telegram.html` exist and are non-empty;
+- For `1.x`, `docs/release-notes/<tag>-zh.md`, `docs/release-notes/<tag>-en.md`,
+  and `docs/release-posts/<tag>-telegram.html` exist and are non-empty (plus
+  optional `docs/release-notes/<tag>-ja.md` when present); for `v2+`, all four
+  versioned files (`-zh.md`, `-en.md`, `-ja.md`, and `-telegram.html`) exist
+  and are non-empty;
 - `docs/release-notes/<tag>-zh.md` contains exactly one valid `cpamp-update`
-  metadata JSON comment matching the update-contract specification;
-- the two release notes contain reciprocal tag-pinned GitHub blob links;
-- the candidate SHA is the current `main` tip;
-- `main` is a two-parent `dev -> main` promotion merge, and `dev` is the
-  two-parent release-PR merge;
-- the final `main` tree exactly matches the promoted `dev` tree;
-- the release merge introduces exactly the three versioned release files and
-  no unrelated changes.
+  metadata JSON comment matching the update-contract specification (including
+  `summary.zh`, `summary.en`, and for `v2+` `summary.ja`);
+- the release notes contain reciprocal tag-pinned GitHub blob links (`zh <-> en`
+  for `1.x` without `-ja.md`; full 3-way `zh <-> en <-> ja` for `v2+` and
+  whenever `-ja.md` is present) with no relative `./` links;
+- for `v2+`, feedback channels satisfy the language-scoped rules (`zh` includes
+  GitHub Issues, Telegram group `https://t.me/cpa_mp`, and QQ group
+  `https://qm.qq.com/q/p75iBd47Xc`; `en` and `ja` include GitHub Issues
+  `https://github.com/cpamp-hq/cpamp/issues` and exclude the Telegram/QQ group
+  links);
+- for `1.x`, the candidate SHA is the current `main` tip, `main` is a
+  two-parent `dev -> main` promotion merge, `dev` is the two-parent release-PR
+  merge, the final `main` tree exactly matches the promoted `dev` tree, and the
+  release merge introduces exactly the three versioned release files and no
+  unrelated changes.
 
 There is no commit-log or previous-tag fallback. A missing note or post stops
 the workflow before any asset or container publishing. Run the validator
@@ -301,9 +363,12 @@ node bin/release/validate-release.mjs --tag v2.0.0-beta.1 --mode notes --allow-v
 
 `--mode full` requires the candidate SHA to equal `--v2-ref` (`origin/v2` on
 first attempt, or ancestor of `origin/v2` when `--allow-v2-ancestor` is passed
-on reruns/recovery) and requires all three versioned content files in that
-commit. It does not require a 1.x `dev`/`main` promotion merge or 1.x
-`package.json` version bump. The Telegram source remains `<tag>-telegram.html`.
+on reruns/recovery) and requires all four versioned content files (`-zh.md`,
+`-en.md`, `-ja.md`, and `-telegram.html`) in that commit, with 3-way reciprocal
+tag-pinned GitHub blob links, `summary.{zh,en,ja}` in `cpamp-update`, and the
+v2 feedback-channel rules. It does not require a 1.x `dev`/`main` promotion
+merge or 1.x `package.json` version bump. The Telegram source remains
+`<tag>-telegram.html`.
 
 The acyclic v2 Beta job flow is:
 `preflight -> build_release_assets -> inspect_github_release -> build_and_push_docker -> package_release_assets -> publish_github_release -> publish_update_index -> reconcile_v2_beta_aliases -> notify_telegram`,
@@ -341,7 +406,8 @@ version. Live v2 Beta publication requires both GHCR and Docker Hub credentials:
    - `management.html`;
    - `docker-compose.v2-embedded.yml`;
    - `embedded-release-pairing.json`;
-   - schema-version-2 `release-info.json`;
+   - schema-version-2 `release-info.json` (emitting `content.summary.{zh,en,ja}`
+     and `content.notes.{zh,en,ja}`);
    - `checksums.txt` (the other six assets by basename, no self-checksum).
 3. `publish_github_release` publishes the verified draft as a non-Latest
    GitHub Prerelease (`prerelease: true`, `make_latest: "false"`).
@@ -364,8 +430,9 @@ both evidence files are non-empty before uploading `v2-release-dry-run-<tag>`.
 
 Release jobs share a non-canceling `release-publish` concurrency group, so two
 tags cannot publish concurrently. `release-telegram-recovery.yml` supports
-recovering Telegram notifications for both 1.x tags (dispatched from `main`)
-and published v2 Beta tags (dispatched from `v2`).
+recovering Telegram notifications for both 1.x tags (dispatched from `main`,
+verifying the 3 immutable 1.x files) and published v2 Beta tags (dispatched
+from `v2`, verifying all 4 immutable v2 files including `-ja.md`).
 Telegram delivery is deliberately non-blocking after the GitHub Release is
 created. The job summary records `sent`, `skipped-config`,
 `skipped-missing-post`, `skipped-invalid-thread`, or `failed-delivery` without
@@ -422,7 +489,7 @@ curated note body outside that directory.
 
 > <n> commits · <files> files changed · +<added> / -<deleted>
 
-> [English ->](https://github.com/cpamp-hq/cpamp/blob/<version>/docs/release-notes/<version>-en.md)
+> [English ->](https://github.com/cpamp-hq/cpamp/blob/<version>/docs/release-notes/<version>-en.md) · [日本語 ->](https://github.com/cpamp-hq/cpamp/blob/<version>/docs/release-notes/<version>-ja.md)
 
 ## Overview
 
@@ -449,6 +516,10 @@ curated note body outside that directory.
 <List external contributors only. Omit the section when there are none.>
 
 - @<contributor> - <one sentence summarizing the contribution>
+
+## Feedback
+
+<!-- zh: include GitHub Issues (https://github.com/cpamp-hq/cpamp/issues), Telegram (https://t.me/cpa_mp), and QQ (https://qm.qq.com/q/p75iBd47Xc). en/ja: include GitHub Issues only; omit Telegram and QQ links. -->
 
 ---
 

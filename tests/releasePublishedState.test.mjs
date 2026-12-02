@@ -374,7 +374,7 @@ const v2PairingRecord = () => ({
 const v2Notes = () =>
   '<!-- cpamp-update\n' +
   JSON.stringify({
-    summary: { zh: '更新', en: 'Update' },
+    summary: { zh: '更新', en: 'Update', ja: 'アップデート' },
     update: {
       breaking: true,
       migration_required: true,

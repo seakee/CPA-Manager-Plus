@@ -25,6 +25,7 @@ import {
   v2DockerVersionTag,
   v2DockerRoleTag,
   v2NativeArchiveName,
+  v2ReleaseLanguages,
   v2SlotArchiveName,
 } from './update-contract.mjs';
 import { resolveSlotPublicKeyHex, verifySlotManifestWithPolicy } from './cpamp-slot-sign.mjs';
@@ -471,10 +472,10 @@ const parseUpdateMetadata = (chineseNotes) => {
   return JSON.parse(matches[0][1]);
 };
 
-const contentFor = (tag, metadata, repositoryUrl = repository) => ({
-  summary: metadata.summary,
+const contentFor = (tag, metadata, repositoryUrl = repository, languages = ['zh', 'en']) => ({
+  summary: Object.fromEntries(languages.map((lang) => [lang, metadata.summary?.[lang]])),
   notes: Object.fromEntries(
-    ['zh', 'en'].map((lang) => [
+    languages.map((lang) => [
       lang,
       `${repositoryUrl}/blob/${tag}/docs/release-notes/${tag}-${lang}.md`,
     ])
@@ -482,7 +483,7 @@ const contentFor = (tag, metadata, repositoryUrl = repository) => ({
 });
 
 const validateV2NotesMetadata = (metadata) => {
-  for (const language of ['zh', 'en']) {
+  for (const language of v2ReleaseLanguages) {
     const summary = metadata.summary?.[language];
     if (typeof summary !== 'string' || !summary.trim() || Buffer.byteLength(summary, 'utf8') > 4096)
       throw new Error('Invalid v2 release content');
@@ -580,7 +581,7 @@ const buildV2ReleaseInfo = (tag, sha, metadata, pairingInput, slotDistribution) 
     {
       schema_version: 2,
       release: { version: tag, stage: 'beta', source_commit: sha },
-      content: contentFor(tag, metadata),
+      content: contentFor(tag, metadata, repository, v2ReleaseLanguages),
       update: {
         breaking: metadata.update.breaking,
         migration_required: metadata.update.migration_required,
@@ -618,7 +619,7 @@ export function generateReleaseInfo(tag, sha, chineseNotes, options = {}) {
     {
       schema_version: 1,
       release: { version: tag, stage: parseVersion(tag).stage, source_commit: sha },
-      content: contentFor(tag, metadata, legacyRepository),
+      content: contentFor(tag, metadata, legacyRepository, ['zh', 'en']),
       update: metadata.update,
       distribution: {
         docker: { image: 'seakee/cpa-manager-plus', version_tag: tag },

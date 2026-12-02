@@ -62,6 +62,7 @@ export const v2UpdateIndexFilename = 'update-index-v2.json';
 export const v2ImageRepositoryName = 'cpamp';
 export const v2ImageRoles = Object.freeze(['slim', 'full']);
 export const v2ImageRegistries = ['seakee', 'ghcr.io/cpamp-hq'];
+export const v2ReleaseLanguages = Object.freeze(['zh', 'en', 'ja']);
 export function v2DockerVersionTag(tag) {
   const v = parseVersion(tag);
   if (v.core[0] !== '2' || !/^v/.test(tag) || tag.includes('+'))
@@ -379,7 +380,7 @@ export function validateV2Info(info, tag) {
     !sourceCommitPattern.test(info.release?.source_commit || '')
   )
     throw new Error('Invalid v2 release identity');
-  for (const lang of ['zh', 'en']) {
+  for (const lang of v2ReleaseLanguages) {
     if (
       typeof info.content?.summary?.[lang] !== 'string' ||
       !info.content.summary[lang].trim() ||
