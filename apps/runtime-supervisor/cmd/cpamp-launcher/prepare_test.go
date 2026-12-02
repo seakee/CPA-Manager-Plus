@@ -1354,7 +1354,7 @@ func TestPrepareCustomPrefixAndStrictBootstrapValidation(t *testing.T) {
 
 	t.Run("custom prefix derives sibling seed-lineage.json and honors custom manifest", func(t *testing.T) {
 		const (
-			customRuntimeShare = "/opt/cpa-manager-plus/share/cpamp/runtime"
+			customRuntimeShare = "/opt/cpamp/share/cpamp/runtime"
 			customSeedPath     = customRuntimeShare + "/config.seed.yaml"
 			customLineagePath  = customRuntimeShare + "/seed-lineage.json"
 			customManifestPath = customRuntimeShare + "/cpa-artifact.json"
@@ -1397,7 +1397,7 @@ func TestPrepareCustomPrefixAndStrictBootstrapValidation(t *testing.T) {
 		if err := sys.Remove(customLineagePath); err != nil {
 			t.Fatal(err)
 		}
-		const explicitLineagePath = "/opt/cpa-manager-plus/etc/seed-lineage.json"
+		const explicitLineagePath = "/opt/cpamp/etc/seed-lineage.json"
 		sys.mustSeedFile(t, explicitLineagePath, officialLineage, RootUID, RootGID, 0o0644)
 		cfgExplicit := cfg
 		cfgExplicit.SeedLineagePath = explicitLineagePath

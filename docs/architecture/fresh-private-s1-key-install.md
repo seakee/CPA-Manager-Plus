@@ -2,7 +2,7 @@
 
 This is a maintainer-authorized, disposable **Linux/amd64** experiment for official
 CPA **v8.0.55**, scoped by [Plan #57](https://github.com/seakee/cpamp-plan/pull/57)
-and product [Draft #1017](https://github.com/seakee/CPA-Manager-Plus/pull/1017).
+and product [Draft #1017](https://github.com/cpamp-hq/cpamp/pull/1017).
 It grants no public Gateway, release, default Compose, External, Upgrade or S2
 capability. All Ingress model requests remain **503**.
 

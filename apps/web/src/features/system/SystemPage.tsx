@@ -417,7 +417,7 @@ function SystemPageContent({
               </a>
 
               <a
-                href="https://github.com/seakee/CPA-Manager-Plus"
+                href="https://github.com/cpamp-hq/cpamp"
                 target="_blank"
                 rel="noopener noreferrer"
                 className={styles.linkCard}

@@ -66,7 +66,7 @@ func StartupLine() string {
 	if builtAt == "" {
 		builtAt = "unknown"
 	}
-	base := fmt.Sprintf("CPA Manager Plus Version: %s, Commit: %s, BuiltAt: %s", version, ShortCommit(), builtAt)
+	base := fmt.Sprintf("CPAMP Version: %s, Commit: %s, BuiltAt: %s", version, ShortCommit(), builtAt)
 	if slot := ActiveSlot(); slot != "" {
 		return fmt.Sprintf("%s, BaseVersion: %s, ActiveSlot: %s", base, BaseImageVersion(), slot)
 	}

@@ -25,7 +25,7 @@ CPA_LICENSE_PATH = "/usr/local/share/licenses/cli-proxy-api/LICENSE"
 # Original LICENSE bytes from the checksum-verified official v8.0.55 archive.
 CPA_LICENSE_SHA256 = "879792e89cf1bdd6a8d446033ec87e30496f97dcafc4656dc53f641509b346a6"
 EXTRACT = {
-    "manager": ("/usr/local/bin/cpa-manager-plus",),
+    "manager": ("/usr/local/bin/cpamp",),
     "ingress": ("/usr/local/bin/cpamp-ingress",),
     "runtime": (
         "/usr/local/bin/cpamp-runtime-supervisor",

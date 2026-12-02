@@ -92,7 +92,7 @@ retries add no useful evidence. Real Provider acceptance is not this unlock.
 
 ## S2-B historical reuse
 
-The original [S2-B artifact at its source HEAD](https://github.com/seakee/CPA-Manager-Plus/blob/95d885f60e600bf8c8adae8d1e163454b5e4fd46/docs/architecture/evidence/fresh-private-key-revocation/s2b.json)
+The original [S2-B artifact at its source HEAD](https://github.com/cpamp-hq/cpamp/blob/95d885f60e600bf8c8adae8d1e163454b5e4fd46/docs/architecture/evidence/fresh-private-key-revocation/s2b.json)
 is preserved byte-for-byte (artifact SHA256 in the manifest). All 27 source
 hashes match 95d885f60e600bf8c8adae8d1e163454b5e4fd46; 26 also match current
 source. The sole mismatch is freshkeyapply/key_operation.go.

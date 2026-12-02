@@ -203,7 +203,7 @@ func writePlanSummary(w io.Writer, plan upgradeservice.Plan) {
 	// The command is printed to be pasted as-is: every path is quoted, and the
 	// recorded bundle and the plan's own port are named so the verdict cannot be
 	// recorded against a different copy or endpoint.
-	verifyCommand := fmt.Sprintf("  cpa-manager-plus upgrade rollback --verify --legacy %s --target %s --backup %s --status-url %s",
+	verifyCommand := fmt.Sprintf("  cpamp upgrade rollback --verify --legacy %s --target %s --backup %s --status-url %s",
 		upgradeservice.ShellQuote(plan.SourceRoot), upgradeservice.ShellQuote(plan.TargetRoot), upgradeservice.ShellQuote(plan.BackupDirectory),
 		upgradeservice.ShellQuote(upgradeservice.RollbackHealthURL(plan.Port)))
 	// Only an operator-named reference is passed back as one. Repeating a derived

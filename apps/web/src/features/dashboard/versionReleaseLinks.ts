@@ -1,7 +1,7 @@
 export type DashboardVersionReleaseTarget = 'manager' | 'core';
 
 const RELEASE_REPOSITORIES: Record<DashboardVersionReleaseTarget, string> = {
-  manager: 'seakee/CPA-Manager-Plus',
+  manager: 'cpamp-hq/cpamp',
   core: 'router-for-me/CLIProxyAPI',
 };
 

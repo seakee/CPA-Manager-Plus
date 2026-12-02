@@ -7,9 +7,9 @@ body:
   - type: markdown
     attributes:
       value: |
-        **Security vulnerabilities / 安全漏洞：** Do not disclose an unpatched vulnerability, exploit steps, or sensitive data in this public form. Please [report security vulnerabilities privately](https://github.com/seakee/CPA-Manager-Plus/security/advisories/new). / 请勿通过公开 Issue 提交未修复安全漏洞或利用细节，请使用私密报告入口。
+        **Security vulnerabilities / 安全漏洞：** Do not disclose an unpatched vulnerability, exploit steps, or sensitive data in this public form. Please [report security vulnerabilities privately](https://github.com/cpamp-hq/cpamp/security/advisories/new). / 请勿通过公开 Issue 提交未修复安全漏洞或利用细节，请使用私密报告入口。
 
-        Thanks for reporting a bug. Please fill in the details below as completely as possible so we can determine whether the issue is caused by CPA, CPA Manager Plus, networking, Docker, or configuration.
+        Thanks for reporting a bug. Please fill in the details below as completely as possible so we can determine whether the issue is caused by CPA, CPAMP, networking, Docker, or configuration.
 
   - type: dropdown
     id: problem-type
@@ -34,7 +34,7 @@ body:
     id: deploy-mode
     attributes:
       label: Deployment Mode
-      description: How are you deploying CPA Manager Plus?
+      description: How are you deploying CPAMP?
       options:
         - CPA panel repository URL only
         - Full Docker setup
@@ -55,7 +55,7 @@ body:
   - type: input
     id: manager-version
     attributes:
-      label: CPA Manager Plus Version
+      label: CPAMP Version
       placeholder: e.g. v1.1.5 / latest / commit hash
     validations:
       required: true
@@ -114,7 +114,7 @@ body:
     id: logs
     attributes:
       label: Logs
-      description: Paste relevant CPA Manager Plus, Manager Server, Docker, or reverse proxy logs.
+      description: Paste relevant CPAMP, Manager Server, Docker, or reverse proxy logs.
       render: shell
     validations:
       required: false

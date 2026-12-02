@@ -141,7 +141,7 @@ const release = (version = 'v2.0.0-beta.2'): ReleaseInfo => {
       migration_required: false,
       minimum_direct_upgrade_version: null,
       upgrade_guide_url:
-        'https://github.com/seakee/CPA-Manager-Plus/blob/' +
+        'https://github.com/cpamp-hq/cpamp/blob/' +
         version +
         '/docs/release-notes/' +
         version +
@@ -153,35 +153,35 @@ const release = (version = 'v2.0.0-beta.2'): ReleaseInfo => {
         images: [
           {
             role: 'slim',
-            name: 'seakee/cpa-manager-plus',
+            name: 'seakee/cpamp',
             tag: versionTag,
             digest: SLIM_DIGEST,
             platforms: ['linux/amd64'],
           },
           {
             role: 'full',
-            name: 'seakee/cpa-manager-plus',
+            name: 'seakee/cpamp',
             tag: versionTag + '-full',
             digest: FULL_DIGEST,
             platforms: ['linux/amd64'],
           },
           {
             role: 'slim',
-            name: 'ghcr.io/seakee/cpa-manager-plus',
+            name: 'ghcr.io/cpamp-hq/cpamp',
             tag: versionTag,
             digest: SLIM_DIGEST,
             platforms: ['linux/amd64'],
           },
           {
             role: 'full',
-            name: 'ghcr.io/seakee/cpa-manager-plus',
+            name: 'ghcr.io/cpamp-hq/cpamp',
             tag: versionTag + '-full',
             digest: FULL_DIGEST,
             platforms: ['linux/amd64'],
           },
         ],
       },
-      native: { assets: ['cpa-manager-plus-native-v2_' + version + '_linux_amd64.tar.gz'] },
+      native: { assets: ['cpamp-native-v2_' + version + '_linux_amd64.tar.gz'] },
       slot: {
         assets: [
           {
@@ -417,9 +417,9 @@ describe('ManagerUpdatePage', () => {
     });
     expect(drawer()).toBeDefined();
     expect(text(renderer!.root.findByType('code'))).toBe(
-      `seakee/cpa-manager-plus:2.0.0-beta.2-full@${FULL_DIGEST}`
+      `seakee/cpamp:2.0.0-beta.2-full@${FULL_DIGEST}`
     );
-    expect(text(renderer!.root)).not.toContain('cpa-manager-plus:v2.0.0-beta.2');
+    expect(text(renderer!.root)).not.toContain('cpamp:v2.0.0-beta.2');
     await act(async () => {
       renderer!.root.findByProps({ id: 'manager-deployment-native' }).props.onClick({});
     });
@@ -428,7 +428,7 @@ describe('ManagerUpdatePage', () => {
       (node) => node.type === 'a' && text(node).includes('manager_updates.native_download')
     );
     expect(download.props.href).toBe(
-      'https://github.com/seakee/CPA-Manager-Plus/releases/tag/v2.0.0-beta.2'
+      'https://github.com/cpamp-hq/cpamp/releases/tag/v2.0.0-beta.2'
     );
   });
 
@@ -444,7 +444,7 @@ describe('ManagerUpdatePage', () => {
         button('manager_updates.copy_image').props.onClick();
       });
       expect(mocks.copy).toHaveBeenCalledWith(
-        `seakee/cpa-manager-plus:2.0.0-beta.2-full@${FULL_DIGEST}`
+        `seakee/cpamp:2.0.0-beta.2-full@${FULL_DIGEST}`
       );
       expect(text(renderer!.root.findByProps({ role: 'status' }))).toBe(
         success ? 'manager_updates.copied' : 'manager_updates.copy_failed'
@@ -525,12 +525,12 @@ describe('ManagerUpdatePage', () => {
       button('manager_updates.open_release_drawer').props.onClick();
     });
     expect(text(renderer!.root.findByType('code'))).toBe(
-      `seakee/cpa-manager-plus:2.0.0-beta.2-full@${FULL_DIGEST}`
+      `seakee/cpamp:2.0.0-beta.2-full@${FULL_DIGEST}`
     );
     mocks.updates.status = { ...mocks.updates.status!, target: release('v2.0.0-beta.3') };
     await renderPage();
     expect(text(renderer!.root.findByType('code'))).toBe(
-      `seakee/cpa-manager-plus:2.0.0-beta.3-full@${FULL_DIGEST}`
+      `seakee/cpamp:2.0.0-beta.3-full@${FULL_DIGEST}`
     );
   });
 
@@ -767,7 +767,7 @@ describe('ManagerUpdatePage', () => {
         button('manager_updates.open_release_drawer').props.onClick();
       });
       expect(text(renderer!.root)).toContain(
-        'docker compose pull cpa-manager-plus && docker compose up -d cpa-manager-plus'
+        'docker compose pull cpamp && docker compose up -d cpamp'
       );
       const targetInput = renderer!.root.findByProps({ id: 'manager-docker-target' });
       await act(async () => {
@@ -791,7 +791,7 @@ describe('ManagerUpdatePage', () => {
         renderer!.root.findByProps({ id: 'manager-docker-mode-run' }).props.onClick({});
       });
       expect(text(renderer!.root)).toContain(
-        `docker pull seakee/cpa-manager-plus:2.0.0-beta.2-full@${FULL_DIGEST}`
+        `docker pull seakee/cpamp:2.0.0-beta.2-full@${FULL_DIGEST}`
       );
     } finally {
       vi.useRealTimers();
@@ -809,14 +809,14 @@ describe('ManagerUpdatePage', () => {
     });
     // docker-slim defaults to slim on Docker Hub.
     expect(text(renderer!.root.findByType('code'))).toBe(
-      `seakee/cpa-manager-plus:2.0.0-beta.2@${SLIM_DIGEST}`
+      `seakee/cpamp:2.0.0-beta.2@${SLIM_DIGEST}`
     );
     // Switch to GHCR slim.
     await act(async () => {
       renderer!.root.findByProps({ id: 'manager-docker-registry-ghcr' }).props.onClick({});
     });
     expect(text(renderer!.root.findByType('code'))).toBe(
-      `ghcr.io/seakee/cpa-manager-plus:2.0.0-beta.2@${SLIM_DIGEST}`
+      `ghcr.io/cpamp-hq/cpamp:2.0.0-beta.2@${SLIM_DIGEST}`
     );
     // Switch to full on GHCR and check docker pull command.
     await act(async () => {
@@ -824,20 +824,20 @@ describe('ManagerUpdatePage', () => {
       renderer!.root.findByProps({ id: 'manager-docker-mode-run' }).props.onClick({});
     });
     expect(text(renderer!.root.findByType('code'))).toBe(
-      `ghcr.io/seakee/cpa-manager-plus:2.0.0-beta.2-full@${FULL_DIGEST}`
+      `ghcr.io/cpamp-hq/cpamp:2.0.0-beta.2-full@${FULL_DIGEST}`
     );
     expect(text(renderer!.root)).toContain(
-      `docker pull ghcr.io/seakee/cpa-manager-plus:2.0.0-beta.2-full@${FULL_DIGEST}`
+      `docker pull ghcr.io/cpamp-hq/cpamp:2.0.0-beta.2-full@${FULL_DIGEST}`
     );
-    expect(text(renderer!.root)).not.toContain('cpa-manager-plus:v2.0.0-beta.2');
+    expect(text(renderer!.root)).not.toContain('cpamp:v2.0.0-beta.2');
   });
 
   it('defaults to native tab and renders v2 systemd bin/share upgrade steps when deployment_variant is native', async () => {
     const target = release('v2.0.0-beta.2');
     target.content.notes = { en: 'Fixes gateway routing.' };
     target.distribution.native.assets = [
-      'cpa-manager-plus-native-v2_v2.0.0-beta.2_linux_amd64.tar.gz',
-      'cpa-manager-plus-native-v2_v2.0.0-beta.2_linux_arm64.tar.gz',
+      'cpamp-native-v2_v2.0.0-beta.2_linux_amd64.tar.gz',
+      'cpamp-native-v2_v2.0.0-beta.2_linux_arm64.tar.gz',
     ];
     mocks.updates.status = {
       ...mocks.updates.status!,
@@ -851,20 +851,20 @@ describe('ManagerUpdatePage', () => {
     expect(text(drawer())).toContain('Fixes gateway routing.');
     const assetSelect = renderer!.root.findByProps({ id: 'manager-native-asset' });
     await act(async () => {
-      assetSelect.props.onChange('cpa-manager-plus-native-v2_v2.0.0-beta.2_linux_arm64.tar.gz');
+      assetSelect.props.onChange('cpamp-native-v2_v2.0.0-beta.2_linux_arm64.tar.gz');
     });
     const directLink = renderer!.root.find(
       (node) =>
         node.type === 'a' &&
         typeof node.props.href === 'string' &&
         node.props.href.includes(
-          'releases/download/v2.0.0-beta.2/cpa-manager-plus-native-v2_v2.0.0-beta.2_linux_arm64.tar.gz'
+          'releases/download/v2.0.0-beta.2/cpamp-native-v2_v2.0.0-beta.2_linux_arm64.tar.gz'
         )
     );
     expect(directLink).toBeDefined();
     const content = text(renderer!.root);
     expect(content).toContain(
-      'curl -fLO https://github.com/seakee/CPA-Manager-Plus/releases/download/v2.0.0-beta.2/cpa-manager-plus-native-v2_v2.0.0-beta.2_linux_arm64.tar.gz && tar -xzf cpa-manager-plus-native-v2_v2.0.0-beta.2_linux_arm64.tar.gz && sudo ./cpa-manager-plus-native-v2_v2.0.0-beta.2_linux_arm64/cpa-manager-plusctl upgrade --home /opt/cpa-manager-plus'
+      'curl -fLO https://github.com/cpamp-hq/cpamp/releases/download/v2.0.0-beta.2/cpamp-native-v2_v2.0.0-beta.2_linux_arm64.tar.gz && tar -xzf cpamp-native-v2_v2.0.0-beta.2_linux_arm64.tar.gz && sudo ./cpamp-native-v2_v2.0.0-beta.2_linux_arm64/cpampctl upgrade --home /opt/cpamp'
     );
     expect(content).not.toContain('systemctl start');
     expect(content).not.toContain('install-cpamp.sh');
@@ -888,13 +888,13 @@ describe('ManagerUpdatePage', () => {
     target.distribution.docker.images = [
       {
         role: 'full',
-        name: "seakee/cpa-manager-plus$(id)'test",
+        name: "seakee/cpamp$(id)'test",
         tag: '2.0.0-beta.2-full;echo',
         digest: FULL_DIGEST,
         platforms: ['linux/amd64'],
       },
     ];
-    target.distribution.native.assets = ["cpa-manager-plus'(bad)_linux_amd64.tar.gz"];
+    target.distribution.native.assets = ["cpamp'(bad)_linux_amd64.tar.gz"];
     mocks.updates.status = {
       ...mocks.updates.status!,
       deployment_variant: 'docker-full',
@@ -905,14 +905,14 @@ describe('ManagerUpdatePage', () => {
       button('manager_updates.open_release_drawer').props.onClick();
     });
 
-    const expectedImage = `seakee/cpa-manager-plus$(id)'test:2.0.0-beta.2-full;echo@${FULL_DIGEST}`;
+    const expectedImage = `seakee/cpamp$(id)'test:2.0.0-beta.2-full;echo@${FULL_DIGEST}`;
     expect(text(renderer!.root)).toContain(`manager_updates.docker_compose_hint:${expectedImage}`);
 
     await act(async () => {
       renderer!.root.findByProps({ id: 'manager-docker-mode-run' }).props.onClick({});
     });
     expect(text(renderer!.root)).toContain(
-      `docker pull 'seakee/cpa-manager-plus$(id)'\\''test:2.0.0-beta.2-full;echo@${FULL_DIGEST}'`
+      `docker pull 'seakee/cpamp$(id)'\\''test:2.0.0-beta.2-full;echo@${FULL_DIGEST}'`
     );
 
     await act(async () => {
@@ -920,13 +920,13 @@ describe('ManagerUpdatePage', () => {
     });
     const nativeText = text(renderer!.root);
     expect(nativeText).toContain(
-      "curl -fLO 'https://github.com/seakee/CPA-Manager-Plus/releases/download/v2.0.0-beta.2/cpa-manager-plus'\\''(bad)_linux_amd64.tar.gz'"
+      "curl -fLO 'https://github.com/cpamp-hq/cpamp/releases/download/v2.0.0-beta.2/cpamp'\\''(bad)_linux_amd64.tar.gz'"
     );
     expect(nativeText).toContain(
-      "tar -xzf 'cpa-manager-plus'\\''(bad)_linux_amd64.tar.gz'"
+      "tar -xzf 'cpamp'\\''(bad)_linux_amd64.tar.gz'"
     );
     expect(nativeText).toContain(
-      "sudo ./'cpa-manager-plus'\\''(bad)_linux_amd64'/cpa-manager-plusctl upgrade --home /opt/cpa-manager-plus"
+      "sudo ./'cpamp'\\''(bad)_linux_amd64'/cpampctl upgrade --home /opt/cpamp"
     );
     expect(nativeText).not.toContain('systemctl start');
   });
@@ -944,7 +944,7 @@ describe('ManagerUpdatePage', () => {
       });
       const content = text(renderer!.root);
       expect(content).toContain(
-        'docker compose pull cpa-manager-plus && docker compose up -d cpa-manager-plus'
+        'docker compose pull cpamp && docker compose up -d cpamp'
       );
       expect(content).not.toContain('docker compose pull -');
       expect(content).not.toContain('docker compose up -d -');
@@ -973,7 +973,7 @@ describe('ManagerUpdatePage', () => {
     }
   });
 
-  it('includes cpa-manager-plus restore-pre-migrate --latest --confirm in recovery_required body strings across all locales', () => {
+  it('includes cpamp restore-pre-migrate --latest --confirm in recovery_required body strings across all locales', () => {
     const locales = [
       ['en.json', enLocale],
       ['zh-CN.json', zhCNLocale],
@@ -982,12 +982,12 @@ describe('ManagerUpdatePage', () => {
     ] as const;
     for (const [name, locale] of locales) {
       expect(locale.manager_updates.slot_recovery_required_body, `${name} body`).toContain(
-        'cpa-manager-plus restore-pre-migrate --latest --confirm'
+        'cpamp restore-pre-migrate --latest --confirm'
       );
       expect(
         locale.manager_updates.slot_recovery_required_body_no_code,
         `${name} body_no_code`
-      ).toContain('cpa-manager-plus restore-pre-migrate --latest --confirm');
+      ).toContain('cpamp restore-pre-migrate --latest --confirm');
     }
   });
 
@@ -2204,7 +2204,7 @@ describe('ManagerUpdatePage', () => {
       releaseDrawerBtns[0].props.onClick();
     });
     expect(text(drawer())).not.toContain('manager_updates.docker_command_label');
-    expect(text(drawer())).toContain('cpa-manager-plus restore-pre-migrate --latest --confirm');
+    expect(text(drawer())).toContain('cpamp restore-pre-migrate --latest --confirm');
 
     await act(async () => {
       button('manager_updates.drawer_tab_offline').props.onClick();
@@ -2431,19 +2431,19 @@ describe('ManagerUpdatePage', () => {
 
   it('renders release_not_found and persistence_failed classified hints and enforces isSafeGuideUrl allowlist', async () => {
     expect(
-      isSafeGuideUrl('https://github.com/seakee/CPA-Manager-Plus/releases/tag/v2.0.0-beta.2')
+      isSafeGuideUrl('https://github.com/cpamp-hq/cpamp/releases/tag/v2.0.0-beta.2')
     ).toBe(true);
     expect(isSafeGuideUrl('https://cpamp-docs.seakee.dev/next/operations/update.html')).toBe(true);
     expect(isSafeGuideUrl('https://evil.example/guide')).toBe(false);
     expect(isSafeGuideUrl('https://github.com/other/repo/releases/tag/v1.0.0')).toBe(false);
-    expect(isSafeGuideUrl('http://github.com/seakee/CPA-Manager-Plus/releases')).toBe(false);
+    expect(isSafeGuideUrl('http://github.com/cpamp-hq/cpamp/releases')).toBe(false);
     expect(isSafeGuideUrl('javascript:alert(1)')).toBe(false);
-    expect(isSafeGuideUrl('https://github.com/seakee/CPA-Manager-Plus/../../evil')).toBe(false);
-    expect(isSafeGuideUrl('https://github.com/seakee/CPA-Manager-Plus/%2e%2e/evil')).toBe(false);
-    expect(isSafeGuideUrl('https://github.com/seakee/CPA-Manager-Plus/releases?next=evil')).toBe(
+    expect(isSafeGuideUrl('https://github.com/cpamp-hq/cpamp/../../evil')).toBe(false);
+    expect(isSafeGuideUrl('https://github.com/cpamp-hq/cpamp/%2e%2e/evil')).toBe(false);
+    expect(isSafeGuideUrl('https://github.com/cpamp-hq/cpamp/releases?next=evil')).toBe(
       false
     );
-    expect(isSafeGuideUrl('https://github.com/seakee/CPA-Manager-Plus/releases#frag')).toBe(false);
+    expect(isSafeGuideUrl('https://github.com/cpamp-hq/cpamp/releases#frag')).toBe(false);
 
     mocks.updates.status = {
       ...mocks.updates.status!,

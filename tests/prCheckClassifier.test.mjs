@@ -301,7 +301,7 @@ describe('PR check classifier', () => {
   });
 
   it('runs native checks only for native control changes', () => {
-    expect(classifyChangedFiles(['bin/native/cpa-manager-plusctl.ps1'])).toEqual({
+    expect(classifyChangedFiles(['bin/native/cpampctl.ps1'])).toEqual({
       ...noChecks,
       native_control: true,
     });

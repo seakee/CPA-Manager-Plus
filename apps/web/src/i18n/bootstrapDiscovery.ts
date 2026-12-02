@@ -23,7 +23,7 @@ const en = {
   resumeStepTag: 'Bootstrap Gate · Resume Setup',
   resumePageTitle: 'Installation is not finished — issue a new Handoff link on the host to resume',
   resumePageDesc:
-    'Administrator setup is saved, while the Console route and installation completion are still pending. Run cpa-manager-plus initialize on the deployment host to obtain a new resume link without resetting your administrator key.',
+    'Administrator setup is saved, while the Console route and installation completion are still pending. Run cpamp initialize on the deployment host to obtain a new resume link without resetting your administrator key.',
   resumeGuidanceTitle: 'Existing unfinished Fresh installation detected',
   resumeGuidanceDetail:
     'The installation checkpoint is preserved on /data, and model traffic stays closed until setup completes. A new one-time Handoff link from the host will resume from the saved step.',
@@ -52,7 +52,7 @@ const zh: typeof en = {
   resumeStepTag: 'Bootstrap Gate · 继续安装',
   resumePageTitle: '安装尚未完成，请在宿主机重新签发 Handoff 链接继续安装',
   resumePageDesc:
-    '管理员设置已保存，但控制台路由与安装完成步骤仍未执行完毕。请在部署宿主机运行 cpa-manager-plus initialize 获取新的继续安装链接，无需重置管理员密钥。',
+    '管理员设置已保存，但控制台路由与安装完成步骤仍未执行完毕。请在部署宿主机运行 cpamp initialize 获取新的继续安装链接，无需重置管理员密钥。',
   resumeGuidanceTitle: '检测到未完成的全新安装记录',
   resumeGuidanceDetail:
     '当前 /data 数据卷中已保留先前的安装进度检查点，完成前模型流量保持受控关闭。从宿主机重新签发一次性 Handoff 链接后将从已保存步骤继续。',
@@ -79,7 +79,7 @@ const tw: typeof en = {
   resumeStepTag: 'Bootstrap Gate · 繼續安裝',
   resumePageTitle: '安裝尚未完成，請在主機重新簽發 Handoff 連結繼續安裝',
   resumePageDesc:
-    '管理員設定已儲存，但主控台路由與安裝完成步驟仍未執行完畢。請在部署主機執行 cpa-manager-plus initialize 取得新的繼續安裝連結，無需重設管理員金鑰。',
+    '管理員設定已儲存，但主控台路由與安裝完成步驟仍未執行完畢。請在部署主機執行 cpamp initialize 取得新的繼續安裝連結，無需重設管理員金鑰。',
   resumeGuidanceTitle: '偵測到未完成的全新安裝記錄',
   resumeGuidanceDetail:
     '目前 /data 資料卷中已保留先前的安裝進度檢查點，完成前模型流量維持受控關閉。從主機重新簽發一次性 Handoff 連結後將從已儲存步驟繼續。',
@@ -110,7 +110,7 @@ const ru: typeof en = {
   resumePageTitle:
     'Установка не завершена — выпустите новую ссылку Handoff на хосте для продолжения',
   resumePageDesc:
-    'Настройка администратора сохранена, но маршрут консоли и завершение установки ещё не выполнены. Запустите cpa-manager-plus initialize на хосте развёртывания, чтобы получить новую ссылку и продолжить без сброса ключа администратора.',
+    'Настройка администратора сохранена, но маршрут консоли и завершение установки ещё не выполнены. Запустите cpamp initialize на хосте развёртывания, чтобы получить новую ссылку и продолжить без сброса ключа администратора.',
   resumeGuidanceTitle: 'Обнаружена незавершённая новая установка',
   resumeGuidanceDetail:
     'Контрольная точка установки сохранена в /data, трафик моделей закрыт до завершения настройки. Новая одноразовая ссылка Handoff с хоста продолжит мастер с сохранённого шага.',

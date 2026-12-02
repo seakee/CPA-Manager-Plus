@@ -22,7 +22,8 @@ export interface AccountsWorkspaceUiState {
   layoutMode: AccountsLayoutMode;
 }
 
-const STORAGE_KEY = 'cpa_manager_accounts_workspace_ui_v1';
+const STORAGE_KEY = 'cpamp_accounts_workspace_ui_v1';
+const LEGACY_STORAGE_KEY = 'cpa_manager_accounts_workspace_ui_v1';
 const PAGE_SIZES = new Set([10, 20, 50]);
 const SORT_KEYS = new Set([
   'default',
@@ -96,7 +97,8 @@ export const readAccountsWorkspaceUiState = (): AccountsWorkspaceUiState => {
     return DEFAULT_ACCOUNTS_WORKSPACE_UI_STATE;
   }
   try {
-    const raw = window.localStorage.getItem(STORAGE_KEY);
+    const raw =
+      window.localStorage.getItem(STORAGE_KEY) ?? window.localStorage.getItem(LEGACY_STORAGE_KEY);
     return raw
       ? normalizeAccountsWorkspaceUiState(JSON.parse(raw) as unknown)
       : DEFAULT_ACCOUNTS_WORKSPACE_UI_STATE;

@@ -30,7 +30,7 @@ trap cleanup EXIT HUP INT TERM
 
 # Phase4-03 initialize is intentionally a one-shot Fresh admission/handoff
 # command. Verify that exact contract first; never wait for a daemon or /health.
-"${compose[@]}" run -d --no-deps --entrypoint /usr/local/bin/cpa-manager-plus --name "${initializer_name}" cpa-manager-plus initialize >/dev/null
+"${compose[@]}" run -d --no-deps --entrypoint /usr/local/bin/cpamp --name "${initializer_name}" cpamp initialize >/dev/null
 exit_code="$(docker wait "${initializer_name}")"
 if [ "${exit_code}" != "0" ]; then
   echo "Fresh initializer exited with status ${exit_code}" >&2
@@ -112,7 +112,7 @@ docker cp "${scratch_root}/data/usage.sqlite" "${initializer_name}:/data/usage.s
 # Fresh uses a non-empty same-inode receipt as ownership evidence; compatibility
 # Manager startup uses the empty retained marker. Remove any copied WAL sidecars
 # and convert only the disposable test marker before startup.
-"${compose[@]}" run --rm --no-deps --entrypoint sh cpa-manager-plus -ec '
+"${compose[@]}" run --rm --no-deps --entrypoint sh cpamp -ec '
   rm -f /data/usage.sqlite-wal /data/usage.sqlite-shm
   : > /data/usage.sqlite.manager.lock
   chown root:10002 /data

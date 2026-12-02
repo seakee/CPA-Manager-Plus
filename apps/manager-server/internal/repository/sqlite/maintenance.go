@@ -16,7 +16,7 @@ import (
 )
 
 var (
-	ErrMaintenanceInvalidDatabase = errors.New("invalid CPA Manager Plus database")
+	ErrMaintenanceInvalidDatabase = errors.New("invalid CPAMP database")
 	ErrMaintenanceBlocked         = errors.New("usage maintenance is blocked")
 	ErrMaintenanceBusy            = errors.New("usage database is busy; stop every Manager Server process before compacting")
 	ErrMaintenanceIntegrity       = errors.New("usage database integrity check failed")
@@ -505,7 +505,7 @@ func validateCPAMPDatabase(ctx context.Context, conn *sql.Conn) error {
 			return fmt.Errorf("%w: required table %q is missing", ErrMaintenanceInvalidDatabase, table)
 		}
 		if err != nil {
-			return classifyMaintenanceError("inspect CPA Manager Plus schema", err)
+			return classifyMaintenanceError("inspect CPAMP schema", err)
 		}
 	}
 	return nil

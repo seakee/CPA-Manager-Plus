@@ -71,7 +71,7 @@ jobs:
       - name: Download and authenticate exact v1.14.4 producer
         shell: bash
         run: |
-          gh release download v1.14.4 --repo seakee/CPA-Manager-Plus \
+          gh release download v1.14.4 --repo cpamp-hq/cpamp \
             --pattern cpa-manager-plus_v1.14.4_linux_amd64.tar.gz \
             --dir "$RUNNER_TEMP/producer-download"
           python - <<'PY'

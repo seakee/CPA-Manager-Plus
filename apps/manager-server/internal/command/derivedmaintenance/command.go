@@ -68,7 +68,7 @@ func parseArgs(args []string, stderr io.Writer) (options, error) {
 	fs.SetOutput(stderr)
 	fs.StringVar(&opts.DBPath, "db-path", "", "SQLite database path; defaults to Manager Server config")
 	fs.Usage = func() {
-		_, _ = fmt.Fprintln(stderr, "Usage: cpa-manager-plus cleanup-derived [--db-path PATH]")
+		_, _ = fmt.Fprintln(stderr, "Usage: cpamp cleanup-derived [--db-path PATH]")
 		_, _ = fmt.Fprintln(stderr, "Stop Manager Server before running this offline command.")
 		fs.PrintDefaults()
 	}
@@ -121,7 +121,7 @@ func validateManagerDB(ctx context.Context, dbPath string) error {
 		return fmt.Errorf("validate sqlite %s: %w", dbPath, err)
 	}
 	if count != 2 {
-		return fmt.Errorf("SQLite database at %s does not look like a CPA Manager Plus Manager Server database", dbPath)
+		return fmt.Errorf("SQLite database at %s does not look like a CPAMP Manager Server database", dbPath)
 	}
 	return nil
 }

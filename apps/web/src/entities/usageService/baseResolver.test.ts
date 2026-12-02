@@ -49,25 +49,28 @@ describe('usageService base resolver', () => {
     expect(getInfo).not.toHaveBeenCalled();
   });
 
-  it('probes candidates and returns the first Usage Service', async () => {
-    const getInfo = vi
-      .fn()
-      .mockRejectedValueOnce(new Error('regular cpa panel'))
-      .mockResolvedValueOnce({ service: 'cpa-manager-plus' });
+  it.each(['cpamp', 'cpa-manager-plus', 'cpa-manager', 'cpa-usage-service'])(
+    'probes candidates and accepts the Usage Service ID %s',
+    async (service) => {
+      const getInfo = vi
+        .fn()
+        .mockRejectedValueOnce(new Error('regular cpa panel'))
+        .mockResolvedValueOnce({ service });
 
-    await expect(
-      resolveUsageServiceBase(
-        {
-          apiBase: 'http://panel.local:9090',
-          detectedBase: 'http://usage.local:18317',
-        },
-        { getInfo }
-      )
-    ).resolves.toBe('http://usage.local:18317');
+      await expect(
+        resolveUsageServiceBase(
+          {
+            apiBase: 'http://panel.local:9090',
+            detectedBase: 'http://usage.local:18317',
+          },
+          { getInfo }
+        )
+      ).resolves.toBe('http://usage.local:18317');
 
-    expect(getInfo).toHaveBeenCalledWith('http://panel.local:9090');
-    expect(getInfo).toHaveBeenCalledWith('http://usage.local:18317');
-  });
+      expect(getInfo).toHaveBeenCalledWith('http://panel.local:9090');
+      expect(getInfo).toHaveBeenCalledWith('http://usage.local:18317');
+    }
+  );
 
   it('returns empty string when no candidate is a Usage Service', async () => {
     const getInfo = vi.fn().mockResolvedValue({ service: 'cli-proxy-api' });

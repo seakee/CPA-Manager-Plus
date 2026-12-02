@@ -44,7 +44,7 @@ type options struct {
 	Timeout     time.Duration
 }
 
-// Run executes `cpa-manager-plus restore-pre-migrate`.
+// Run executes `cpamp restore-pre-migrate`.
 func Run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	if ctx == nil {
 		ctx = context.Background()
@@ -106,7 +106,7 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 		}
 		canonicalDBPath = precheckLock.DatabasePath()
 		if opts.DBPath != "" && opts.DataKeyPath == "" && manifestKeyPath == "" &&
-			strings.TrimSpace(os.Getenv("CPA_MANAGER_DATA_KEY_PATH")) == "" &&
+			config.EnvDataKeyPath() == "" &&
 			strings.TrimSpace(os.Getenv("USAGE_DATA_DIR")) == "" {
 			dataKeyPath = filepath.Join(filepath.Dir(canonicalDBPath), "data.key")
 		}
@@ -124,7 +124,7 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 		}
 		canonicalFallbackDB := precheckLock.DatabasePath()
 		if opts.DBPath != "" && opts.DataKeyPath == "" &&
-			strings.TrimSpace(os.Getenv("CPA_MANAGER_DATA_KEY_PATH")) == "" &&
+			config.EnvDataKeyPath() == "" &&
 			strings.TrimSpace(os.Getenv("USAGE_DATA_DIR")) == "" {
 			fallbackKeyPath = filepath.Join(filepath.Dir(canonicalFallbackDB), "data.key")
 		}
@@ -198,7 +198,7 @@ func parseArgs(args []string, stderr io.Writer) (options, error) {
 	fs.BoolVar(&opts.Confirm, "confirm", false, "confirm discarding post-upgrade business writes by restoring the pre-upgrade snapshot")
 	fs.DurationVar(&opts.Timeout, "timeout", defaultRestoreTimeout, "maximum restore duration")
 	fs.Usage = func() {
-		_, _ = fmt.Fprintln(stderr, "Usage: cpa-manager-plus restore-pre-migrate (--snapshot-dir PATH | --latest) [--db-path PATH] [--data-key-path PATH] [--timeout DURATION] --confirm")
+		_, _ = fmt.Fprintln(stderr, "Usage: cpamp restore-pre-migrate (--snapshot-dir PATH | --latest) [--db-path PATH] [--data-key-path PATH] [--timeout DURATION] --confirm")
 		_, _ = fmt.Fprintln(stderr, "Stop Manager Server before running this command. Restoring after an upgrade discards business writes recorded since the snapshot.")
 		fs.PrintDefaults()
 	}
@@ -230,11 +230,11 @@ func resolveTargetPaths(explicitDBPath, explicitDataKeyPath, explicitDataDir str
 	if effectiveDataDir == "" {
 		effectiveDataDir = strings.TrimSpace(explicitDataDir)
 	}
-	hasExplicitConfig := strings.TrimSpace(os.Getenv("CPA_MANAGER_CONFIG")) != ""
+	hasExplicitConfig := config.EnvConfigPath() != ""
 	var loadedCfg config.Config
 	needConfig := hasExplicitConfig ||
 		(explicitDBPath == "" && effectiveDataDir == "") ||
-		(explicitDataKeyPath == "" && explicitDBPath == "" && effectiveDataDir == "" && strings.TrimSpace(os.Getenv("CPA_MANAGER_DATA_KEY_PATH")) == "")
+		(explicitDataKeyPath == "" && explicitDBPath == "" && effectiveDataDir == "" && config.EnvDataKeyPath() == "")
 	if needConfig {
 		cfg, cfgErr := config.LoadWithoutCreatingDefault()
 		if cfgErr != nil {
@@ -264,8 +264,8 @@ func resolveTargetPaths(explicitDBPath, explicitDataKeyPath, explicitDataDir str
 	switch {
 	case explicitDataKeyPath != "":
 		dataKeyPath = explicitDataKeyPath
-	case strings.TrimSpace(os.Getenv("CPA_MANAGER_DATA_KEY_PATH")) != "":
-		dataKeyPath = strings.TrimSpace(os.Getenv("CPA_MANAGER_DATA_KEY_PATH"))
+	case config.EnvDataKeyPath() != "":
+		dataKeyPath = config.EnvDataKeyPath()
 	case explicitDBPath != "" && effectiveDataDir == "":
 		dataKeyPath = filepath.Join(filepath.Dir(dbPath), "data.key")
 	case usageDataDir != "":

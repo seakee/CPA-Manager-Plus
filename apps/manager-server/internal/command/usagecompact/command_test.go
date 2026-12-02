@@ -457,7 +457,7 @@ func TestRunHelpReturnsWithoutLoadingOrCreatingConfig(t *testing.T) {
 	if !errors.Is(err, flag.ErrHelp) {
 		t.Fatalf("Run() error = %v, want flag.ErrHelp", err)
 	}
-	if !strings.Contains(stderr.String(), "Usage: cpa-manager-plus compact-usage") ||
+	if !strings.Contains(stderr.String(), "Usage: cpamp compact-usage") ||
 		!strings.Contains(stderr.String(), "Stop Manager Server") {
 		t.Fatalf("help output = %q", stderr.String())
 	}

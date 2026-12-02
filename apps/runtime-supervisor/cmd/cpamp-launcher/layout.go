@@ -37,7 +37,7 @@ const (
 	DefaultSeedConfigPath           = "/usr/local/share/cpamp/runtime/config.seed.yaml"
 	DefaultSeedLineagePath          = "/usr/local/share/cpamp/runtime/seed-lineage.json"
 	DefaultSupervisorExecutablePath = "/usr/local/bin/cpamp-runtime-supervisor"
-	DefaultManagerExecutablePath    = "/usr/local/bin/cpa-manager-plus"
+	DefaultManagerExecutablePath    = "/usr/local/bin/cpamp"
 	DefaultIngressExecutablePath    = "/usr/local/bin/cpamp-ingress"
 	DefaultCPAExecutablePath        = "/usr/local/bin/cli-proxy-api"
 	DefaultCPAArtifactManifestPath  = "/usr/local/share/cpamp/runtime/cpa-artifact.json"

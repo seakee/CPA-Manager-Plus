@@ -13,7 +13,10 @@ import (
 	"time"
 )
 
-const configEnvKey = "CPA_MANAGER_CONFIG"
+const (
+	configEnvKey       = "CPAMP_CONFIG"
+	legacyConfigEnvKey = "CPA_MANAGER_CONFIG"
+)
 
 const defaultConfigName = "config.json"
 
@@ -125,8 +128,16 @@ func LoadForInspection() (Config, error) {
 	return LoadWithOptions(LoadOptions{RequireExplicitConfig: true})
 }
 
+func EnvConfigPath() string {
+	return firstNonEmptyEnv(configEnvKey, legacyConfigEnvKey)
+}
+
+func EnvDataKeyPath() string {
+	return firstNonEmptyEnv("CPAMP_DATA_KEY_PATH", "CPA_MANAGER_DATA_KEY_PATH")
+}
+
 func InspectionConfigPath() (string, error) {
-	if path := strings.TrimSpace(os.Getenv(configEnvKey)); path != "" {
+	if path := EnvConfigPath(); path != "" {
 		return path, nil
 	}
 	return executableConfigPath()
@@ -170,7 +181,9 @@ func LoadWithOptions(options LoadOptions) (Config, error) {
 	if cfgFile.AdminKeyFile != "" {
 		adminKeyFile = resolveConfigPath(cfgFile.AdminKeyFile, cfgDir)
 	}
-	adminAuthorityConfigured := os.Getenv("CPA_MANAGER_ADMIN_KEY") != "" ||
+	adminAuthorityConfigured := os.Getenv("CPAMP_ADMIN_KEY") != "" ||
+		strings.TrimSpace(os.Getenv("CPAMP_ADMIN_KEY_FILE")) != "" ||
+		os.Getenv("CPA_MANAGER_ADMIN_KEY") != "" ||
 		strings.TrimSpace(os.Getenv("CPA_MANAGER_ADMIN_KEY_FILE")) != "" || cfgFile.AdminKeyFile != ""
 	if !adminAuthorityConfigured {
 		_, statErr := os.Stat(adminKeyFile)
@@ -192,10 +205,10 @@ func LoadWithOptions(options LoadOptions) (Config, error) {
 		DBPath:                       dbPath,
 		CPAUpstreamURL:               env("CPA_UPSTREAM_URL", cfgFile.CPAUpstreamURL),
 		ManagementKey:                readSecret("CPA_MANAGEMENT_KEY", "CPA_MANAGEMENT_KEY_FILE", managementKeyFile),
-		AdminKey:                     readSecret("CPA_MANAGER_ADMIN_KEY", "CPA_MANAGER_ADMIN_KEY_FILE", adminKeyFile),
+		AdminKey:                     readSecretWithFallback("CPAMP_ADMIN_KEY", "CPA_MANAGER_ADMIN_KEY", "CPAMP_ADMIN_KEY_FILE", "CPA_MANAGER_ADMIN_KEY_FILE", adminKeyFile),
 		AdminAuthorityConfigured:     adminAuthorityConfigured,
-		DataKey:                      readSecret("CPA_MANAGER_DATA_KEY", "CPA_MANAGER_DATA_KEY_FILE", dataKeyFile),
-		DataKeyPath:                  env("CPA_MANAGER_DATA_KEY_PATH", dataKeyPath),
+		DataKey:                      readSecretWithFallback("CPAMP_DATA_KEY", "CPA_MANAGER_DATA_KEY", "CPAMP_DATA_KEY_FILE", "CPA_MANAGER_DATA_KEY_FILE", dataKeyFile),
+		DataKeyPath:                  envWithFallback("CPAMP_DATA_KEY_PATH", "CPA_MANAGER_DATA_KEY_PATH", dataKeyPath),
 		RuntimeURL:                   strings.TrimSpace(os.Getenv("CPAMP_RUNTIME_URL")),
 		RuntimeTokenFile:             strings.TrimSpace(os.Getenv("CPAMP_RUNTIME_TOKEN_FILE")),
 		RuntimeDataDir:               resolveRuntimeEnvPath(os.Getenv("CPAMP_RUNTIME_DATA_DIR")),
@@ -206,7 +219,7 @@ func LoadWithOptions(options LoadOptions) (Config, error) {
 		BatchSize:                    envInt("USAGE_BATCH_SIZE", intFallback(cfgFile.BatchSize, 100)),
 		PollInterval:                 time.Duration(envInt("USAGE_POLL_INTERVAL_MS", intFallback(cfgFile.PollIntervalMS, 500))) * time.Millisecond,
 		QueryLimit:                   envInt("USAGE_QUERY_LIMIT", intFallback(cfgFile.QueryLimit, 50000)),
-		PprofAddr:                    env("CPA_MANAGER_PPROF_ADDR", cfgFile.PprofAddr),
+		PprofAddr:                    envWithFallback("CPAMP_PPROF_ADDR", "CPA_MANAGER_PPROF_ADDR", cfgFile.PprofAddr),
 		PanelPath:                    env("PANEL_PATH", resolveConfigPath(cfgFile.PanelPath, cfgDir)),
 		CORSOrigins:                  splitCSV(env("USAGE_CORS_ORIGINS", strings.Join(sliceFallback(cfgFile.CORSOrigins, []string{"*"}), ","))),
 		TLSSkipVerify:                envBool("USAGE_RESP_TLS_SKIP_VERIFY", cfgFile.TLSSkipVerify),
@@ -332,7 +345,7 @@ func cleanCanonicalPath(raw string) string {
 }
 
 func loadFileConfig(options LoadOptions) (fileConfig, string, error) {
-	if configPath := strings.TrimSpace(os.Getenv(configEnvKey)); configPath != "" {
+	if configPath := EnvConfigPath(); configPath != "" {
 		if !options.CreateDefaultConfig {
 			cfg, cfgDir, ok, err := readFileConfig(configPath)
 			if err != nil || ok {
@@ -462,12 +475,28 @@ func hasEnv(key string) bool {
 	return strings.TrimSpace(os.Getenv(key)) != ""
 }
 
+func firstNonEmptyEnv(keys ...string) string {
+	for _, key := range keys {
+		if value := strings.TrimSpace(os.Getenv(key)); value != "" {
+			return value
+		}
+	}
+	return ""
+}
+
 func env(key string, fallback string) string {
 	value := strings.TrimSpace(os.Getenv(key))
 	if value == "" {
 		return fallback
 	}
 	return value
+}
+
+func envWithFallback(primaryKey string, legacyKey string, fallback string) string {
+	if value := firstNonEmptyEnv(primaryKey, legacyKey); value != "" {
+		return value
+	}
+	return fallback
 }
 
 func envInt(key string, fallback int) int {
@@ -587,4 +616,18 @@ func readSecret(envKey string, fileEnvKey string, defaultFile string) string {
 		return ""
 	}
 	return strings.TrimSpace(string(data))
+}
+
+func readSecretWithFallback(primaryEnvKey, legacyEnvKey, primaryFileEnvKey, legacyFileEnvKey, defaultFile string) string {
+	if value := strings.TrimSpace(os.Getenv(primaryEnvKey)); value != "" {
+		return value
+	}
+	if path := strings.TrimSpace(os.Getenv(primaryFileEnvKey)); path != "" {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return ""
+		}
+		return strings.TrimSpace(string(data))
+	}
+	return readSecret(legacyEnvKey, legacyFileEnvKey, defaultFile)
 }

@@ -114,7 +114,7 @@ export interface ManagerUpdateDrawerProps {
   checkDisabled?: boolean;
 }
 
-export const RECOVERY_RESTORE_COMMAND = 'cpa-manager-plus restore-pre-migrate --latest --confirm';
+export const RECOVERY_RESTORE_COMMAND = 'cpamp restore-pre-migrate --latest --confirm';
 
 function formatMB(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
@@ -126,7 +126,7 @@ function sanitizeShellArg(value: string): string {
 
 function normalizeComposeServiceName(raw: string): string {
   const trimmed = raw.trim();
-  return /^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(trimmed) ? trimmed : 'cpa-manager-plus';
+  return /^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(trimmed) ? trimmed : 'cpamp';
 }
 
 function pickDefaultNativeAsset(assets: string[]): string {
@@ -199,7 +199,7 @@ function DrawerReleaseDetails({
 
   const [dockerRegistry, setDockerRegistry] = useState<'dockerhub' | 'ghcr'>('dockerhub');
   const [dockerMode, setDockerMode] = useState<'compose' | 'run'>('compose');
-  const [dockerTarget, setDockerTarget] = useState('cpa-manager-plus');
+  const [dockerTarget, setDockerTarget] = useState('cpamp');
   const [copyState, setCopyState] = useState<'idle' | 'copied' | 'copy_failed'>('idle');
   const [commandCopyState, setCommandCopyState] = useState<'idle' | 'copied' | 'copy_failed'>(
     'idle'
@@ -215,10 +215,7 @@ function DrawerReleaseDetails({
   const releaseUrl = buildDashboardVersionReleaseURL('manager', info.release.version);
   const releaseTag = normalizeDashboardReleaseTag(info.release.version) || info.release.version;
   const dockerImages = info.distribution.docker.images ?? [];
-  const registryRepo =
-    dockerRegistry === 'ghcr'
-      ? 'ghcr.io/seakee/cpa-manager-plus'
-      : 'seakee/cpa-manager-plus';
+  const registryRepo = dockerRegistry === 'ghcr' ? 'ghcr.io/cpamp-hq/cpamp' : 'seakee/cpamp';
   const matchedImage =
     dockerImages.find((entry) => entry.role === dockerVariant && entry.name === registryRepo) ??
     dockerImages.find((entry) => entry.role === dockerVariant) ??
@@ -295,7 +292,7 @@ function DrawerReleaseDetails({
     ? selectedAsset
     : nativeAssets[0] || '';
   const assetDownloadUrl = activeAsset
-    ? `https://github.com/seakee/CPA-Manager-Plus/releases/download/${encodeURIComponent(releaseTag)}/${encodeURIComponent(activeAsset)}`
+    ? `https://github.com/cpamp-hq/cpamp/releases/download/${encodeURIComponent(releaseTag)}/${encodeURIComponent(activeAsset)}`
     : '';
   const extractedDir = activeAsset.endsWith('.tar.gz')
     ? activeAsset.slice(0, -'.tar.gz'.length)
@@ -309,7 +306,7 @@ function DrawerReleaseDetails({
     ? activeAsset.endsWith('.zip')
       ? `curl -fLO ${safeDownloadUrl}`
       : extractedDir
-        ? `curl -fLO ${safeDownloadUrl} && tar -xzf ${safeAsset} && sudo ./${safeExtractedDir}/cpa-manager-plusctl upgrade --home /opt/cpa-manager-plus`
+        ? `curl -fLO ${safeDownloadUrl} && tar -xzf ${safeAsset} && sudo ./${safeExtractedDir}/cpampctl upgrade --home /opt/cpamp`
         : `curl -fLO ${safeDownloadUrl} && tar -xzf ${safeAsset}`
     : '';
 

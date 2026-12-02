@@ -6,7 +6,8 @@ import {
   type UsageImportSessionStatus,
 } from '@/services/api/usageService';
 
-const STORAGE_KEY = 'cpa-manager-plus:usage-import-sessions:v1';
+const STORAGE_KEY = 'cpamp:usage-import-sessions:v1';
+const LEGACY_STORAGE_KEY = 'cpa-manager-plus:usage-import-sessions:v1';
 const DEFAULT_POLL_INTERVAL_MS = 500;
 const DEFAULT_CANCEL_POLL_INTERVAL_MS = 250;
 const DEFAULT_CANCEL_SETTLE_TIMEOUT_MS = 30_000;
@@ -428,7 +429,7 @@ function readStoredSessions(
 ): Record<string, StoredUsageImportSession> {
   if (!storage) return {};
   try {
-    const raw = storage.getItem(STORAGE_KEY);
+    const raw = storage.getItem(STORAGE_KEY) ?? storage.getItem(LEGACY_STORAGE_KEY);
     if (!raw) return {};
     const parsed = JSON.parse(raw) as unknown;
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
@@ -459,10 +460,13 @@ function writeStoredSessions(
   if (!storage) return;
   try {
     if (Object.keys(sessions).length === 0) {
+      // Remove the fallback first so completed or cancelled sessions cannot reappear.
+      storage.removeItem(LEGACY_STORAGE_KEY);
       storage.removeItem(STORAGE_KEY);
       return;
     }
     storage.setItem(STORAGE_KEY, JSON.stringify(sessions));
+    storage.removeItem(LEGACY_STORAGE_KEY);
   } catch {
     // Resumability storage is best-effort; the active upload remains usable.
   }

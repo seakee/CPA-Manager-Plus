@@ -52,15 +52,15 @@ jobs:
         shell: bash
         run: |
           gh release download qualification-src11-0e106589baef-20261014 \
-            --repo seakee/CPA-Manager-Plus \
+            --repo cpamp-hq/cpamp \
             --pattern src-11-0e106589baef-sealed-evidence.tar.gz --dir "$RUNNER_TEMP/src11-download"
       - name: Download original RET-01 case bytes for strict cross-platform verification
         shell: bash
         run: |
           gh release download qualification-ret01-82e2287ed64e-20261014 \
-            --repo seakee/CPA-Manager-Plus \
+            --repo cpamp-hq/cpamp \
             --pattern ret-01-82e2287ed64e-sealed-evidence.zip --dir "$RUNNER_TEMP/ret01-download"
-          gh api repos/seakee/CPA-Manager-Plus/releases/412621764 > "$RUNNER_TEMP/ret01-release.json"
+          gh api repos/cpamp-hq/cpamp/releases/412621764 > "$RUNNER_TEMP/ret01-release.json"
           python bin/qualification/materialize-src11.py --case ret-01 \
             --release-metadata "$RUNNER_TEMP/ret01-release.json" \
             --archive "$RUNNER_TEMP/ret01-download/ret-01-82e2287ed64e-sealed-evidence.zip" \
@@ -80,9 +80,9 @@ jobs:
       - name: Verify RET-02 hosting identity and bytes
         shell: bash
         run: |
-          gh release download "$RET02_TAG" --repo seakee/CPA-Manager-Plus \
+          gh release download "$RET02_TAG" --repo cpamp-hq/cpamp \
             --pattern "$RET02_ASSET" --dir "$RUNNER_TEMP/ret02-download"
-          gh api "repos/seakee/CPA-Manager-Plus/releases/$RET02_RELEASE_ID" > "$RUNNER_TEMP/ret02-release.json"
+          gh api "repos/cpamp-hq/cpamp/releases/$RET02_RELEASE_ID" > "$RUNNER_TEMP/ret02-release.json"
           python bin/qualification/materialize-src11.py --case ret-02 \
             --release-metadata "$RUNNER_TEMP/ret02-release.json" \
             --archive "$RUNNER_TEMP/ret02-download/$RET02_ASSET" --output "$RUNNER_TEMP/ret02-original"
@@ -181,9 +181,9 @@ jobs:
         shell: bash
         run: |
           gh release download "$RETENTION_TAG" \
-            --repo seakee/CPA-Manager-Plus \
+            --repo cpamp-hq/cpamp \
             --pattern "$RETENTION_ASSET" --dir "$RUNNER_TEMP/ret01-download"
-          gh api "repos/seakee/CPA-Manager-Plus/releases/$RETENTION_RELEASE_ID" > "$RUNNER_TEMP/ret01-release.json"
+          gh api "repos/cpamp-hq/cpamp/releases/$RETENTION_RELEASE_ID" > "$RUNNER_TEMP/ret01-release.json"
           python bin/qualification/materialize-src11.py --case "${{ matrix.case }}" \
             --release-metadata "$RUNNER_TEMP/ret01-release.json" \
             --archive "$RUNNER_TEMP/ret01-download/$RETENTION_ASSET" \
@@ -252,10 +252,10 @@ jobs:
       - name: Download and materialize RET-03 original immutable bytes
         shell: bash
         run: |
-          gh release download "$RET03_TAG" --repo seakee/CPA-Manager-Plus \
+          gh release download "$RET03_TAG" --repo cpamp-hq/cpamp \
             --pattern "$RET03_ASSET" --dir "$RUNNER_TEMP/ret03-download"
-          gh api "repos/seakee/CPA-Manager-Plus/releases/$RET03_RELEASE_ID" > "$RUNNER_TEMP/ret03-release.json"
-          gh api "repos/seakee/CPA-Manager-Plus/git/ref/tags/$RET03_TAG" > "$RUNNER_TEMP/ret03-tag.json"
+          gh api "repos/cpamp-hq/cpamp/releases/$RET03_RELEASE_ID" > "$RUNNER_TEMP/ret03-release.json"
+          gh api "repos/cpamp-hq/cpamp/git/ref/tags/$RET03_TAG" > "$RUNNER_TEMP/ret03-tag.json"
           python bin/qualification/materialize-src11.py --case ret-03 \
             --release-metadata "$RUNNER_TEMP/ret03-release.json" \
             --tag-metadata "$RUNNER_TEMP/ret03-tag.json" \
@@ -308,7 +308,7 @@ jobs:
       - name: Download exact v1.14.4 producer asset
         shell: bash
         run: |
-          gh release download v1.14.4 --repo seakee/CPA-Manager-Plus \
+          gh release download v1.14.4 --repo cpamp-hq/cpamp \
             --pattern cpa-manager-plus_v1.14.4_linux_amd64.tar.gz \
             --dir "$RUNNER_TEMP/ret07-producer"
           python - <<'PY'
@@ -368,7 +368,7 @@ jobs:
       - name: Download exact v1.14.4 producer asset
         shell: bash
         run: |
-          gh release download v1.14.4 --repo seakee/CPA-Manager-Plus \
+          gh release download v1.14.4 --repo cpamp-hq/cpamp \
             --pattern cpa-manager-plus_v1.14.4_linux_amd64.tar.gz \
             --dir "$RUNNER_TEMP/ret07-producer"
           python - <<'PY'
@@ -391,17 +391,17 @@ jobs:
           root.mkdir()
           pin = json.loads(Path('tests/fixtures/phase4a-evidence/ret-07/source-provenance.json').read_text())['sourceArtifact']
           def api(endpoint):
-              return json.loads(subprocess.check_output(['gh', 'api', 'repos/' + pin['repository'] + endpoint], text=True))
+              return json.loads(subprocess.check_output(['gh', 'api', 'repos/cpamp-hq/cpamp' + endpoint], text=True))
           spec = importlib.util.spec_from_file_location('materializer', 'bin/qualification/materialize-src11.py')
           module = importlib.util.module_from_spec(spec)
           spec.loader.exec_module(module)
           module.validate_retention_release(api('/releases/tags/' + pin['tag']), pin, 'ret-07', api('/git/ref/tags/' + pin['tag']))
-          subprocess.run(['gh', 'release', 'download', pin['tag'], '--repo', pin['repository'], '--pattern', pin['archiveName'], '--dir', str(root)], check=True)
+          subprocess.run(['gh', 'release', 'download', pin['tag'], '--repo', 'cpamp-hq/cpamp', '--pattern', pin['archiveName'], '--dir', str(root)], check=True)
           archive = root / pin['archiveName']
           module.materialize_case(archive, root / 'original', 'ret-07')
           historical = json.loads(Path('tests/fixtures/phase4a-evidence/ret-07/historical-original-source.json').read_text())['sourceArtifact']
           module.validate_retention_release(api('/releases/tags/' + historical['tag']), historical, 'ret-07', api('/git/ref/tags/' + historical['tag']))
-          subprocess.run(['gh', 'release', 'download', historical['tag'], '--repo', historical['repository'], '--pattern', historical['archiveName'], '--dir', str(root)], check=True)
+          subprocess.run(['gh', 'release', 'download', historical['tag'], '--repo', 'cpamp-hq/cpamp', '--pattern', historical['archiveName'], '--dir', str(root)], check=True)
           subprocess.run(['python', 'bin/qualification/verify-ret07-evidence.py', '--archive', str(archive), '--historical-archive', str(root / historical['archiveName'])], check=True)
           with open(os.environ['GITHUB_ENV'], 'a') as env:
               env.write('RET07_SEALED_ARCHIVE=' + str(archive) + '\n')
@@ -500,9 +500,9 @@ jobs:
           tag=$(python -c 'import json,sys; print(json.load(open(sys.argv[1]))["sourceArtifact"]["tag"])' "$pin")
           asset=$(python -c 'import json,sys; print(json.load(open(sys.argv[1]))["sourceArtifact"]["archiveName"])' "$pin")
           release_id=$(python -c 'import json,sys; print(json.load(open(sys.argv[1]))["sourceArtifact"]["releaseID"])' "$pin")
-          gh release download "$tag" --repo seakee/CPA-Manager-Plus --pattern "$asset" --dir "$RUNNER_TEMP/mig01-download"
-          gh api "repos/seakee/CPA-Manager-Plus/releases/$release_id" > "$RUNNER_TEMP/mig01-release.json"
-          gh api "repos/seakee/CPA-Manager-Plus/git/ref/tags/$tag" > "$RUNNER_TEMP/mig01-tag.json"
+          gh release download "$tag" --repo cpamp-hq/cpamp --pattern "$asset" --dir "$RUNNER_TEMP/mig01-download"
+          gh api "repos/cpamp-hq/cpamp/releases/$release_id" > "$RUNNER_TEMP/mig01-release.json"
+          gh api "repos/cpamp-hq/cpamp/git/ref/tags/$tag" > "$RUNNER_TEMP/mig01-tag.json"
           python bin/qualification/materialize-src11.py --case mig-01 \
             --release-metadata "$RUNNER_TEMP/mig01-release.json" \
             --tag-metadata "$RUNNER_TEMP/mig01-tag.json" \
@@ -570,11 +570,11 @@ jobs:
         shell: bash
         run: |
           gh release download qualification-mig01-d337ad0eeef2-20261014 \
-            --repo seakee/CPA-Manager-Plus \
+            --repo cpamp-hq/cpamp \
             --pattern mig-01-d337ad0eeef2-sealed-evidence.zip \
             --dir "$RUNNER_TEMP/mig01-download"
-          gh api repos/seakee/CPA-Manager-Plus/releases/412855420 > "$RUNNER_TEMP/mig01-release.json"
-          gh api repos/seakee/CPA-Manager-Plus/git/ref/tags/qualification-mig01-d337ad0eeef2-20261014 > "$RUNNER_TEMP/mig01-tag.json"
+          gh api repos/cpamp-hq/cpamp/releases/412855420 > "$RUNNER_TEMP/mig01-release.json"
+          gh api repos/cpamp-hq/cpamp/git/ref/tags/qualification-mig01-d337ad0eeef2-20261014 > "$RUNNER_TEMP/mig01-tag.json"
           python bin/qualification/materialize-src11.py --case mig-01 \
             --release-metadata "$RUNNER_TEMP/mig01-release.json" \
             --tag-metadata "$RUNNER_TEMP/mig01-tag.json" \
@@ -638,11 +638,11 @@ jobs:
         shell: bash
         run: |
           gh release download qualification-mig01-d337ad0eeef2-20261014 \
-            --repo seakee/CPA-Manager-Plus \
+            --repo cpamp-hq/cpamp \
             --pattern mig-01-d337ad0eeef2-sealed-evidence.zip \
             --dir "$RUNNER_TEMP/mig01-download"
-          gh api repos/seakee/CPA-Manager-Plus/releases/412855420 > "$RUNNER_TEMP/mig01-release.json"
-          gh api repos/seakee/CPA-Manager-Plus/git/ref/tags/qualification-mig01-d337ad0eeef2-20261014 > "$RUNNER_TEMP/mig01-tag.json"
+          gh api repos/cpamp-hq/cpamp/releases/412855420 > "$RUNNER_TEMP/mig01-release.json"
+          gh api repos/cpamp-hq/cpamp/git/ref/tags/qualification-mig01-d337ad0eeef2-20261014 > "$RUNNER_TEMP/mig01-tag.json"
           python bin/qualification/materialize-src11.py --case mig-01 \
             --release-metadata "$RUNNER_TEMP/mig01-release.json" \
             --tag-metadata "$RUNNER_TEMP/mig01-tag.json" \

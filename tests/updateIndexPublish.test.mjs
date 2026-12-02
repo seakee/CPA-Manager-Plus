@@ -11,6 +11,7 @@ import { generateReleaseInfo } from '../bin/release/generate-release-info.mjs';
 import { expectedReleaseAssetNames } from '../bin/release/verify-published-release.mjs';
 import { publishUpdateIndex } from '../bin/release/publish-update-index.mjs';
 import {
+  legacyRepository,
   repository,
   resolveChannels,
   v2DockerRoleTag,
@@ -44,7 +45,7 @@ function scenario({
             breaking: true,
             migration_required: true,
             minimum_direct_upgrade_version: null,
-            upgrade_guide_url: repository + '/releases/tag/' + tag,
+            upgrade_guide_url: legacyRepository + '/releases/tag/' + tag,
           },
           compatibility: { minimum_cpa_version: null },
         }) +
@@ -157,7 +158,7 @@ function scenario({
     run: () =>
       publishUpdateIndex({
         env: {
-          GITHUB_REPOSITORY: 'seakee/CPA-Manager-Plus',
+          GITHUB_REPOSITORY: 'cpamp-hq/cpamp',
           GITHUB_TOKEN: 'fixture',
           WITHDRAW_RELEASE: withdraw,
           RESTORE_RELEASE: restore,
@@ -316,17 +317,17 @@ const notesOneX = (tag) =>
       breaking: false,
       migration_required: false,
       minimum_direct_upgrade_version: null,
-      upgrade_guide_url: repository + '/releases/tag/' + tag,
+      upgrade_guide_url: legacyRepository + '/releases/tag/' + tag,
     },
     compatibility: { minimum_cpa_version: null },
   }) +
   '\n-->';
 const v2ImageRef = (tag, role) =>
-  `seakee/cpa-manager-plus:${v2DockerRoleTag(tag, role)}@${sha256Of(`${role}${tag}-manifest`)}`;
+  `seakee/cpamp:${v2DockerRoleTag(tag, role)}@${sha256Of(`${role}${tag}-manifest`)}`;
 const v2ComposeFor = (tag) => [
-  'name: cpa-manager-plus',
+  'name: cpamp',
   'services:',
-  '  cpa-manager-plus:',
+  '  cpamp:',
   `    image: '${v2ImageRef(tag, 'full')}'`,
   '',
 ].join('\n');
@@ -352,7 +353,7 @@ const v2Pairing = (tag) => ({
     ['slim', 'full'].map((role) => [
       role,
       {
-        repository: 'seakee/cpa-manager-plus',
+        repository: 'seakee/cpamp',
         tag: v2DockerRoleTag(tag, role),
         image_ref: v2ImageRef(tag, role),
         manifest_digest: sha256Of(`${role}${tag}-manifest`),
@@ -390,7 +391,7 @@ const getSignedSlotEntry = (tag) => {
     };
     writeMember('bin/cpamp-launcher', '#!/bin/sh\necho launcher\n', 0o755);
     writeMember('bin/cpamp-runtime-supervisor', '#!/bin/sh\necho supervisor\n', 0o755);
-    writeMember('bin/cpa-manager-plus', '#!/bin/sh\necho manager\n', 0o755);
+    writeMember('bin/cpamp', '#!/bin/sh\necho manager\n', 0o755);
     writeMember('bin/cpamp-ingress', '#!/bin/sh\necho ingress\n', 0o755);
     writeMember(
       'share/cpamp/release/base-abi.json',
@@ -651,7 +652,7 @@ function v2Scenario({
     run: () =>
       publishUpdateIndex({
         env: {
-          GITHUB_REPOSITORY: 'seakee/CPA-Manager-Plus',
+          GITHUB_REPOSITORY: 'cpamp-hq/cpamp',
           GITHUB_TOKEN: 'fixture',
           WITHDRAW_RELEASE: '',
           RESTORE_RELEASE: '',
@@ -760,7 +761,7 @@ describe('v2 beta update index rehearsal', () => {
     writeFileSync(path.join(tampered, 'docker-compose.v2-embedded.yml'), 'services: {}\n');
     await expect(
       publishUpdateIndex({
-        env: { GITHUB_REPOSITORY: 'seakee/CPA-Manager-Plus', GITHUB_TOKEN: 'fixture' },
+        env: { GITHUB_REPOSITORY: 'cpamp-hq/cpamp', GITHUB_TOKEN: 'fixture' },
         fetchImpl: async () => {
           throw new Error('no request expected');
         },
@@ -772,7 +773,7 @@ describe('v2 beta update index rehearsal', () => {
   });
 
   it('rejects a candidate whose checksums.txt digest or relative path is tampered', async () => {
-    const env = { GITHUB_REPOSITORY: 'seakee/CPA-Manager-Plus', GITHUB_TOKEN: 'fixture' };
+    const env = { GITHUB_REPOSITORY: 'cpamp-hq/cpamp', GITHUB_TOKEN: 'fixture' };
     const fetchImpl = async () => {
       throw new Error('no request expected');
     };
@@ -792,7 +793,7 @@ describe('v2 beta update index rehearsal', () => {
     ).rejects.toThrow(/checksums/);
 
     const tamperedPathDir = makeCandidateDirectory(makeV2Info());
-    const nativeName = `cpa-manager-plus-native-v2_${v2Tag}_linux_amd64.tar.gz`;
+    const nativeName = `cpamp-native-v2_${v2Tag}_linux_amd64.tar.gz`;
     const validChecksums = readFileSync(path.join(tamperedPathDir, 'checksums.txt'), 'utf8');
     writeFileSync(
       path.join(tamperedPathDir, 'checksums.txt'),
@@ -815,13 +816,13 @@ describe('v2 beta update index rehearsal', () => {
       path.join(
         tamperedNative,
         'native',
-        `cpa-manager-plus-native-v2_${v2Tag}_linux_amd64.tar.gz`
+        `cpamp-native-v2_${v2Tag}_linux_amd64.tar.gz`
       ),
       'tampered-native-archive\n'
     );
     await expect(
       publishUpdateIndex({
-        env: { GITHUB_REPOSITORY: 'seakee/CPA-Manager-Plus', GITHUB_TOKEN: 'fixture' },
+        env: { GITHUB_REPOSITORY: 'cpamp-hq/cpamp', GITHUB_TOKEN: 'fixture' },
         fetchImpl: async () => {
           throw new Error('no request expected');
         },
@@ -837,7 +838,7 @@ describe('v2 beta update index rehearsal', () => {
     writeFileSync(path.join(tamperedHtml, 'management.html'), 'tampered-management-panel\n');
     await expect(
       publishUpdateIndex({
-        env: { GITHUB_REPOSITORY: 'seakee/CPA-Manager-Plus', GITHUB_TOKEN: 'fixture' },
+        env: { GITHUB_REPOSITORY: 'cpamp-hq/cpamp', GITHUB_TOKEN: 'fixture' },
         fetchImpl: async () => {
           throw new Error('no request expected');
         },
@@ -852,7 +853,7 @@ describe('v2 beta update index rehearsal', () => {
     const directory = makeCandidateDirectory(makeV2Info());
     await expect(
       publishUpdateIndex({
-        env: { GITHUB_REPOSITORY: 'seakee/CPA-Manager-Plus', GITHUB_TOKEN: 'fixture' },
+        env: { GITHUB_REPOSITORY: 'cpamp-hq/cpamp', GITHUB_TOKEN: 'fixture' },
         dryRun: true,
         allowV2Beta: true,
         candidateAssetsDir: directory,
@@ -934,7 +935,7 @@ describe('v2 beta update index rehearsal', () => {
     // is why a non-existent directory reports the gate error, not ENOENT.
     await expect(
       publishUpdateIndex({
-        env: { GITHUB_REPOSITORY: 'seakee/CPA-Manager-Plus', GITHUB_TOKEN: 'fixture' },
+        env: { GITHUB_REPOSITORY: 'cpamp-hq/cpamp', GITHUB_TOKEN: 'fixture' },
         fetchImpl: async () => {
           throw new Error('no request expected');
         },
@@ -1002,7 +1003,7 @@ describe('v2 beta update index rehearsal', () => {
       info.distribution.docker.images.map(({ name, tag }) => ['inspect', name + ':' + tag])
     );
     const writes = s.calls.filter((call) => ['POST', 'PATCH'].includes(call.method));
-    expect(writes.map((call) => [call.method, new URL(call.url).pathname.split('/repos/seakee/CPA-Manager-Plus')[1]])).toEqual([
+    expect(writes.map((call) => [call.method, new URL(call.url).pathname.split('/repos/cpamp-hq/cpamp')[1]])).toEqual([
       ['POST', '/git/trees'], ['POST', '/git/commits'], ['PATCH', '/git/refs/heads/update-channel'],
     ]);
     const [tree, commit, ref] = writes.map((call) => call.body);
@@ -1114,7 +1115,7 @@ describe('v2 beta update index rehearsal', () => {
     expect(s.calls.some((call) => call.docker?.includes('create'))).toBe(true);
   });
   it('rejects truthy non-boolean gate values', async () => {
-    const env = { GITHUB_REPOSITORY: 'seakee/CPA-Manager-Plus', GITHUB_TOKEN: 'fixture' };
+    const env = { GITHUB_REPOSITORY: 'cpamp-hq/cpamp', GITHUB_TOKEN: 'fixture' };
     const fetchImpl = async () => {
       throw new Error('no request expected');
     };
@@ -1230,7 +1231,7 @@ describe('v2 beta update index rehearsal', () => {
     const pubJsonPath = path.join(bitFlipTemp, 'ephemeral.pub.json');
     writeFileSync(pubJsonPath, JSON.stringify(beta2SlotEntry.publicRecord, null, 2) + '\n');
     const cliBitFlip = runCli(
-      { GITHUB_REPOSITORY: 'seakee/CPA-Manager-Plus', GITHUB_TOKEN: 'fixture' },
+      { GITHUB_REPOSITORY: 'cpamp-hq/cpamp', GITHUB_TOKEN: 'fixture' },
       '--dry-run',
       '--allow-v2-beta',
       '--allow-ephemeral-slot-key',

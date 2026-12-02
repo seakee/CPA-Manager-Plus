@@ -20,6 +20,7 @@ import {
   v2EmbeddedComposeFilename,
   v2UpdateIndexFilename,
   repository,
+  legacyRepository,
 } from './update-contract.mjs';
 
 export function verifyCandidate(release, info, sha, options = {}) {
@@ -122,7 +123,7 @@ export function verifyImage(inspected, info, options = {}) {
       return (
         labels?.['org.opencontainers.image.revision'] !== info.release.source_commit ||
         labels?.['org.opencontainers.image.version'] !== tag.slice(1) ||
-        labels?.['org.opencontainers.image.source'] !== repository
+        ![legacyRepository, repository].includes(labels?.['org.opencontainers.image.source'])
       );
     })
   )
@@ -255,10 +256,10 @@ export async function publishUpdateIndex({
           : {}),
       })
     : null;
-  if (env.GITHUB_REPOSITORY !== 'seakee/CPA-Manager-Plus') throw new Error('Unexpected repository');
+  if (env.GITHUB_REPOSITORY !== 'cpamp-hq/cpamp') throw new Error('Unexpected repository');
   const token = env.GITHUB_TOKEN;
   if (!token) throw new Error('Missing GitHub token');
-  const apiBase = 'https://api.github.com/repos/seakee/CPA-Manager-Plus';
+  const apiBase = 'https://api.github.com/repos/cpamp-hq/cpamp';
   const api = async (path, method = 'GET', body, allow404 = false) => {
     const res = await fetchImpl(apiBase + path, {
       method,

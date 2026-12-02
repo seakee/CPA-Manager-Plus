@@ -124,17 +124,17 @@ COPY --from=web-build /out/fullweb-manifest.json ./apps/manager-server/internal/
 WORKDIR /src/apps/manager-server
 RUN go mod download
 RUN python3 /collect-third-party-licenses.py go --module /src/apps/manager-server --component manager --output /out/licenses/manager
-# Note: -trimpath is intentionally omitted on cpa-manager-plus because Go's cmd/go
+# Note: -trimpath is intentionally omitted on cpamp because Go's cmd/go
 # redacts -ldflags from runtime/debug.BuildInfo when -trimpath is set, which would
 # strip the SourceCommit/Version buildinfo stamps verified by `go version -m` below
 # and by bin/release/verify-embedded-candidate.py.
 RUN set -eu; \
     BUILT_AT="${BUILD_DATE:-$(date -u +%Y-%m-%dT%H:%M:%SZ)}"; \
     case "$BUILT_AT" in [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9]Z) ;; *) echo "invalid BUILD_DATE: $BUILT_AT" >&2; exit 1 ;; esac; \
-    CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -ldflags "-s -w -X github.com/seakee/cpa-manager-plus/apps/manager-server/internal/buildinfo.Version=$VERSION -X github.com/seakee/cpa-manager-plus/apps/manager-server/internal/buildinfo.SourceCommit=$SOURCE_COMMIT -X github.com/seakee/cpa-manager-plus/apps/manager-server/internal/buildinfo.BuildDate=$BUILT_AT" -o /out/cpa-manager-plus ./cmd/cpa-manager-plus
+    CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -ldflags "-s -w -X github.com/seakee/cpa-manager-plus/apps/manager-server/internal/buildinfo.Version=$VERSION -X github.com/seakee/cpa-manager-plus/apps/manager-server/internal/buildinfo.SourceCommit=$SOURCE_COMMIT -X github.com/seakee/cpa-manager-plus/apps/manager-server/internal/buildinfo.BuildDate=$BUILT_AT" -o /out/cpamp ./cmd/cpa-manager-plus
 # Verify the real output binary carries this source stamp, not just image labels.
-RUN go version -m /out/cpa-manager-plus | grep -F "SourceCommit=$SOURCE_COMMIT"
-RUN go version -m /out/cpa-manager-plus | grep -F "BuildDate="
+RUN go version -m /out/cpamp | grep -F "SourceCommit=$SOURCE_COMMIT"
+RUN go version -m /out/cpamp | grep -F "BuildDate="
 
 # Packaging smoke without activating production routing authority. The final
 # image consumes the same compiled artifact only after this check passes.
@@ -250,7 +250,7 @@ COPY bin/release/embedded-third-party-inventory.txt /source-inventory.json
 COPY LICENSE /image/usr/local/share/licenses/cpamp/LICENSE
 COPY --from=supervisor-build /out/cpamp-launcher /image/usr/local/bin/cpamp-launcher
 COPY --from=supervisor-build /out/cpamp-runtime-supervisor /image/usr/local/bin/cpamp-runtime-supervisor
-COPY --from=web-package-test /out/cpa-manager-plus /image/usr/local/bin/cpa-manager-plus
+COPY --from=web-package-test /out/cpamp /image/usr/local/bin/cpamp
 COPY --from=ingress-build /out/cpamp-ingress /image/usr/local/bin/cpamp-ingress
 COPY --from=service-build /out/licenses/manager/ /image/usr/local/share/licenses/manager/
 COPY --from=web-build /out/licenses/web/ /image/usr/local/share/licenses/web/
@@ -280,10 +280,10 @@ ARG VERSION
 ARG SOURCE_COMMIT
 LABEL org.opencontainers.image.version=$VERSION \
       org.opencontainers.image.revision=$SOURCE_COMMIT \
-      org.opencontainers.image.source="https://github.com/seakee/CPA-Manager-Plus"
+      org.opencontainers.image.source="https://github.com/cpamp-hq/cpamp"
 COPY --from=supervisor-build /out/cpamp-launcher /usr/local/bin/cpamp-launcher
 COPY --from=supervisor-build /out/cpamp-runtime-supervisor /usr/local/bin/cpamp-runtime-supervisor
-COPY --from=web-package-test /out/cpa-manager-plus /usr/local/bin/cpa-manager-plus
+COPY --from=web-package-test /out/cpamp /usr/local/bin/cpamp
 COPY --from=ingress-build /out/cpamp-ingress /usr/local/bin/cpamp-ingress
 COPY tests/fixtures/r1-embedded-api-transport.json /usr/local/share/cpamp/release/public-api-transport-contract.json
 COPY --from=slim-evidence /image/usr/local/share/licenses/ /usr/local/share/licenses/

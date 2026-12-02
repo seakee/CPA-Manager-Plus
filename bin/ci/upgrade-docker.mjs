@@ -1062,7 +1062,7 @@ function recordProductFixes() {
 // ---------------------------------------------------------------------------
 
 function buildManagerBinary() {
-  const out = path.join(SCRATCH, 'cpa-manager-plus');
+  const out = path.join(SCRATCH, 'cpamp');
   const build = sh('go', ['build', '-o', out, './cmd/cpa-manager-plus'], { cwd: MANAGER_SERVER });
   if (build.code !== 0) {
     throw new Error(`build the v2 binary: ${redactor.redact(tail(build.stderr))}`);
@@ -1465,7 +1465,7 @@ function chain(binary, sourceRoot, targetRoot, label, { sourceDays = null, domai
   assertValue(runReport.result?.stage === 'copy_in', `${label}: run stage=${runReport.result?.stage}`);
   assertValue(runReport.result?.restored === true, `${label}: run restored=${runReport.result?.restored}`);
   const expectedNextTokens = [
-    'cpa-manager-plus',
+    'cpamp',
     'upgrade',
     'reconcile',
     '--legacy',
@@ -1765,11 +1765,11 @@ async function assertWizard(binary, sourceRoot) {
   const env = {
     USAGE_DATA_DIR: root,
     USAGE_DB_PATH: path.join(root, 'usage.sqlite'),
-    CPA_MANAGER_DATA_KEY_PATH: path.join(root, 'data.key'),
-    CPA_MANAGER_ADMIN_KEY: ADMIN_V2,
+    CPAMP_DATA_KEY_PATH: path.join(root, 'data.key'),
+    CPAMP_ADMIN_KEY: ADMIN_V2,
   };
   const init = sh(binary, ['initialize'], { env });
-  evidence.commands.push(commandRecord('cpa-manager-plus initialize', init.code));
+  evidence.commands.push(commandRecord('cpamp initialize', init.code));
   if (init.code !== 0) {
     throw new Error(`initialize a Fresh installation: ${redactor.redact(tail(init.stderr))}`);
   }
@@ -2227,7 +2227,7 @@ async function completeThroughTheGate(binary, completedRoot, sourceRoot, databas
       '--data-key-path', path.join(completedRoot, 'data.key'),
     ],
     'admission:store-connection',
-    { expectExit: 0, env: { CPA_MANAGER_CONFIG: configPath } },
+    { expectExit: 0, env: { CPAMP_CONFIG: configPath } },
   );
 
   const missingPrefix = runCli(
@@ -3669,8 +3669,8 @@ function startHostManager({ name, binary, dataDir, port, adminKey, legacyRoot, e
     ...process.env,
     USAGE_DATA_DIR: dataDir,
     USAGE_DB_PATH: path.join(dataDir, 'usage.sqlite'),
-    CPA_MANAGER_DATA_KEY_PATH: path.join(dataDir, 'data.key'),
-    CPA_MANAGER_ADMIN_KEY: adminKey,
+    CPAMP_DATA_KEY_PATH: path.join(dataDir, 'data.key'),
+    CPAMP_ADMIN_KEY: adminKey,
     HTTP_ADDR: `127.0.0.1:${port}`,
     ...extraEnv,
   };
@@ -3994,7 +3994,7 @@ function runCli(binary, cliArgs, name, { expectExit = null, allowMissingBinary =
 }
 
 function managerBinary() {
-  return path.join(SCRATCH, 'cpa-manager-plus');
+  return path.join(SCRATCH, 'cpamp');
 }
 
 function parseJson(text, label) {

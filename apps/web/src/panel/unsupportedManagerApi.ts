@@ -5,18 +5,18 @@ export type * from '../services/api/usageService';
 import type * as LegacyManager from '../services/api/usageService';
 import { normalizeApiBase } from '../utils/connection';
 
-export const USAGE_SERVICE_ID = 'cpa-manager-plus';
-export const LEGACY_USAGE_SERVICE_ID = 'cpa-manager';
-export const LEGACY_USAGE_SERVICE_IDS = [LEGACY_USAGE_SERVICE_ID, 'cpa-usage-service'] as const;
-export const USAGE_SERVICE_LAST_CPA_BASE_KEY = 'cpa-manager-plus:last-cpa-base';
-export const LEGACY_USAGE_SERVICE_LAST_CPA_BASE_KEY = 'cpa-manager:last-cpa-base';
-export const LEGACY_USAGE_SERVICE_LAST_CPA_BASE_KEYS = [
+export {
+  LEGACY_USAGE_SERVICE_ID,
+  LEGACY_USAGE_SERVICE_IDS,
   LEGACY_USAGE_SERVICE_LAST_CPA_BASE_KEY,
-  'cpa-usage-service:last-cpa-base',
-] as const;
+  LEGACY_USAGE_SERVICE_LAST_CPA_BASE_KEYS,
+  USAGE_SERVICE_ID,
+  USAGE_SERVICE_LAST_CPA_BASE_KEY,
+  isUsageServiceId,
+  readLastUsageServiceCpaBase,
+} from '../services/api/usageServiceIdentity';
 
 export const normalizeUsageServiceBase = normalizeApiBase;
-export const isUsageServiceId = () => false;
 export const getUsageServiceErrorCode = () => '';
 
 const unsupported = async (): Promise<never> => {

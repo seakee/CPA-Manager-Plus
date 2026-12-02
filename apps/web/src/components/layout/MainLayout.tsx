@@ -87,7 +87,7 @@ import {
 
 const SIDEBAR_ICON_SIZE = 20;
 const PIN_BUTTON_ICON_SIZE = 13;
-const GITHUB_REPOSITORY_URL = 'https://github.com/seakee/CPA-Manager-Plus';
+const GITHUB_REPOSITORY_URL = 'https://github.com/cpamp-hq/cpamp';
 const NAV_SECTIONS_STORAGE_KEY = `${STORAGE_KEY_SIDEBAR}-sections`;
 
 const sidebarIcons: NavSidebarIconSet = {
@@ -367,7 +367,7 @@ function MainLayoutContent({
   const visualEffectsMenuRef = useRef<HTMLDivElement | null>(null);
   const headerRef = useRef<HTMLElement | null>(null);
 
-  const fullBrandName = 'CPA Manager Plus';
+  const fullBrandName = 'CPAMP';
   const isLogsPage = routePathname.startsWith('/logs');
   const logsTabParam = isLogsPage ? new URLSearchParams(location.search).get('tab') : null;
   const isLogsViewportLocked =
@@ -1370,19 +1370,19 @@ function MainLayoutContent({
             <div className="sidebar-brand-main">
               <img
                 src={CPAMP_SYMBOL_COLOR_PNG_URL}
-                alt={showSidebarLabels ? '' : 'CPA Manager Plus'}
+                alt={showSidebarLabels ? '' : 'CPAMP'}
                 className="sidebar-brand-symbol"
               />
               {showSidebarLabels && (
                 <>
                   <img
                     src={CPAMP_WORDMARK_COLOR_PNG_URL}
-                    alt="CPA Manager Plus"
+                    alt="CPAMP"
                     className="sidebar-brand-wordmark sidebar-brand-wordmark-light"
                   />
                   <img
                     src={CPAMP_WORDMARK_ON_DARK_PNG_URL}
-                    alt="CPA Manager Plus"
+                    alt="CPAMP"
                     className="sidebar-brand-wordmark sidebar-brand-wordmark-dark"
                   />
                 </>

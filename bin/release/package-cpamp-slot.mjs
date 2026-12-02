@@ -35,7 +35,7 @@ import { parseVersion } from './update-contract.mjs';
 export const REQUIRED_SLOT_BINARIES = Object.freeze([
   'bin/cpamp-launcher',
   'bin/cpamp-runtime-supervisor',
-  'bin/cpa-manager-plus',
+  'bin/cpamp',
   'bin/cpamp-ingress',
 ]);
 

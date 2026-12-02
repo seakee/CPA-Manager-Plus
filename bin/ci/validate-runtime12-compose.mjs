@@ -84,35 +84,35 @@ const document = JSON.parse(
 );
 const services = document.services ?? {};
 const serviceNames = Object.keys(services).sort();
-if (JSON.stringify(serviceNames) !== JSON.stringify(['cpa-manager-plus'])) {
-  fail(`expected single service cpa-manager-plus, got ${serviceNames.join(', ')}`);
+if (JSON.stringify(serviceNames) !== JSON.stringify(['cpamp'])) {
+  fail(`expected single service cpamp, got ${serviceNames.join(', ')}`);
 }
 
-const cpamp = services['cpa-manager-plus'];
+const cpamp = services['cpamp'];
 const published = Object.entries(services).flatMap(([service, config]) =>
   (config.ports ?? []).map((port) => ({ service, ...port }))
 );
 if (
   published.length !== 1 ||
-  published[0].service !== 'cpa-manager-plus' ||
+  published[0].service !== 'cpamp' ||
   Number(published[0].target) !== 18317 ||
   String(published[0].published) !== '18317'
 ) {
-  fail(`expected only cpa-manager-plus 18317:18317, got ${JSON.stringify(published)}`);
+  fail(`expected only cpamp 18317:18317, got ${JSON.stringify(published)}`);
 }
 
 if (cpamp.user) {
-  fail('cpa-manager-plus must start as root so cpamp-launcher can provision /data and drop privileges per child');
+  fail('cpamp must start as root so cpamp-launcher can provision /data and drop privileges per child');
 }
 if ('pid' in cpamp && cpamp.pid !== undefined && cpamp.pid !== null && String(cpamp.pid).trim() !== '') {
-  fail(`cpa-manager-plus must not set pid (${JSON.stringify(cpamp.pid)}); cpamp-launcher requires a private container PID namespace`);
+  fail(`cpamp must not set pid (${JSON.stringify(cpamp.pid)}); cpamp-launcher requires a private container PID namespace`);
 }
 if ('init' in cpamp) {
   if (typeof cpamp.init !== 'boolean') {
-    fail('cpa-manager-plus.init must be a boolean');
+    fail('cpamp.init must be a boolean');
   }
   if (cpamp.init === true) {
-    fail('cpa-manager-plus must not set init: true; cpamp-launcher must run as PID 1');
+    fail('cpamp must not set init: true; cpamp-launcher must run as PID 1');
   }
 }
 const env = cpamp.environment ?? {};
@@ -125,7 +125,7 @@ const graceSeconds = parseGoDurationSeconds(cpamp.stop_grace_period);
 const minGraceSeconds = Math.max(150, (Number.isFinite(drainSeconds) ? drainSeconds : 90) + 60);
 if (!Number.isFinite(drainSeconds) || drainSeconds <= 0 || !Number.isFinite(graceSeconds) || graceSeconds < minGraceSeconds) {
   fail(
-    `cpa-manager-plus must set stop_grace_period >= CPAMP_DRAIN_TIMEOUT + 60s (at least ${minGraceSeconds}s for CPAMP_DRAIN_TIMEOUT=${drainTimeoutRaw}), got ${JSON.stringify(cpamp.stop_grace_period)}`
+    `cpamp must set stop_grace_period >= CPAMP_DRAIN_TIMEOUT + 60s (at least ${minGraceSeconds}s for CPAMP_DRAIN_TIMEOUT=${drainTimeoutRaw}), got ${JSON.stringify(cpamp.stop_grace_period)}`
   );
 }
 const loopbackUrlRules = {
@@ -153,7 +153,7 @@ for (const [key, expected] of Object.entries(loopbackAddrRules)) {
   }
 }
 if ('CPAMP_RUNTIME_TOKEN' in env && String(env.CPAMP_RUNTIME_TOKEN ?? '') !== '') {
-  fail('cpa-manager-plus must not inline CPAMP_RUNTIME_TOKEN in Compose environment');
+  fail('cpamp must not inline CPAMP_RUNTIME_TOKEN in Compose environment');
 }
 
 for (const [name, service] of Object.entries(services)) {
@@ -205,7 +205,7 @@ const dataMount = volumes.find(
     volume.read_only !== true
 );
 if (!dataMount || volumes.length !== 1) {
-  fail(`cpa-manager-plus must mount only named volume cpamp-data:/data rw, got ${JSON.stringify(volumes)}`);
+  fail(`cpamp must mount only named volume cpamp-data:/data rw, got ${JSON.stringify(volumes)}`);
 }
 
 const topVolumes = Object.keys(document.volumes ?? {}).sort();
@@ -214,6 +214,6 @@ if (JSON.stringify(topVolumes) !== JSON.stringify(['cpamp-data'])) {
 }
 
 console.log(
-  'Single-image Compose validation passed: cpa-manager-plus service, one public 18317 mapping, single /data volume, and loopback/socket/privilege invariants'
+  'Single-image Compose validation passed: cpamp service, one public 18317 mapping, single /data volume, and loopback/socket/privilege invariants'
 );
 }

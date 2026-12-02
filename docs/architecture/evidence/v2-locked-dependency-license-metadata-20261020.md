@@ -1,6 +1,6 @@
 # CPAMP v2 — Locked dependency license metadata baseline (2026-10-20)
 
-**Scope:** read-only incremental source inventory for the existing [Release and NOTICE delta](v2-release-candidate-and-licensing-delta-20261020.md). Product source **[`v2@9af6e1faae5b1a24c0ade509354fec1ae3a03a5b`](https://github.com/seakee/CPA-Manager-Plus/commit/9af6e1faae5b1a24c0ade509354fec1ae3a03a5b)**. This report resolves only a *locked dependency-metadata enumeration* gap. It does **not** attest copyright/redistribution compliance, actual shipped contents, a software bill of materials, or Beta/Release readiness.
+**Scope:** read-only incremental source inventory for the existing [Release and NOTICE delta](v2-release-candidate-and-licensing-delta-20261020.md). Product source **[`v2@9af6e1faae5b1a24c0ade509354fec1ae3a03a5b`](https://github.com/cpamp-hq/cpamp/commit/9af6e1faae5b1a24c0ade509354fec1ae3a03a5b)**. This report resolves only a *locked dependency-metadata enumeration* gap. It does **not** attest copyright/redistribution compliance, actual shipped contents, a software bill of materials, or Beta/Release readiness.
 
 ## 1. npm lockfile census (metadata, not shipped bundle)
 

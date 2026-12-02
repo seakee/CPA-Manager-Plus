@@ -167,7 +167,7 @@ func TestEnsurePreMigrateFallbackSnapshotGen0AndGen1Restorable(t *testing.T) {
 		// Reset simulated version back to Gen-1 (downgrade binary) and verify
 		// Gen-1 refuses to open the Gen-2 DB until restore-pre-migrate runs.
 		testOverrideCurrentSchemaGeneration = 0
-		if _, err := Open(dbPath); err == nil || !strings.Contains(err.Error(), "database requires a newer CPA Manager Plus") {
+		if _, err := Open(dbPath); err == nil || !strings.Contains(err.Error(), "database requires a newer CPAMP") {
 			t.Fatalf("expected gen1 binary to refuse gen2 database before restore, got %v", err)
 		}
 

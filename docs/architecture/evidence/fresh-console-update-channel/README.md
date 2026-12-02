@@ -95,7 +95,7 @@ worktree. They and test SQLite/key/claim files are deliberately untracked.
 
 ## Bounded evidence replay after independent review
 
-Review [5579093498](https://github.com/seakee/CPA-Manager-Plus/pull/1015#pullrequestreview-5579093498)
+Review [5579093498](https://github.com/cpamp-hq/cpamp/pull/1015#pullrequestreview-5579093498)
 found no confirmed code defect at implementation HEAD
 `74ca12f1dbffa045258471b9cceee6d6288c0fb5`, but held runtime acceptance because
 the original process records were not available in the PR. The retained process

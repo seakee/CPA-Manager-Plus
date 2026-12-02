@@ -323,10 +323,10 @@ describe('published release verification', () => {
 const v2Tag = 'v2.0.0-beta.1';
 const v2SourceCommit = '8935bce5ea7ce994185ee97acb8a4fdbd9cdd6cc';
 const v2ComposeContent = [
-  'name: cpa-manager-plus',
+  'name: cpamp',
   'services:',
-  '  cpa-manager-plus:',
-  `    image: seakee/cpa-manager-plus:2.0.0-beta.1-full@sha256:${'6'.repeat(64)}`,
+  '  cpamp:',
+  `    image: seakee/cpamp:2.0.0-beta.1-full@sha256:${'6'.repeat(64)}`,
   '',
 ].join('\n');
 const v2ComposeDigest = `sha256:${createHash('sha256').update(v2ComposeContent).digest('hex')}`;
@@ -352,18 +352,18 @@ const v2PairingRecord = () => ({
   },
   images: {
     slim: {
-      repository: 'seakee/cpa-manager-plus',
+      repository: 'seakee/cpamp',
       tag: v2DockerRoleTag(v2Tag, 'slim'),
-      image_ref: `seakee/cpa-manager-plus:2.0.0-beta.1@sha256:${'5'.repeat(64)}`,
+      image_ref: `seakee/cpamp:2.0.0-beta.1@sha256:${'5'.repeat(64)}`,
       manifest_digest: `sha256:${'5'.repeat(64)}`,
       image_config_digest: `sha256:${'7'.repeat(64)}`,
       binary_sha256: `sha256:${'8'.repeat(64)}`,
       release_provenance_sha256: `sha256:${'9'.repeat(64)}`,
     },
     full: {
-      repository: 'seakee/cpa-manager-plus',
+      repository: 'seakee/cpamp',
       tag: v2DockerRoleTag(v2Tag, 'full'),
-      image_ref: `seakee/cpa-manager-plus:2.0.0-beta.1-full@sha256:${'6'.repeat(64)}`,
+      image_ref: `seakee/cpamp:2.0.0-beta.1-full@sha256:${'6'.repeat(64)}`,
       manifest_digest: `sha256:${'6'.repeat(64)}`,
       image_config_digest: `sha256:${'a'.repeat(64)}`,
       binary_sha256: `sha256:${'8'.repeat(64)}`,
@@ -379,7 +379,7 @@ const v2Notes = () =>
       breaking: true,
       migration_required: true,
       minimum_direct_upgrade_version: 'v1.14.10',
-      upgrade_guide_url: `https://github.com/seakee/CPA-Manager-Plus/releases/tag/${v2Tag}`,
+      upgrade_guide_url: `https://github.com/cpamp-hq/cpamp/releases/tag/${v2Tag}`,
     },
     compatibility: { minimum_cpa_version: 'v8.0.55' },
   }) +
@@ -484,7 +484,7 @@ describe('v2 beta published release verification', () => {
 
     // (b1) Native asset in native/ subdirectory missing the native/ prefix in checksums.txt.
     const nativeMissingPrefix = checksummedFixture();
-    const nativeFilename = `cpa-manager-plus-native-v2_${v2Tag}_linux_amd64.tar.gz`;
+    const nativeFilename = `cpamp-native-v2_${v2Tag}_linux_amd64.tar.gz`;
     const checksumPathB1 = path.join(nativeMissingPrefix, 'checksums.txt');
     writeFileSync(
       checksumPathB1,
@@ -541,7 +541,7 @@ describe('v2 beta published release verification', () => {
     expect(assets).toHaveLength(6);
     expect(assets.map(({ name }) => name)).toContain('docker-compose.v2-embedded.yml');
     expect(assets.map(({ name }) => name)).toContain(
-      `cpa-manager-plus-native-v2_${v2Tag}_linux_amd64.tar.gz`
+      `cpamp-native-v2_${v2Tag}_linux_amd64.tar.gz`
     );
     expect(() =>
       verifyPublishedRelease({
@@ -612,7 +612,7 @@ describe('v2 beta published release verification', () => {
 
     const crossPlatform = makeV2ReleaseFixture();
     writeFileSync(
-      path.join(crossPlatform, 'native', `cpa-manager-plus-native-v2_${v2Tag}_linux_arm64.tar.gz`),
+      path.join(crossPlatform, 'native', `cpamp-native-v2_${v2Tag}_linux_arm64.tar.gz`),
       'x\n'
     );
     expect(() =>
@@ -684,7 +684,7 @@ describe('v2 beta published release verification', () => {
     const imageDir = makeV2ReleaseFixture();
     const renamedImage = v2PairingRecord();
     renamedImage.images.slim.manifest_digest = `sha256:${'c'.repeat(64)}`;
-    renamedImage.images.slim.image_ref = `seakee/cpa-manager-plus:2.0.0-beta.1@${renamedImage.images.slim.manifest_digest}`;
+    renamedImage.images.slim.image_ref = `seakee/cpamp:2.0.0-beta.1@${renamedImage.images.slim.manifest_digest}`;
     writeFileSync(
       path.join(imageDir, 'embedded-release-pairing.json'),
       JSON.stringify(renamedImage)
@@ -903,7 +903,7 @@ describe('v2 beta published release verification', () => {
     };
     writeMember('bin/cpamp-launcher', '#!/bin/sh\necho launcher\n', 0o755);
     writeMember('bin/cpamp-runtime-supervisor', '#!/bin/sh\necho supervisor\n', 0o755);
-    writeMember('bin/cpa-manager-plus', '#!/bin/sh\necho manager\n', 0o755);
+    writeMember('bin/cpamp', '#!/bin/sh\necho manager\n', 0o755);
     writeMember('bin/cpamp-ingress', '#!/bin/sh\necho ingress\n', 0o755);
     writeMember(
       'share/cpamp/release/base-abi.json',
@@ -1136,7 +1136,7 @@ describe('v2 beta published release verification', () => {
       })
     ).toThrow(/Missing expected v2 release asset/);
 
-    // Modifying 1 byte inside bin/cpa-manager-plus without re-signing slot-manifest.json
+    // Modifying 1 byte inside bin/cpamp without re-signing slot-manifest.json
     // must fail verifyLocalReleaseAssets even when release-info.json & checksums.txt match the re-gzipped archive
     const modTar = Buffer.from(gunzipSync(readFileSync(slotArchivePath)));
     let offset = 0;
@@ -1147,7 +1147,7 @@ describe('v2 beta published release verification', () => {
       const name = hdr.subarray(0, 100).toString('utf8').replace(/\0.*$/, '');
       const size = Number.parseInt(hdr.subarray(124, 136).toString('utf8').replace(/\0.*$/, '').trim() || '0', 8);
       const dataStart = offset + 512;
-      if (name === 'bin/cpa-manager-plus') {
+      if (name === 'bin/cpamp') {
         modTar[dataStart] ^= 0x01;
         flipped = true;
         break;

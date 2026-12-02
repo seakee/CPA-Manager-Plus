@@ -1,6 +1,6 @@
 # UI Page Patterns & Mandatory UX Standards
 
-This document is the mandatory companion to [`ui-design-system.md`](./ui-design-system.md) (tokens, colours, radius/height scales, and automated CI governance). While `ui-design-system.md` defines the visual tokens, **this document defines the mandatory, reusable UI/UX contract for every CPA Manager Plus v2 screen (`Full Web` and `Panel Lite`).**
+This document is the mandatory companion to [`ui-design-system.md`](./ui-design-system.md) (tokens, colours, radius/height scales, and automated CI governance). While `ui-design-system.md` defines the visual tokens, **this document defines the mandatory, reusable UI/UX contract for every CPAMP v2 screen (`Full Web` and `Panel Lite`).**
 
 All new screens, feature additions, and UI refactors **must reuse the shared primitives and patterns defined here** rather than inventing per-feature layouts, headers, footers, switchers, or card styles.
 
@@ -8,7 +8,7 @@ All new screens, feature additions, and UI refactors **must reuse the shared pri
 
 ## 1. Brand Posture & Golden References
 
-CPA Manager Plus is a **high-density gateway operations console** with crisp light/dark surface hierarchy — not a minimalist consumer app that hides controls. Its visual and interaction identity is anchored by four verified reference implementations:
+CPAMP is a **high-density gateway operations console** with crisp light/dark surface hierarchy — not a minimalist consumer app that hides controls. Its visual and interaction identity is anchored by four verified reference implementations:
 
 - **`/accounts` (`features/accounts/AccountsPage.tsx`)** — Reference for **Resource Management Workspaces** (`P1`).
 - **`/monitoring` (`features/monitoring/MonitoringCenterPage.tsx`)** — Reference for **Observability & Analytics Workspaces** (`P2`).

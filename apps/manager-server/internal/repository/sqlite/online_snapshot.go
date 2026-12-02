@@ -43,7 +43,7 @@ type snapshotManifestEntry struct {
 }
 
 // CreateOnlineSnapshot creates an online, self-contained SQLite + data.key
-// snapshot compatible with `cpa-manager-plus manager-data-snapshot restore`.
+// snapshot compatible with `cpamp manager-data-snapshot restore`.
 // It uses `VACUUM INTO` so the resulting database image is rollback-free and
 // independent of any live WAL/SHM sidecars.
 func CreateOnlineSnapshot(ctx context.Context, db *sql.DB, dbPath, dataKeyPath, snapshotDir string) (returnErr error) {

@@ -31,7 +31,7 @@ assertion alone is not proof of isolation. Do not create a snapshot from an
 uncontrolled live source. This slice adds only the check:
 
 ```sh
-cpa-manager-plus legacy-preflight --upgrade-check \
+cpamp legacy-preflight --upgrade-check \
   --db /private/source/usage.sqlite \
   --data-key /private/source/data.key \
   --config /private/source/config.json \
@@ -355,14 +355,14 @@ hard `false`; the new surface grants no migration authority.
   derived. The second whole-tree fingerprint is evidence too: if it cannot be
   taken after the copy, the report blocks with `upgrade_source_unreadable`
   instead of trusting the pre-copy value.
-- **CLI.** `cpa-manager-plus upgrade preflight --legacy <dir> --source-version
+- **CLI.** `cpamp upgrade preflight --legacy <dir> --source-version
   <release> [--target-dir DIR] [--scratch-dir DIR] [--json]` prints the report
   and exits 0 (ready), 1 (blocked) or 2 (usage/environment/retryable).
   `--target-dir` is required when the Manager database path cannot be derived;
-  the command never substitutes the working directory. `cpa-manager-plus upgrade
+  the command never substitutes the working directory. `cpamp upgrade
   status [--json] [--db-path PATH] [--scratch-dir DIR]` reads the operation row
   from a private snapshot, so both work on non-writable volumes.
-  `cpa-manager-plus upgrade migrate [--json] [--db-path PATH]` is the one command
+  `cpamp upgrade migrate [--json] [--db-path PATH]` is the one command
   that adds upgrade columns an older store lacks; it needs the v2 Manager
   stopped and holds the same process lock for its proof snapshot and its single
   writable open. That snapshot is
@@ -454,7 +454,7 @@ migration authority.
   migration or row write occurs. Admission keeps those same bytes `in_progress`.
   Sidecars appearing after rename or just before cleanup likewise retain the
   marker and cause a typed conflict. Preserve refused evidence, move unexpected
-  DB and sidecars aside, then rerun `cpa-manager-plus upgrade run`. Older-version,
+  DB and sidecars aside, then rerun `cpamp upgrade run`. Older-version,
   unknown-phase, unreadable, different-database or different-backup markers
   are unresumable; preserve the data root and verified backup and recover into
   an empty v2 root with `upgrade run`. Deleting the marker is not recovery.
@@ -523,7 +523,7 @@ migration authority.
   is read back from the persisted row after the commit, so `updatedAtMs` reports
   the durable `updated_at_ms`: a first run no longer prints `0`, and a rerun that
   rewrites the row reports the timestamp it just wrote.
-- **CLI.** `cpa-manager-plus upgrade run --legacy <dir> --source-version
+- **CLI.** `cpamp upgrade run --legacy <dir> --source-version
   <release> [--target <dir>] [--bundle <dir>] [--scratch-dir DIR] [--json]` runs
   the preflight gate first (a blocked source writes nothing), then the copy-in,
   and prints the same `Result` that the record holds. An explicit `--target`
@@ -540,7 +540,7 @@ migration authority.
   `committing` targets are inspected only through private snapshots.
   Both marker phases use private snapshots for Manager credential fallback;
   staging itself is never a credential authority. The run stops at copy-in and prints
-  `cpa-manager-plus upgrade status --db-path <v2 database>` plus a note that
+  `cpamp upgrade status --db-path <v2 database>` plus a note that
   reconciliation is a separate authorised step this build does not ship; it
   prints no command that this build cannot dispatch. Every subcommand shares the
   exit contract: 0 ready, 1 a blocked preflight or a typed operational refusal
@@ -1078,7 +1078,7 @@ marked day as complete, and none of them changes the numbers:
 
 ### CLI
 
-`cpa-manager-plus upgrade reconcile --legacy <dir> --source-version <release>
+`cpamp upgrade reconcile --legacy <dir> --source-version <release>
 [--target <dir>] [--bundle <dir>] [--scratch-dir DIR] [--json]
 [--acknowledge <day>]… [--acknowledge-parity-gaps]` runs the preflight gate
 first, then the reconciliation. The declaration is required for the same reason
@@ -1318,7 +1318,7 @@ socket, so it *prepares* an exact invocation and *records* a proven verdict.
   `upgrade_operations` table predates the current columns is therefore reported as
   `upgrade_store_schema_outdated` (naming the missing columns) instead of
   surfacing raw SQL, and the command exits 1. The remedy the refusal prints is
-  `cpa-manager-plus upgrade migrate [--db-path PATH]`: it takes the v2
+  `cpamp upgrade migrate [--db-path PATH]`: it takes the v2
   data-root process lock first, proves from a private snapshot that the store
   holds the row the copy-in records (`source_kind` `upgraded-legacy`,
   `domains_done` contains `source_copy`, both fingerprints and the backup
@@ -1343,7 +1343,7 @@ socket, so it *prepares* an exact invocation and *records* a proven verdict.
 - **`upgrade run` stops at the copy-in.** It performs preflight plus copy-in,
   never reconciliation, and records the 1.x data directory it read so a later
   rollback can bind its volume. It prints exactly
-  `cpa-manager-plus upgrade status --db-path <v2 database>` and says that
+  `cpamp upgrade status --db-path <v2 database>` and says that
   reconciliation is a separate authorised step this build does not ship; it
   names no subcommand this build cannot dispatch. A recorded stage beyond
   `copy_in` — including a terminal `rolled_back` — is reported as-is with no

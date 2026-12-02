@@ -55,7 +55,7 @@ func New(ctx context.Context, cfg config.Config, options Options) (*Context, err
 	manager := collector.NewManager(cfg, st)
 	serviceID := options.ServiceID
 	if serviceID == "" {
-		serviceID = "cpa-manager-plus"
+		serviceID = "cpamp"
 	}
 	startedAt := options.StartedAt
 	if startedAt <= 0 {

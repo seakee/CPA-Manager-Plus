@@ -183,7 +183,7 @@ test('buildPanel runs build:panel from the repository root and fails when it fai
 
 const configOptions = {
   managementKey: KEY,
-  repository: 'https://github.com/seakee/CPA-Manager-Plus',
+  repository: 'https://github.com/cpamp-hq/cpamp',
   disableControlPanel: false,
   disableAutoUpdatePanel: true,
 };
@@ -193,7 +193,7 @@ test('the legacy layout is the documented remote-management configuration', () =
   assert.match(config, /^remote-management:\n {2}allow-remote: true\n {2}secret-key: "cpampd-lite-key-test"\n/m);
   assert.match(config, /^ {2}disable-control-panel: false$/m);
   assert.match(config, /^ {2}disable-auto-update-panel: true$/m);
-  assert.match(config, /^ {2}panel-github-repository: "https:\/\/github\.com\/seakee\/CPA-Manager-Plus"$/m);
+  assert.match(config, /^ {2}panel-github-repository: "https:\/\/github\.com\/cpamp-hq\/cpamp"$/m);
   assert.match(config, /^request-retry: 3$/m);
   assert.doesNotMatch(config, /config-version|^management:/m);
   assert.equal(persistedRequestRetry(config), 3);
@@ -205,7 +205,7 @@ test('the v8 layout moves the same fields under management and routing', () => {
   assert.match(config, /^management:\n {2}allow-remote: true\n {2}secret-key: "cpampd-lite-key-test"\n/m);
   assert.match(config, /^ {2}disable-control-panel: true$/m);
   assert.match(config, /^ {2}disable-auto-update-panel: false$/m);
-  assert.match(config, /^ {2}panel-github-repository: "https:\/\/github\.com\/seakee\/CPA-Manager-Plus"$/m);
+  assert.match(config, /^ {2}panel-github-repository: "https:\/\/github\.com\/cpamp-hq\/cpamp"$/m);
   assert.match(config, /^routing:\n {2}retry:\n {4}request-retry: 3$/m);
   assert.doesNotMatch(config, /remote-management|^requests:/m);
   assert.equal(persistedRequestRetry(config), 3);
@@ -1113,7 +1113,7 @@ test('arguments: defaults, every flag, and usage errors', () => {
   assert.deepEqual(defaults.staticPathModes, ['config-sibling-static', 'explicit-management-static-path']);
   assert.equal(defaults.panelSource, 'stub');
   assert.equal(defaults.panel, DEFAULT_PANEL);
-  assert.equal(defaults.repository, 'seakee/CPA-Manager-Plus');
+  assert.equal(defaults.repository, 'cpamp-hq/cpamp');
   assert(!defaults.bundleOnly && !defaults.skipBuild && !defaults.buildCpaImage);
 
   const parsed = parseArgs([
@@ -1528,7 +1528,7 @@ test('stub mode accepts the served download and records the two release-server r
   fs.writeFileSync(panelPath, GOOD_HTML);
   const tmpBase = fs.mkdtempSync(path.join(os.tmpdir(), 'cpampd-lite-test-base-'));
   t.after(() => fs.rmSync(tmpBase, { recursive: true, force: true }));
-  const paths = releasePaths('seakee/CPA-Manager-Plus');
+  const paths = releasePaths('cpamp-hq/cpamp');
 
   const servers = new Map();
   let log = 'Using default temp DH parameters\nACCEPT\n';

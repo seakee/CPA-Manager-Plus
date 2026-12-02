@@ -105,7 +105,7 @@ func handDestinationConnection(
 	resolution, err := managerconfig.ResolveLegacyConnectionAuthority(managerCfg, managerOK, setup, setupOK)
 	if err != nil {
 		return newUpgradeError(UpgradeErrorCPAConnectionConflict,
-			"the stored manager_config_v1 and legacy setup rows disagree about the CPA connection, so this import did not choose a side; repair the stored connection with `cpa-manager-plus store-cpa-connection --repair-conflict` while Manager Server is stopped, then re-run the import", err)
+			"the stored manager_config_v1 and legacy setup rows disagree about the CPA connection, so this import did not choose a side; repair the stored connection with `cpamp store-cpa-connection --repair-conflict` while Manager Server is stopped, then re-run the import", err)
 	}
 	_, hasV2Revision, err := st.Settings.LoadPersistedCPAConnectionRevision(ctx)
 	if err != nil {
@@ -119,13 +119,13 @@ func handDestinationConnection(
 		if !sameStagedBinding {
 			if hasV2Revision || !matchesUnchangedSourceConnection(ctx, provenance, storedURL, storedKey) {
 				return newUpgradeError(UpgradeErrorCPAConnectionConflict, fmt.Sprintf(
-					"the Manager already holds a CPA connection to %s, and this import will not repoint it at %s; the destination was staged and its secret stays recorded, so repair the stored connection with `cpa-manager-plus store-cpa-connection --repair-conflict` while Manager Server is stopped and re-run the import",
+					"the Manager already holds a CPA connection to %s, and this import will not repoint it at %s; the destination was staged and its secret stays recorded, so repair the stored connection with `cpamp store-cpa-connection --repair-conflict` while Manager Server is stopped and re-run the import",
 					redactURLUserinfo(storedURL), redactURLUserinfo(destinationURL)), nil)
 			}
 		}
 	} else if err := resolution.ValidateRequestedLegacyConnection(input); err != nil {
 		return newUpgradeError(UpgradeErrorCPAConnectionConflict,
-			"a partial stored CPA connection contradicts this destination, and this import does not combine two partial rows into one; repair the stored connection with `cpa-manager-plus store-cpa-connection --repair-conflict` while Manager Server is stopped, then re-run the import", err)
+			"a partial stored CPA connection contradicts this destination, and this import does not combine two partial rows into one; repair the stored connection with `cpamp store-cpa-connection --repair-conflict` while Manager Server is stopped, then re-run the import", err)
 	}
 
 	next := managerCfg

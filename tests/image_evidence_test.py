@@ -550,7 +550,7 @@ class ImageEvidenceTests(unittest.TestCase):
                 evidence.validate_provenance(candidate, "manager", VERSION, SHA, files.__getitem__)
 
     def test_provenance_binds_final_binary_and_web_manifest_bytes(self):
-        for path in ("/usr/local/bin/cpa-manager-plus", "/usr/local/share/cpamp/release/fullweb-manifest.json"):
+        for path in ("/usr/local/bin/cpamp", "/usr/local/share/cpamp/release/fullweb-manifest.json"):
             files, _, provenance = self.fixture()
             files[path] += b"changed"
             with self.subTest(path=path), self.assertRaisesRegex(ValueError, "component hash mismatch"):
@@ -572,8 +572,8 @@ class ImageEvidenceTests(unittest.TestCase):
         self.assertEqual([item["name"] for item in provenance["components"]],
                          ["manager", "ingress", "runtime-supervisor", "cpa", "web"])
         self.assertEqual([item["path"] for item in provenance["components"]],
-                         ["bin/cpa-manager-plus", "bin/cpa-manager-plus-ingress",
-                          "bin/cpa-manager-plus-runtime-supervisor", "bin/cli-proxy-api",
+                         ["bin/cpamp", "bin/cpamp-ingress",
+                          "bin/cpamp-runtime-supervisor", "bin/cli-proxy-api",
                           "share/cpamp/release/fullweb-manifest.json"])
         self.assertNotIn("base-image", inventory["components"])
         self.assertEqual(set(inventory["licenseCoverage"]),
@@ -839,7 +839,7 @@ class DockerContracts(unittest.TestCase):
             with self.subTest(version=version, commit=commit):
                 self.assertEqual(result.returncode == 0, success, result.stderr)
         self.assertIn('RUN VERSION="$VERSION" npm run build', text)
-        self.assertIn('RUN go version -m /out/cpa-manager-plus | grep -F "BuildDate="', text)
+        self.assertIn('RUN go version -m /out/cpamp | grep -F "BuildDate="', text)
         self.assertIn("-X main.Version=$VERSION -X main.SourceCommit=$SOURCE_COMMIT", text)
         self.assertIn("/image/usr/local/share/cpamp/release/base-abi.json", text)
 

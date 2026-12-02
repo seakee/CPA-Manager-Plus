@@ -63,19 +63,19 @@ export function DatabaseMaintenanceBanner() {
             <section className={styles.commandBlock}>
               <h3>{t('database_maintenance.docker_title')}</h3>
               <code>
-                <span>docker compose stop cpa-manager-plus</span>
+                <span>docker compose stop cpamp</span>
                 <span>docker compose run --rm --no-deps \</span>
                 <span>
-                  &nbsp;&nbsp;cpa-manager-plus cleanup-derived --db-path /data/usage.sqlite
+                  &nbsp;&nbsp;cpamp cleanup-derived --db-path /data/usage.sqlite
                 </span>
-                <span>docker compose start cpa-manager-plus</span>
+                <span>docker compose start cpamp</span>
               </code>
             </section>
             <section className={styles.commandBlock}>
               <h3>{t('database_maintenance.native_title')}</h3>
               <code>
-                <span>cpa-manager-plus {CLEANUP_COMMAND}</span>
-                <span>cpa-manager-plus {CLEANUP_COMMAND} --db-path /path/to/usage.sqlite</span>
+                <span>cpamp {CLEANUP_COMMAND}</span>
+                <span>cpamp {CLEANUP_COMMAND} --db-path /path/to/usage.sqlite</span>
               </code>
             </section>
           </div>

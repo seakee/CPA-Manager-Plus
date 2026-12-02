@@ -393,7 +393,7 @@ c=sqlite3.connect('/data/usage.sqlite');v=json.loads(c.execute("select value fro
   const takeoverHealth = await fetch(origin + '/health');
   assert.equal(takeoverHealth.status, 200, 'claimed Fresh takeover must report /health 200');
   assert(
-    (await takeoverHealth.text()).includes('"service":"cpa-manager-plus"'),
+    (await takeoverHealth.text()).includes('"service":"cpamp"'),
     'takeover /health must carry the Manager service identity'
   );
   pass('Fresh takeover /health is 200 with the Manager service identity');

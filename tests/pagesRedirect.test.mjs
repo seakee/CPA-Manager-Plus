@@ -228,6 +228,7 @@ describe('legacy GitHub Pages redirect', () => {
     for (const name of PAGES) {
       const html = readRedirectAsset(name);
 
+      expect(html, `${name} title`).toContain('<title>CPAMP has moved</title>');
       expect(html, `${name} noindex`).toMatch(/<meta name="robots" content="noindex"\s*\/?>/);
       expect(html, `${name} canonical`).toContain('<link rel="canonical"');
       expect(html, `${name} no external assets`).not.toMatch(/(src|href)="https?:\/\/(?!cpamp-)/);

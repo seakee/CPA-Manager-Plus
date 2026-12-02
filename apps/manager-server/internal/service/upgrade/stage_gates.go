@@ -45,7 +45,7 @@ func RequirePendingReconcileClear(recorded model.UpgradeOperation, stepName stri
 		return nil
 	}
 	return newUpgradeError(UpgradeErrorReconcileMismatch, fmt.Sprintf(
-		"reconciliation dates remain unacknowledged before %s (%s); re-run cpa-manager-plus upgrade reconcile with explicit acknowledgment, and nothing was written",
+		"reconciliation dates remain unacknowledged before %s (%s); re-run cpamp upgrade reconcile with explicit acknowledgment, and nothing was written",
 		stepName, strings.Join(recorded.PendingReconcileDays, ", ")), nil)
 }
 
@@ -54,7 +54,7 @@ func RequirePendingReconcileClear(recorded model.UpgradeOperation, stepName stri
 func RequireCPAImportStage(ctx context.Context, q rowQueryer, recorded model.UpgradeOperation, found bool) error {
 	if !found {
 		return newUpgradeError(UpgradeErrorCPAStageConflict,
-			"the v2 data root holds no recorded copy-in; run cpa-manager-plus upgrade run and reconcile before importing the CPA, and nothing was written", nil)
+			"the v2 data root holds no recorded copy-in; run cpamp upgrade run and reconcile before importing the CPA, and nothing was written", nil)
 	}
 	switch recorded.Stage {
 	case model.UpgradeStageReconcile, model.UpgradeStageCPAImport:
@@ -63,7 +63,7 @@ func RequireCPAImportStage(ctx context.Context, q rowQueryer, recorded model.Upg
 		case model.UpgradeStageReconcile, model.UpgradeStageCPAImport:
 		case "", model.UpgradeStagePreflight, model.UpgradeStageCopyIn:
 			return newUpgradeError(UpgradeErrorCPAStageConflict,
-				"the upgrade failed before reconciliation completed; run cpa-manager-plus upgrade reconcile first, and nothing was written", nil)
+				"the upgrade failed before reconciliation completed; run cpamp upgrade reconcile first, and nothing was written", nil)
 		default:
 			return newUpgradeError(UpgradeErrorCPAStageConflict, fmt.Sprintf(
 				"the upgrade failed after reaching %q and cannot resume at %s; nothing was written",
@@ -71,7 +71,7 @@ func RequireCPAImportStage(ctx context.Context, q rowQueryer, recorded model.Upg
 		}
 	case model.UpgradeStageCopyIn:
 		return newUpgradeError(UpgradeErrorCPAStageConflict,
-			"the upgrade is still at stage copy_in and has not been reconciled; run cpa-manager-plus upgrade reconcile first, and nothing was written", nil)
+			"the upgrade is still at stage copy_in and has not been reconciled; run cpamp upgrade reconcile first, and nothing was written", nil)
 	case model.UpgradeStageExternalConnect:
 		return newUpgradeError(UpgradeErrorCPAStageConflict,
 			"external_connect has already bound this upgrade to an External CPA; Managed CPA import and External CPA connect are mutually exclusive, and nothing was written", nil)
@@ -102,7 +102,7 @@ func RequireCPAImportStage(ctx context.Context, q rowQueryer, recorded model.Upg
 	for _, domain := range established {
 		if !recorded.HasDomain(domain) {
 			return newUpgradeError(UpgradeErrorCPAStageConflict, fmt.Sprintf(
-				"the recorded operation is missing reconciled domain %q; run cpa-manager-plus upgrade reconcile first, and nothing was written", domain), nil)
+				"the recorded operation is missing reconciled domain %q; run cpamp upgrade reconcile first, and nothing was written", domain), nil)
 		}
 	}
 	return nil
@@ -123,14 +123,14 @@ func RequireExternalConnectStage(ctx context.Context, q rowQueryer, recorded mod
 		case model.UpgradeStageReconcile, model.UpgradeStageExternalConnect:
 		case "", model.UpgradeStagePreflight, model.UpgradeStageCopyIn:
 			return newUpgradeError(UpgradeErrorExternalNotApplicable,
-				"the recorded operation has not completed reconciliation yet; run cpa-manager-plus upgrade reconcile first, and nothing was written", nil)
+				"the recorded operation has not completed reconciliation yet; run cpamp upgrade reconcile first, and nothing was written", nil)
 		default:
 			return newUpgradeError(UpgradeErrorExternalNotApplicable,
 				fmt.Sprintf("the recorded operation failed after reaching %q, which cannot enter the External connect step; nothing was written", recorded.LastForwardStage), nil)
 		}
 	case model.UpgradeStageCopyIn:
 		return newUpgradeError(UpgradeErrorExternalNotApplicable,
-			"the recorded operation is still at stage copy_in and has not completed reconciliation; run cpa-manager-plus upgrade reconcile first, and nothing was written", nil)
+			"the recorded operation is still at stage copy_in and has not completed reconciliation; run cpamp upgrade reconcile first, and nothing was written", nil)
 	case model.UpgradeStageCPAImport:
 		return newUpgradeError(UpgradeErrorExternalNotApplicable,
 			"the recorded operation is at stage cpa_import; Managed CPA import and External CPA connect are mutually exclusive, and nothing was written", nil)
@@ -160,7 +160,7 @@ func RequireExternalConnectStage(ctx context.Context, q rowQueryer, recorded mod
 	for _, domain := range established {
 		if !recorded.HasDomain(domain) {
 			return newUpgradeError(UpgradeErrorExternalNotApplicable, fmt.Sprintf(
-				"the recorded operation is missing reconciled domain %q; run cpa-manager-plus upgrade reconcile first, and nothing was written", domain), nil)
+				"the recorded operation is missing reconciled domain %q; run cpamp upgrade reconcile first, and nothing was written", domain), nil)
 		}
 	}
 	return nil

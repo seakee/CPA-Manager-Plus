@@ -168,7 +168,7 @@ func attachCompletedUpgradeRouting(
 	if !op.RoutingCommitted || strings.TrimSpace(op.ControlBasePath) == "" {
 		return failClosed(
 			string(upgradeservice.UpgradeErrorVerifyAccessPrefixRequired),
-			errors.New("completed upgrade operation has no committed access routing; run 'cpa-manager-plus upgrade verify --control-base-path <path> [--inference-base-path <path>]' to commit missing prefixes"),
+			errors.New("completed upgrade operation has no committed access routing; run 'cpamp upgrade verify --control-base-path <path> [--inference-base-path <path>]' to commit missing prefixes"),
 		)
 	}
 	if err := validateCompletedUpgradeRoutingRow(op, evidence.TargetMode); err != nil {

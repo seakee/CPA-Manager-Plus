@@ -21,12 +21,12 @@ const en = {
   errorTransportCommitDetail:
     'The submission result is not confirmed. The current key and idempotent commit ID (commitId) are kept in memory. Check the network or service, then sync the server state; retry only after the server confirms it is still uninitialized. Do not reload the page or use a different key.',
   errorTransportStartDetail:
-    'Cannot reach the Manager Bootstrap server. You may retry the connection once; if the server already consumed this one-time Claim Token and returned HTTP 401, run cpa-manager-plus initialize on the host again for a new Handoff link.',
+    'Cannot reach the Manager Bootstrap server. You may retry the connection once; if the server already consumed this one-time Claim Token and returned HTTP 401, run cpamp initialize on the host again for a new Handoff link.',
   errorTransportOtherDetail:
     'Cannot reach the Manager Bootstrap server. Confirm the local supervised container or service process is running, then retry.',
   errorRejectedTitle: 'Bootstrap authorization expired or was rejected (HTTP 401)',
   errorRejectedStartDetail:
-    'The one-time claim token (Claim Token) was consumed, expired, or replaced by a newer Claim Generation. Run cpa-manager-plus initialize on the host again for the latest Handoff link.',
+    'The one-time claim token (Claim Token) was consumed, expired, or replaced by a newer Claim Generation. Run cpamp initialize on the host again for the latest Handoff link.',
   errorRejectedOtherDetail:
     'The current Bootstrap session authorization has expired, or this operation is closed at the current stage. Sync the server state to check the latest progress, or run the initialization command again on the host.',
   errorMismatchTitle: 'Installation identity mismatch (Bootstrap Authority Mismatch)',
@@ -80,7 +80,7 @@ const en = {
   handoffModeResume: 'Resume',
   handoffModeFresh: 'Fresh Claim',
   reconnectNote:
-    'You can retry the connection once. If it returns HTTP 401 (the token has already been consumed), run cpa-manager-plus initialize on the host again for a new Handoff.',
+    'You can retry the connection once. If it returns HTTP 401 (the token has already been consumed), run cpamp initialize on the host again for a new Handoff.',
   retryBootstrap: 'Retry the Bootstrap connection',
   languageSwitch: 'Language',
   languageZhCN: '简体中文',
@@ -105,12 +105,12 @@ const zh: typeof en = {
   errorTransportCommitDetail:
     '提交结果尚未确认，当前密钥与幂等提交标识（commitId）已保留在内存中。请检查网络或服务状态后点击“同步服务端状态”；确认服务端仍未初始化后才可重试。请勿刷新页面或更换密钥。',
   errorTransportStartDetail:
-    '无法连接至 Manager Bootstrap 服务端。您可尝试重新连接一次；若服务端已消费本次一次性 Claim Token 并返回 HTTP 401，请在宿主机重新执行 cpa-manager-plus initialize 获取新的 Handoff 链接。',
+    '无法连接至 Manager Bootstrap 服务端。您可尝试重新连接一次；若服务端已消费本次一次性 Claim Token 并返回 HTTP 401，请在宿主机重新执行 cpamp initialize 获取新的 Handoff 链接。',
   errorTransportOtherDetail:
     '无法连接至 Manager Bootstrap 服务端，请确认本地受控容器或服务进程正在运行后重试。',
   errorRejectedTitle: 'Bootstrap 授权已失效或被拒绝（HTTP 401）',
   errorRejectedStartDetail:
-    '一次性认领令牌（Claim Token）已被消费、过期，或被更新的初始化代际（Claim Generation）取代。请在宿主机重新执行 cpa-manager-plus initialize 获取最新 Handoff 链接。',
+    '一次性认领令牌（Claim Token）已被消费、过期，或被更新的初始化代际（Claim Generation）取代。请在宿主机重新执行 cpamp initialize 获取最新 Handoff 链接。',
   errorRejectedOtherDetail:
     '当前 Bootstrap 会话授权已失效，或该操作在当前阶段已关闭。请点击“同步服务端状态”检查最新进度，或在宿主机重新执行初始化命令。',
   errorMismatchTitle: '安装实例身份不匹配（Bootstrap Authority Mismatch）',
@@ -161,7 +161,7 @@ const zh: typeof en = {
   handoffModeResume: '恢复',
   handoffModeFresh: '全新认领',
   reconnectNote:
-    '可尝试重新连接一次；若返回 HTTP 401（令牌已被消费），请在宿主机重新运行 cpa-manager-plus initialize 获取新 Handoff',
+    '可尝试重新连接一次；若返回 HTTP 401（令牌已被消费），请在宿主机重新运行 cpamp initialize 获取新 Handoff',
   retryBootstrap: '重试连接 Bootstrap 服务',
   languageSwitch: '语言',
   languageZhCN: '简体中文',
@@ -186,12 +186,12 @@ const tw: typeof en = {
   errorTransportCommitDetail:
     '提交結果尚未確認，目前金鑰與冪等提交識別（commitId）已保留在記憶體中。請檢查網路或服務狀態後同步伺服端狀態；確認伺服端仍未初始化後才可重試。請勿重新整理頁面或更換金鑰。',
   errorTransportStartDetail:
-    '無法連線至 Manager Bootstrap 伺服端。您可嘗試重新連線一次；若伺服端已消費本次一次性 Claim Token 並傳回 HTTP 401，請在主機重新執行 cpa-manager-plus initialize 取得新的 Handoff 連結。',
+    '無法連線至 Manager Bootstrap 伺服端。您可嘗試重新連線一次；若伺服端已消費本次一次性 Claim Token 並傳回 HTTP 401，請在主機重新執行 cpamp initialize 取得新的 Handoff 連結。',
   errorTransportOtherDetail:
     '無法連線至 Manager Bootstrap 伺服端，請確認本機受控容器或服務程序正在執行後重試。',
   errorRejectedTitle: 'Bootstrap 授權已失效或被拒絕（HTTP 401）',
   errorRejectedStartDetail:
-    '一次性認領權杖（Claim Token）已被消費、過期，或被更新的初始化世代（Claim Generation）取代。請在主機重新執行 cpa-manager-plus initialize 取得最新 Handoff 連結。',
+    '一次性認領權杖（Claim Token）已被消費、過期，或被更新的初始化世代（Claim Generation）取代。請在主機重新執行 cpamp initialize 取得最新 Handoff 連結。',
   errorRejectedOtherDetail:
     '目前 Bootstrap 工作階段授權已失效，或該操作在目前階段已關閉。請同步伺服端狀態檢查最新進度，或在主機重新執行初始化命令。',
   errorMismatchTitle: '安裝實例身分不匹配（Bootstrap Authority Mismatch）',
@@ -242,7 +242,7 @@ const tw: typeof en = {
   handoffModeResume: '恢復',
   handoffModeFresh: '全新認領',
   reconnectNote:
-    '可嘗試重新連線一次；若傳回 HTTP 401（權杖已被消費），請在主機重新執行 cpa-manager-plus initialize 取得新的 Handoff',
+    '可嘗試重新連線一次；若傳回 HTTP 401（權杖已被消費），請在主機重新執行 cpamp initialize 取得新的 Handoff',
   retryBootstrap: '重試連線 Bootstrap 服務',
   languageSwitch: '語言',
   languageZhCN: '简体中文',
@@ -267,12 +267,12 @@ const ru: typeof en = {
   errorTransportCommitDetail:
     'Результат отправки не подтверждён: текущий ключ и идемпотентный идентификатор отправки (commitId) сохранены в памяти. Проверьте сеть или службу и синхронизируйте состояние сервера; повторяйте попытку только после того, как сервер подтвердит, что инициализация не выполнена. Не перезагружайте страницу и не меняйте ключ.',
   errorTransportStartDetail:
-    'Не удалось подключиться к серверу Manager Bootstrap. Можно повторить подключение один раз; если сервер уже использовал одноразовый Claim Token и вернул HTTP 401, снова выполните cpa-manager-plus initialize на хосте, чтобы получить новую ссылку Handoff.',
+    'Не удалось подключиться к серверу Manager Bootstrap. Можно повторить подключение один раз; если сервер уже использовал одноразовый Claim Token и вернул HTTP 401, снова выполните cpamp initialize на хосте, чтобы получить новую ссылку Handoff.',
   errorTransportOtherDetail:
     'Не удалось подключиться к серверу Manager Bootstrap. Убедитесь, что локальный управляемый контейнер или процесс службы запущен, и повторите попытку.',
   errorRejectedTitle: 'Авторизация Bootstrap истекла или отклонена (HTTP 401)',
   errorRejectedStartDetail:
-    'Одноразовый токен Claim Token уже использован, истёк или заменён более новым поколением Claim Generation. Снова выполните cpa-manager-plus initialize на хосте, чтобы получить актуальную ссылку Handoff.',
+    'Одноразовый токен Claim Token уже использован, истёк или заменён более новым поколением Claim Generation. Снова выполните cpamp initialize на хосте, чтобы получить актуальную ссылку Handoff.',
   errorRejectedOtherDetail:
     'Авторизация текущего сеанса Bootstrap истекла или операция закрыта на текущем этапе. Синхронизируйте состояние сервера, чтобы проверить прогресс, или снова выполните команду инициализации на хосте.',
   errorMismatchTitle: 'Идентичность установки не совпадает (Bootstrap Authority Mismatch)',
@@ -327,7 +327,7 @@ const ru: typeof en = {
   handoffModeResume: 'Возобновление',
   handoffModeFresh: 'Новый Claim',
   reconnectNote:
-    'Можно повторить подключение один раз. Если вернётся HTTP 401 (токен уже использован), снова выполните cpa-manager-plus initialize на хосте, чтобы получить новый Handoff.',
+    'Можно повторить подключение один раз. Если вернётся HTTP 401 (токен уже использован), снова выполните cpamp initialize на хосте, чтобы получить новый Handoff.',
   retryBootstrap: 'Повторить подключение к службе Bootstrap',
   languageSwitch: 'Язык',
   languageZhCN: '简体中文',

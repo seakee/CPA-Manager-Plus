@@ -536,22 +536,125 @@ func TestTrustedSupervisorRootsMatchesDeploymentLayouts(t *testing.T) {
 	}
 }
 
+func TestCPAMPEnvPrecedenceAndLegacyFallback(t *testing.T) {
+	clearConfigEnv(t)
+	dir := t.TempDir()
+
+	legacyCfgPath := filepath.Join(dir, "legacy-config.json")
+	primaryCfgPath := filepath.Join(dir, "primary-config.json")
+	if err := os.WriteFile(legacyCfgPath, []byte(`{"httpAddr":"127.0.0.1:19101"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(primaryCfgPath, []byte(`{"httpAddr":"127.0.0.1:19102"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	legacyAdminFile := filepath.Join(dir, "legacy-admin.key")
+	primaryAdminFile := filepath.Join(dir, "primary-admin.key")
+	legacyDataFile := filepath.Join(dir, "legacy-data.key")
+	primaryDataFile := filepath.Join(dir, "primary-data.key")
+	for path, content := range map[string]string{
+		legacyAdminFile:  "legacy-admin-from-file",
+		primaryAdminFile: "primary-admin-from-file",
+		legacyDataFile:   "legacy-data-from-file",
+		primaryDataFile:  "primary-data-from-file",
+	} {
+		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// 1. Legacy CPA_MANAGER_* fallback works when CPAMP_* is unset.
+	t.Setenv("CPA_MANAGER_CONFIG", legacyCfgPath)
+	t.Setenv("CPA_MANAGER_ADMIN_KEY_FILE", legacyAdminFile)
+	t.Setenv("CPA_MANAGER_DATA_KEY_FILE", legacyDataFile)
+	t.Setenv("CPA_MANAGER_DATA_KEY_PATH", filepath.Join(dir, "legacy.data.key"))
+	t.Setenv("CPA_MANAGER_PPROF_ADDR", "127.0.0.1:6061")
+
+	cfg, err := LoadWithoutCreatingDefault()
+	if err != nil {
+		t.Fatalf("legacy fallback LoadWithoutCreatingDefault() error = %v", err)
+	}
+	if cfg.HTTPAddr != "127.0.0.1:19101" || cfg.AdminKey != "legacy-admin-from-file" || !cfg.AdminAuthorityConfigured ||
+		cfg.DataKey != "legacy-data-from-file" || cfg.DataKeyPath != filepath.Join(dir, "legacy.data.key") ||
+		cfg.PprofAddr != "127.0.0.1:6061" {
+		t.Fatalf("unexpected legacy fallback config: %+v", cfg)
+	}
+	if got, err := InspectionConfigPath(); err != nil || got != legacyCfgPath {
+		t.Fatalf("legacy InspectionConfigPath() = %q, %v; want %q", got, err, legacyCfgPath)
+	}
+
+	// Legacy inline beats legacy file.
+	t.Setenv("CPA_MANAGER_ADMIN_KEY", "legacy-admin-inline")
+	t.Setenv("CPA_MANAGER_DATA_KEY", "legacy-data-inline")
+	cfg, err = LoadWithoutCreatingDefault()
+	if err != nil {
+		t.Fatalf("legacy inline LoadWithoutCreatingDefault() error = %v", err)
+	}
+	if cfg.AdminKey != "legacy-admin-inline" || cfg.DataKey != "legacy-data-inline" {
+		t.Fatalf("unexpected legacy inline secrets: admin=%q data=%q", cfg.AdminKey, cfg.DataKey)
+	}
+
+	// 2. Primary CPAMP_* file/path/config overrides legacy CPA_MANAGER_* (including legacy inline).
+	t.Setenv("CPAMP_CONFIG", primaryCfgPath)
+	t.Setenv("CPAMP_ADMIN_KEY_FILE", primaryAdminFile)
+	t.Setenv("CPAMP_DATA_KEY_FILE", primaryDataFile)
+	t.Setenv("CPAMP_DATA_KEY_PATH", filepath.Join(dir, "primary.data.key"))
+	t.Setenv("CPAMP_PPROF_ADDR", "127.0.0.1:6062")
+
+	cfg, err = LoadWithoutCreatingDefault()
+	if err != nil {
+		t.Fatalf("primary file LoadWithoutCreatingDefault() error = %v", err)
+	}
+	if cfg.HTTPAddr != "127.0.0.1:19102" || cfg.AdminKey != "primary-admin-from-file" || !cfg.AdminAuthorityConfigured ||
+		cfg.DataKey != "primary-data-from-file" || cfg.DataKeyPath != filepath.Join(dir, "primary.data.key") ||
+		cfg.PprofAddr != "127.0.0.1:6062" {
+		t.Fatalf("unexpected primary file config: %+v", cfg)
+	}
+	if got, err := InspectionConfigPath(); err != nil || got != primaryCfgPath {
+		t.Fatalf("primary InspectionConfigPath() = %q, %v; want %q", got, err, primaryCfgPath)
+	}
+
+	// 3. Primary CPAMP_* inline beats primary CPAMP_* file.
+	t.Setenv("CPAMP_ADMIN_KEY", "primary-admin-inline")
+	t.Setenv("CPAMP_DATA_KEY", "primary-data-inline")
+	cfg, err = LoadWithoutCreatingDefault()
+	if err != nil {
+		t.Fatalf("primary inline LoadWithoutCreatingDefault() error = %v", err)
+	}
+	if cfg.AdminKey != "primary-admin-inline" || cfg.DataKey != "primary-data-inline" {
+		t.Fatalf("unexpected primary inline secrets: admin=%q data=%q", cfg.AdminKey, cfg.DataKey)
+	}
+}
+
 func clearConfigEnv(t *testing.T) {
 	t.Helper()
 	for _, key := range []string{
 		configEnvKey,
+		legacyConfigEnvKey,
 		"HTTP_ADDR",
 		"USAGE_DATA_DIR",
 		"USAGE_DB_PATH",
 		"CPA_UPSTREAM_URL",
 		"CPA_MANAGEMENT_KEY",
 		"CPA_MANAGEMENT_KEY_FILE",
+		"CPAMP_ADMIN_KEY",
+		"CPAMP_ADMIN_KEY_FILE",
+		"CPA_MANAGER_ADMIN_KEY",
+		"CPA_MANAGER_ADMIN_KEY_FILE",
+		"CPAMP_DATA_KEY",
+		"CPAMP_DATA_KEY_FILE",
+		"CPAMP_DATA_KEY_PATH",
+		"CPA_MANAGER_DATA_KEY",
+		"CPA_MANAGER_DATA_KEY_FILE",
+		"CPA_MANAGER_DATA_KEY_PATH",
 		"USAGE_COLLECTOR_MODE",
 		"USAGE_RESP_QUEUE",
 		"USAGE_RESP_POP_SIDE",
 		"USAGE_BATCH_SIZE",
 		"USAGE_POLL_INTERVAL_MS",
 		"USAGE_QUERY_LIMIT",
+		"CPAMP_PPROF_ADDR",
 		"CPA_MANAGER_PPROF_ADDR",
 		"USAGE_CORS_ORIGINS",
 		"USAGE_RESP_TLS_SKIP_VERIFY",

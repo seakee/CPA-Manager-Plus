@@ -122,7 +122,7 @@ func parseArgs(args []string, stderr io.Writer) (options, error) {
 	fs.StringVar(&opts.DataKeyPath, "data-key-path", "", "data.key path; defaults to Manager Server config")
 	fs.BoolVar(&opts.RepairConflict, "repair-conflict", false, "explicitly canonicalize persisted CPA connection state the resolver cannot trust (rows conflicting with each other, or authority-less partial rows conflicting with the request), using the requested connection")
 	fs.Usage = func() {
-		_, _ = fmt.Fprintln(stderr, "Usage: cpa-manager-plus store-cpa-connection --cpa-base-url URL --management-key-file PATH [--db-path PATH] [--data-key-path PATH] [--repair-conflict]")
+		_, _ = fmt.Fprintln(stderr, "Usage: cpamp store-cpa-connection --cpa-base-url URL --management-key-file PATH [--db-path PATH] [--data-key-path PATH] [--repair-conflict]")
 		_, _ = fmt.Fprintln(stderr, "Stop Manager Server before running this offline command.")
 		_, _ = fmt.Fprintln(stderr, "--repair-conflict only repairs persisted state the resolver cannot trust; a complete stored connection still requires matching input.")
 		fs.PrintDefaults()
@@ -204,7 +204,7 @@ func inspectExistingDatabase(ctx context.Context, dbPath string) (databaseInspec
 		return databaseInspection{}, fmt.Errorf("validate sqlite %s: %w", dbPath, err)
 	}
 	if !hasSettings && !hasUsageEvents {
-		return databaseInspection{}, fmt.Errorf("SQLite database at %s does not look like a CPA Manager Plus Manager Server database", dbPath)
+		return databaseInspection{}, fmt.Errorf("SQLite database at %s does not look like a CPAMP Manager Server database", dbPath)
 	}
 
 	inspection := databaseInspection{}

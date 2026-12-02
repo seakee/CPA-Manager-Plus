@@ -1159,7 +1159,7 @@ unchanged.
 
 Adoption takes over an already running CPA v8 that the operator points at. It is
 admitted on the same Fresh claim the New Managed flow uses, and on nothing else:
-the host operator who ran `cpa-manager-plus initialize` is the only holder of
+the host operator who ran `cpamp initialize` is the only holder of
 that handoff, so an authenticated `POST strategy` naming
 `adopt_existing`/`network_existing` is that operator's own intent and needs no
 second Host permit. The service no longer answers 503 for it.

@@ -47,7 +47,7 @@ function createFakeDockerHarness(initialState = {}) {
   const statePath = path.join(root, 'docker-state.json');
   const state = {
     images: {
-      'seakee/cpa-manager-plus:latest': { id: 'sha256:' + 'a'.repeat(64) },
+      'seakee/cpamp:latest': { id: 'sha256:' + 'a'.repeat(64) },
     },
     volumes: {
       'cpamp-data': { exists: true },
@@ -116,9 +116,9 @@ if (args[0] === 'ps') {
         .map(c => c.id);
       out(holders.join('\\n') + (holders.length ? '\\n' : ''));
     }
-    if (f === 'label=com.docker.compose.service=cpa-manager-plus') {
+    if (f === 'label=com.docker.compose.service=cpamp') {
       const ids = Object.values(s.containers)
-        .filter(c => c.labels && c.labels['com.docker.compose.service'] === 'cpa-manager-plus')
+        .filter(c => c.labels && c.labels['com.docker.compose.service'] === 'cpamp')
         .map(c => c.id);
       out(ids.join('\\n') + (ids.length ? '\\n' : ''));
     }
@@ -314,18 +314,18 @@ describe('docker-compose.bind.yml contract and Compose config validation', () =>
     const defaultDoc = parseYaml(readFileSync(defaultComposePath, 'utf8'));
     const bindDoc = parseYaml(readFileSync(bindComposePath, 'utf8'));
 
-    expect(Object.keys(bindDoc.services)).toEqual(['cpa-manager-plus']);
+    expect(Object.keys(bindDoc.services)).toEqual(['cpamp']);
     expect(bindDoc.volumes).toBeUndefined();
 
-    const defaultSvc = defaultDoc.services['cpa-manager-plus'];
-    const bindSvc = bindDoc.services['cpa-manager-plus'];
+    const defaultSvc = defaultDoc.services['cpamp'];
+    const bindSvc = bindDoc.services['cpamp'];
 
     expect(bindSvc.build).toEqual(defaultSvc.build);
     expect(bindSvc.restart).toBe(defaultSvc.restart);
     expect(bindSvc.stop_grace_period).toBe(defaultSvc.stop_grace_period);
     expect(bindSvc.ports).toEqual(defaultSvc.ports);
     expect(bindSvc.healthcheck).toEqual(defaultSvc.healthcheck);
-    expect(bindSvc.image).toBe('${CPAMP_IMAGE:-seakee/cpa-manager-plus:latest}');
+    expect(bindSvc.image).toBe('${CPAMP_IMAGE:-seakee/cpamp:latest}');
 
     for (const [k, v] of Object.entries(defaultSvc.environment)) {
       expect(bindSvc.environment[k], `missing env key ${k}`).toBe(v);
@@ -367,7 +367,7 @@ describe('docker-compose.bind.yml contract and Compose config validation', () =>
     });
     expect(ok.status, ok.stderr).toBe(0);
     const rendered = parseYaml(ok.stdout);
-    const svc = rendered.services['cpa-manager-plus'];
+    const svc = rendered.services['cpamp'];
     expect(svc.volumes).toHaveLength(1);
     expect(svc.volumes[0].type).toBe('bind');
     expect(svc.volumes[0].source).toBe(hostDir);
@@ -421,7 +421,7 @@ describe('bin/cpamp-docker-storage.sh prepare and migrate', () => {
   it('prepare creates directory, runs storage-check, initializes .cpamp-storage-id, and writes lossless env file verified by real Compose', () => {
     const fx = createFakeDockerHarness({
       pullable: {
-        'ghcr.io/seakee/cpa-manager-plus:2.2.0': { id: 'sha256:' + 'e'.repeat(64) },
+        'ghcr.io/cpamp-hq/cpamp:2.2.0': { id: 'sha256:' + 'e'.repeat(64) },
       },
     });
     const targetDir = path.join(fx.root, 'fresh', "cpamp data $dir #1 'q' \\back");
@@ -443,7 +443,7 @@ describe('bin/cpamp-docker-storage.sh prepare and migrate', () => {
     const res = fx.run([
       'prepare',
       '--target-image',
-      'ghcr.io/seakee/cpa-manager-plus:2.2.0',
+      'ghcr.io/cpamp-hq/cpamp:2.2.0',
       '--pull',
       '--data-dir',
       targetDir,
@@ -457,8 +457,9 @@ describe('bin/cpamp-docker-storage.sh prepare and migrate', () => {
       'cpamp-storage-' + 'b'.repeat(32)
     );
     const envText = readFileSync(envPath, 'utf8');
+    expect(envText).toMatch(/^# Managed by CPAMP \(v2-host-bind-storage\)\n/);
     expect(envText).toContain(`CPAMP_STORAGE_ID="cpamp-storage-${'b'.repeat(32)}"`);
-    expect(envText).toContain('CPAMP_IMAGE="ghcr.io/seakee/cpa-manager-plus:2.2.0"');
+    expect(envText).toContain('CPAMP_IMAGE="ghcr.io/cpamp-hq/cpamp:2.2.0"');
     expect(statSync(envPath).mode & 0o777).toBe(0o644);
 
     if (hasDockerComposeCli()) {
@@ -473,17 +474,23 @@ describe('bin/cpamp-docker-storage.sh prepare and migrate', () => {
       );
       expect(cfg.status, cfg.stderr).toBe(0);
       const parsed = JSON.parse(cfg.stdout);
-      const svc = parsed.services['cpa-manager-plus'];
-      expect(svc.image).toBe('ghcr.io/seakee/cpa-manager-plus:2.2.0');
+      const svc = parsed.services['cpamp'];
+      expect(svc.image).toBe('ghcr.io/cpamp-hq/cpamp:2.2.0');
       expect(svc.volumes[0].source.replace(/\$\$/g, '$')).toBe(realpathSync(targetDir));
       expect(svc.environment.CPAMP_STORAGE_ID).toBe('cpamp-storage-' + 'b'.repeat(32));
     }
 
-    // Re-running with --allow-existing --storage-id updates managed env file idempotently.
+    // Re-running with --allow-existing --storage-id updates managed env file idempotently,
+    // including legacy '# Managed by CPA Manager Plus' headers.
+    writeFileSync(
+      envPath,
+      `# Managed by CPA Manager Plus (v2-host-bind-storage)\nCPAMP_DATA_DIR="${targetDir}"\n`,
+      { mode: 0o644 }
+    );
     const repeat = fx.run([
       'prepare',
       '--target-image',
-      'ghcr.io/seakee/cpa-manager-plus:2.2.0',
+      'ghcr.io/cpamp-hq/cpamp:2.2.0',
       '--data-dir',
       targetDir,
       '--allow-existing',
@@ -493,6 +500,7 @@ describe('bin/cpamp-docker-storage.sh prepare and migrate', () => {
       envPath,
     ]);
     expect(repeat.status, repeat.stderr).toBe(0);
+    expect(readFileSync(envPath, 'utf8')).toMatch(/^# Managed by CPAMP \(v2-host-bind-storage\)\n/);
   });
 
   it('migrate aborts pre-stop on storage-check failure or external running holders without touching source container or volumes', () => {
@@ -503,10 +511,10 @@ describe('bin/cpamp-docker-storage.sh prepare and migrate', () => {
         mgr: {
           id: cid,
           name: 'cpamp-mgr',
-          image: 'seakee/cpa-manager-plus:latest',
+          image: 'seakee/cpamp:latest',
           running: true,
           restartPolicy: 'always',
-          labels: { 'com.docker.compose.service': 'cpa-manager-plus' },
+          labels: { 'com.docker.compose.service': 'cpamp' },
           mounts: [{ type: 'volume', name: 'cpamp-data', src: '/var/lib/docker/volumes/cpamp-data/_data', dst: '/data', rw: true }],
         },
       },
@@ -525,10 +533,10 @@ describe('bin/cpamp-docker-storage.sh prepare and migrate', () => {
         mgr: {
           id: cid,
           name: 'cpamp-mgr',
-          image: 'seakee/cpa-manager-plus:latest',
+          image: 'seakee/cpamp:latest',
           running: true,
           restartPolicy: 'always',
-          labels: { 'com.docker.compose.service': 'cpa-manager-plus' },
+          labels: { 'com.docker.compose.service': 'cpamp' },
           mounts: [{ type: 'volume', name: 'cpamp-data', src: 'cpamp-data', dst: '/data', rw: true }],
         },
         sidecar: {
@@ -561,9 +569,9 @@ describe('bin/cpamp-docker-storage.sh prepare and migrate', () => {
         mgr: {
           id: bindCid,
           name: 'cpamp-bind',
-          image: 'seakee/cpa-manager-plus:latest',
+          image: 'seakee/cpamp:latest',
           running: false,
-          labels: { 'com.docker.compose.service': 'cpa-manager-plus' },
+          labels: { 'com.docker.compose.service': 'cpamp' },
           mounts: [{ type: 'bind', name: '', src: '/srv/already-bind', dst: '/data', rw: true }],
         },
       },
@@ -591,10 +599,10 @@ describe('bin/cpamp-docker-storage.sh prepare and migrate', () => {
         mgr: {
           id: splitCid,
           name: 'cpamp-split',
-          image: 'seakee/cpa-manager-plus:latest',
+          image: 'seakee/cpamp:latest',
           running: true,
           restartPolicy: 'always',
-          labels: { 'com.docker.compose.service': 'cpa-manager-plus' },
+          labels: { 'com.docker.compose.service': 'cpamp' },
           mounts: [
             { type: 'volume', name: 'cpamp-v2-data', src: '/var/lib/docker/volumes/cpamp-v2-data/_data', dst: '/data', rw: true },
             { type: 'volume', name: 'cpamp-v2-runtime', src: '/var/lib/docker/volumes/cpamp-v2-runtime/_data', dst: '/runtime', rw: true },
@@ -626,12 +634,12 @@ describe('bin/cpamp-docker-storage.sh prepare and migrate', () => {
     expect(readFileSync(path.join(destDir, 'runtime', 'slot.json'), 'utf8')).toBe('copied-from-cpamp-v2-runtime');
     expect(readFileSync(path.join(destDir, '.cpamp-storage-id'), 'utf8').trim()).toBe('cpamp-storage-' + 'b'.repeat(32));
     expect(readFileSync(envOut, 'utf8')).toContain(`CPAMP_STORAGE_ID="cpamp-storage-${'b'.repeat(32)}"`);
-    expect(readFileSync(envOut, 'utf8')).toContain('CPAMP_IMAGE="seakee/cpa-manager-plus:latest"');
+    expect(readFileSync(envOut, 'utf8')).toContain('CPAMP_IMAGE="seakee/cpamp:latest"');
   });
 
   it('selects the target image independently and restores the source on holder-check failures', () => {
     const oldImgDigest = 'sha256:' + '1'.repeat(64);
-    const newImgRef = 'ghcr.io/seakee/cpa-manager-plus:2.2.0';
+    const newImgRef = 'ghcr.io/cpamp-hq/cpamp:2.2.0';
     const mgrCid = 'e'.repeat(64);
 
     // 1. P1-8: Old container .Image lacks storage-check; --target-image + --pull uses new image and writes CPAMP_IMAGE to .env.
@@ -646,7 +654,7 @@ describe('bin/cpamp-docker-storage.sh prepare and migrate', () => {
           image: oldImgDigest,
           running: true,
           restartPolicy: 'always',
-          labels: { 'com.docker.compose.service': 'cpa-manager-plus' },
+          labels: { 'com.docker.compose.service': 'cpamp' },
           mounts: [{ type: 'volume', name: 'cpamp-data', src: '/var/lib/docker/volumes/cpamp-data/_data', dst: '/data', rw: true }],
         },
       },
@@ -686,10 +694,10 @@ describe('bin/cpamp-docker-storage.sh prepare and migrate', () => {
           mgr: {
             id: mgrCid,
             name: 'cpamp-ps',
-            image: 'seakee/cpa-manager-plus:latest',
+            image: 'seakee/cpamp:latest',
             running: true,
             restartPolicy: 'always',
-            labels: { 'com.docker.compose.service': 'cpa-manager-plus' },
+            labels: { 'com.docker.compose.service': 'cpamp' },
             mounts: [{ type: 'volume', name: 'cpamp-data', src: 'cpamp-data', dst: '/data', rw: true }],
           },
         },
@@ -748,10 +756,10 @@ exec /usr/bin/tar "$@"
           mgr: {
             id: mgrCid,
             name: 'cpamp-tar',
-            image: 'seakee/cpa-manager-plus:latest',
+            image: 'seakee/cpamp:latest',
             running: true,
             restartPolicy: 'always',
-            labels: { 'com.docker.compose.service': 'cpa-manager-plus' },
+            labels: { 'com.docker.compose.service': 'cpamp' },
             mounts: [{ type: 'volume', name: 'cpamp-data', src: 'cpamp-data', dst: '/data', rw: true }],
           },
         },

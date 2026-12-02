@@ -53,7 +53,7 @@ const LATIN = /[A-Za-z]/;
 // English words are deliberately absent: a block built out of those is
 // untranslated copy, not protocol, and no exemption list may grow to hide it.
 const NAMES =
-  /\bcpa-manager-plus\b|\bdata\.key\b|\bhttp\b|\bsqlite\b|\butf-8\b|\bapi\b|\burl\b|\bjson\b|\bv2\b|\bid\b/gi;
+  /\bcpamp\b|\bdata\.key\b|\bhttp\b|\bsqlite\b|\butf-8\b|\bapi\b|\burl\b|\bjson\b|\bv2\b|\bid\b/gi;
 
 // Two or more neighbouring lower-case Latin words are an English clause. Copy
 // keeps a product name capitalized ("Claim Token", "Fresh/Adopt/Upgrade") and
@@ -247,7 +247,7 @@ describe('FreshBootstrapPage product preview workflow', () => {
       );
     });
     expect(textOf(findByTestId(renderer.root, 'cli-handoff-command'))).toBe(
-      'cpa-manager-plus initialize'
+      'cpamp initialize'
     );
   });
 
@@ -260,7 +260,7 @@ describe('FreshBootstrapPage product preview workflow', () => {
     });
     const gate = textOf(findByTestId(renderer.root, 'bootstrap-no-handoff'));
     expect(gate).toMatch(CJK);
-    expect(gate).not.toContain('cpa-manager-plus initialize');
+    expect(gate).not.toContain('cpamp initialize');
     expect(
       renderer.root.findAllByProps({ 'data-testid': 'bootstrap-discovery-guidance' })
     ).toHaveLength(0);
@@ -349,7 +349,7 @@ describe('FreshBootstrapPage product preview workflow', () => {
       cache: 'no-store',
     });
     expect(textOf(findByTestId(renderer.root, 'cli-handoff-command'))).toBe(
-      'cpa-manager-plus initialize'
+      'cpamp initialize'
     );
     expect(
       renderer.root.findAllByProps({ 'data-testid': 'bootstrap-recheck-discovery' })
@@ -422,7 +422,7 @@ describe('FreshBootstrapPage product preview workflow', () => {
       );
     });
     expect(textOf(findByTestId(renderer.root, 'cli-handoff-command'))).toBe(
-      'cpa-manager-plus initialize'
+      'cpamp initialize'
     );
     expect(
       renderer.root.findAllByProps({ 'data-testid': 'bootstrap-recheck-discovery' })
@@ -523,7 +523,7 @@ describe('FreshBootstrapPage product preview workflow', () => {
         'data-testid': 'cli-handoff-command',
       });
       expect(command).toHaveLength(1);
-      expect(textOf(command[0])).toBe('cpa-manager-plus initialize');
+      expect(textOf(command[0])).toBe('cpamp initialize');
       expect(discovery).toHaveBeenCalledTimes(1);
       expect(discovery.mock.calls[0][0]).toBe('/.well-known/cpamp-bootstrap');
       expect(discovery.mock.calls[0][1]).toMatchObject({
@@ -615,7 +615,7 @@ describe('FreshBootstrapPage product preview workflow', () => {
         0
       );
       expect(textOf(findByTestId(renderer.root, 'host-preflight-command'))).toBe(
-        'cpa-manager-plus legacy-preflight --db /path/to/usage.sqlite --summary'
+        'cpamp legacy-preflight --db /path/to/usage.sqlite --summary'
       );
       expect(renderer.root.findAllByProps({ 'data-testid': 'cli-handoff-command' })).toHaveLength(
         0
@@ -624,7 +624,7 @@ describe('FreshBootstrapPage product preview workflow', () => {
         renderer.root.findAllByProps({ 'data-testid': 'bootstrap-recheck-discovery' })
       ).toHaveLength(0);
       expect(textOf(findByTestId(renderer.root, 'bootstrap-no-handoff'))).not.toContain(
-        'cpa-manager-plus initialize'
+        'cpamp initialize'
       );
     }
   );
@@ -647,12 +647,12 @@ describe('FreshBootstrapPage product preview workflow', () => {
     });
     const gate = textOf(findByTestId(renderer.root, 'bootstrap-no-handoff'));
     expect(gate).toMatch(CJK);
-    expect(gate).not.toContain('cpa-manager-plus initialize');
+    expect(gate).not.toContain('cpamp initialize');
     expect(
       renderer.root.findAllByProps({ 'data-testid': 'host-preflight-instructions' })
     ).toHaveLength(1);
     expect(textOf(findByTestId(renderer.root, 'host-preflight-command'))).toBe(
-      'cpa-manager-plus legacy-preflight --db /path/to/usage.sqlite --summary'
+      'cpamp legacy-preflight --db /path/to/usage.sqlite --summary'
     );
     expect(textOf(findByTestId(renderer.root, 'fresh-bootstrap-shell'))).not.toContain(
       bootstrapJourneyText('preview')
@@ -868,7 +868,7 @@ describe('FreshBootstrapPage product preview workflow', () => {
     expect(textOf(shell)).toContain(bootstrapJourneyText('pending', 'zh-CN'));
     expect(findByTestId(renderer.root, 'fresh-resume-instructions')).toBeTruthy();
     expect(textOf(findByTestId(renderer.root, 'cli-handoff-command'))).toBe(
-      'cpa-manager-plus initialize'
+      'cpamp initialize'
     );
     expect(renderer.root.findAllByProps({ 'data-testid': 'host-preflight-command' })).toHaveLength(
       0
@@ -985,7 +985,7 @@ describe('FreshBootstrapPage product preview workflow', () => {
             renderer.root.findAllByProps({ 'data-testid': 'host-preflight-instructions' })
           ).toHaveLength(1);
           expect(textOf(findByTestId(renderer.root, 'host-preflight-command'))).toBe(
-            'cpa-manager-plus legacy-preflight --db /path/to/usage.sqlite --summary'
+            'cpamp legacy-preflight --db /path/to/usage.sqlite --summary'
           );
           expect(
             renderer.root.findAllByProps({ 'data-testid': 'cli-handoff-command' })
@@ -993,7 +993,7 @@ describe('FreshBootstrapPage product preview workflow', () => {
         } else {
           // The Fresh path keeps the copyable Handoff command and its fragment.
           expect(textOf(findByTestId(renderer.root, 'cli-handoff-command'))).toBe(
-            'cpa-manager-plus initialize'
+            'cpamp initialize'
           );
           expect(actionDesc).toContain('#handoff=');
           expect(
@@ -1024,7 +1024,7 @@ describe('FreshBootstrapPage product preview workflow', () => {
       expect(detail).not.toBe(title);
       // The 401 recovery path stays quotable in every language.
       expect(detail).toContain('HTTP 401');
-      expect(detail).toContain('cpa-manager-plus initialize');
+      expect(detail).toContain('cpamp initialize');
 
       const card = findByTestId(renderer.root, 'bootstrap-authority-error');
       // Each block of the card is checked where it renders, not as one blob.
@@ -1045,7 +1045,7 @@ describe('FreshBootstrapPage product preview workflow', () => {
       const cardText = textOf(card);
       expect(cardText).toContain(identity.operationId);
       expect(cardText).toContain(`#${handoff.claimGeneration}`);
-      expect(cardText).toContain('cpa-manager-plus initialize');
+      expect(cardText).toContain('cpamp initialize');
       expect(renderer.root.findAllByProps({ 'data-testid': 'retry-start-btn' })).toHaveLength(1);
       await act(async () => renderer.unmount());
     }
@@ -1085,7 +1085,7 @@ describe('FreshBootstrapPage product preview workflow', () => {
     // Nothing about the operation changed: same facts, same way out.
     const card = textOf(findByTestId(renderer.root, 'bootstrap-authority-error'));
     expect(card).toContain(identity.operationId);
-    expect(card).toContain('cpa-manager-plus initialize');
+    expect(card).toContain('cpamp initialize');
     expect(renderer.root.findAllByProps({ 'data-testid': 'retry-start-btn' })).toHaveLength(1);
     await act(async () => renderer.unmount());
   });
@@ -1331,7 +1331,7 @@ describe('FreshBootstrapPage product preview workflow', () => {
       expect(blocks.upgradeDetail).toContain('10002:10002');
       expect(blocks.upgradeDetail).toContain('0:0');
       expect(textOf(findByTestId(renderer.root, 'legacy-upgrade-preflight-command'))).toContain(
-        '--entrypoint cpa-manager-plus'
+        '--entrypoint cpamp'
       );
       expect(textOf(findByTestId(renderer.root, 'legacy-upgrade-preflight-command'))).toContain(
         'upgrade preflight --legacy /legacy --source-version v1.14.10 --target-dir /data --json'
@@ -1341,12 +1341,12 @@ describe('FreshBootstrapPage product preview workflow', () => {
       const ownershipCommand = textOf(findByTestId(renderer.root, 'legacy-ownership-command'));
       expect(ownershipCommand).toContain('docker stop <v2_container>');
       expect(ownershipCommand).toContain(
-        `seakee/cpa-manager-plus:${__APP_VERSION__} -c 'chown -h 10002:10002 /data/usage.sqlite* /data/data.key'`
+        `seakee/cpamp:${__APP_VERSION__} -c 'chown -h 10002:10002 /data/usage.sqlite* /data/data.key'`
       );
       expect(ownershipCommand).toContain('docker start <v2_container>');
       expect(ownershipCommand).not.toContain('2.0.0-beta.1');
       expect(textOf(findByTestId(renderer.root, 'legacy-upgrade-preflight-command'))).toContain(
-        `seakee/cpa-manager-plus:${__APP_VERSION__}`
+        `seakee/cpamp:${__APP_VERSION__}`
       );
       expect(textOf(cardView.options)).toContain('/data/runtime');
       expect(renderer.root.findAllByProps({ 'data-testid': 'cli-handoff-command' })).toHaveLength(

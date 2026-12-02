@@ -1142,7 +1142,7 @@ func (s *SlotControlServer) handleRollback(w http.ResponseWriter, r *http.Reques
 			w,
 			http.StatusConflict,
 			SlotCodeSchemaRollbackForbidden,
-			"cross-schema online rollback is forbidden after trial commit; use cpa-manager-plus restore-pre-migrate",
+			"cross-schema online rollback is forbidden after trial commit; use cpamp restore-pre-migrate",
 		)
 		return
 	}

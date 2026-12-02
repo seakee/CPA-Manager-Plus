@@ -7,6 +7,7 @@ import {
 } from '@/services/api/client';
 import type { AxiosAdapter, InternalAxiosRequestConfig } from 'axios';
 import {
+  isUsageServiceId,
   usageServiceApi,
   dashboardApi,
   monitoringAnalyticsApi,
@@ -14,6 +15,14 @@ import {
 } from './unsupportedManagerApi';
 
 describe('Panel Lite CPA transport boundary', () => {
+  it.each(['cpamp', 'cpa-manager-plus', 'cpa-manager', 'cpa-usage-service'])(
+    'recognizes the Manager service ID %s without enabling Manager transport',
+    (service) => {
+      expect(isUsageServiceId(service)).toBe(true);
+      expect(isUsageServiceId('cli-proxy-api')).toBe(false);
+    }
+  );
+
   it.each([
     '/config',
     '/auth-files/a.json',

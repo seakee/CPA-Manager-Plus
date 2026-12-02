@@ -44,20 +44,20 @@ export function SplashScreen({
       role="status"
       aria-live="polite"
       aria-busy="true"
-      aria-label="CPA Manager Plus"
+      aria-label="CPAMP"
     >
       {variant === 'fullscreen' ? <AppBackground /> : null}
       <div className="splash-content">
         <img
           src={CPAMP_VERTICAL_LOGO_URL}
           srcSet={CPAMP_VERTICAL_LOGO_SRC_SET}
-          alt="CPA Manager Plus"
+          alt="CPAMP"
           className="splash-logo splash-logo-light"
         />
         <img
           src={CPAMP_VERTICAL_LOGO_ON_DARK_URL}
           srcSet={CPAMP_VERTICAL_LOGO_ON_DARK_SRC_SET}
-          alt="CPA Manager Plus"
+          alt="CPAMP"
           className="splash-logo splash-logo-dark"
         />
         <div className="splash-loader">

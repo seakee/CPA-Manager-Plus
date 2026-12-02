@@ -67,8 +67,8 @@ func resolveNativePathsAndAddrs(homeDir string, envMap map[string]string) (nativ
 	dataDir := firstNonEmptyString(get("CPAMP_NATIVE_DATA_DIR"), filepath.Join(homeDir, "data"))
 	runDir := firstNonEmptyString(get("CPAMP_NATIVE_RUN_DIR"), filepath.Join(homeDir, "run"))
 	logDir := firstNonEmptyString(get("CPAMP_NATIVE_LOG_DIR"), filepath.Join(homeDir, "logs"))
-	pidFile := firstNonEmptyString(get("CPAMP_NATIVE_PID_FILE"), filepath.Join(runDir, "cpa-manager-plus.pid"))
-	logFile := firstNonEmptyString(get("CPAMP_NATIVE_LOG_FILE"), filepath.Join(logDir, "cpa-manager-plus.log"))
+	pidFile := firstNonEmptyString(get("CPAMP_NATIVE_PID_FILE"), filepath.Join(runDir, "cpamp.pid"))
+	logFile := firstNonEmptyString(get("CPAMP_NATIVE_LOG_FILE"), filepath.Join(logDir, "cpamp.log"))
 	runtimeDataDir := firstNonEmptyString(get("CPAMP_RUNTIME_DATA_DIR"), filepath.Join(dataDir, "runtime"))
 	journalPath := firstNonEmptyString(get("CPAMP_RUNTIME_JOURNAL_PATH"), filepath.Join(runtimeDataDir, "supervisor", "operations.sqlite"))
 	runtimeRoot := filepath.Dir(filepath.Dir(filepath.Clean(journalPath)))
@@ -420,7 +420,7 @@ func runNativeLauncher(opts LauncherCLIOptions, args []string, environ []string,
 		return rollbackPreSupervision(FailureCodeSupervisorStartupFailed, err, nil)
 	}
 	prepared.LauncherControlAddr = ctrlSrv.BoundAddr()
-	// Write native run/ coordination files so cpa-manager-plusctl status/stop/upgrade stays 100% compatible.
+	// Write native run/ coordination files so cpampctl status/stop/upgrade stays 100% compatible.
 	removeNativeChildStateFiles(paths.RunDir)
 	_ = writeAtomicPrivateFile(filepath.Join(paths.RunDir, "cpa.address"), []byte(paths.RuntimeCPAAddr+"\n"), 0o600)
 	_ = writeAtomicPrivateFile(filepath.Join(paths.RunDir, "launcher.drain"), []byte(fmt.Sprintf("%d\n", int(timings.DrainTimeout.Seconds()))), 0o600)

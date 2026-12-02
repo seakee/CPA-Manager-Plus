@@ -25,9 +25,9 @@ import { gunzipSync } from 'node:zlib';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(__dirname, '../..');
-const launcherScript = path.join(repoRoot, 'bin/native/cpa-manager-plus-launcher');
-const ctlScript = path.join(repoRoot, 'bin/native/cpa-manager-plusctl.sh');
-const systemdUnitTemplate = path.join(repoRoot, 'bin/native/cpa-manager-plus.service');
+const launcherScript = path.join(repoRoot, 'bin/native/cpamp-native-launcher');
+const ctlScript = path.join(repoRoot, 'bin/native/cpampctl.sh');
+const systemdUnitTemplate = path.join(repoRoot, 'bin/native/cpamp.service');
 const packageNativeScript = path.join(repoRoot, 'bin/release/package-native.sh');
 
 const tempDirs = [];
@@ -249,14 +249,14 @@ const createMockNativeHome = (baseDir) => {
   mkdirSync(logDir, { recursive: true, mode: 0o700 });
   mkdirSync(shareRuntimeDir, { recursive: true });
 
-  copyFileSync(launcherScript, path.join(binDir, 'cpa-manager-plus-launcher'));
-  chmodSync(path.join(binDir, 'cpa-manager-plus-launcher'), 0o755);
-  copyFileSync(launcherScript, path.join(homeDir, 'cpa-manager-plus-launcher'));
-  chmodSync(path.join(homeDir, 'cpa-manager-plus-launcher'), 0o755);
-  copyFileSync(ctlScript, path.join(homeDir, 'cpa-manager-plusctl'));
-  chmodSync(path.join(homeDir, 'cpa-manager-plusctl'), 0o755);
-  copyFileSync(systemdUnitTemplate, path.join(homeDir, 'cpa-manager-plus.service'));
-  chmodSync(path.join(homeDir, 'cpa-manager-plus.service'), 0o644);
+  copyFileSync(launcherScript, path.join(binDir, 'cpamp-native-launcher'));
+  chmodSync(path.join(binDir, 'cpamp-native-launcher'), 0o755);
+  copyFileSync(launcherScript, path.join(homeDir, 'cpamp-native-launcher'));
+  chmodSync(path.join(homeDir, 'cpamp-native-launcher'), 0o755);
+  copyFileSync(ctlScript, path.join(homeDir, 'cpampctl'));
+  chmodSync(path.join(homeDir, 'cpampctl'), 0o755);
+  copyFileSync(systemdUnitTemplate, path.join(homeDir, 'cpamp.service'));
+  chmodSync(path.join(homeDir, 'cpamp.service'), 0o644);
 
   const cpaBin = path.join(binDir, 'cli-proxy-api');
   // The mock CPA is a real listener so instance-provenance and shutdown paths
@@ -473,9 +473,9 @@ const createMockNativeHome = (baseDir) => {
     chmodSync(target, 0o755);
   };
 
-  writeWrapper('cpa-manager-plus-runtime-supervisor', 'runtime-supervisor');
-  writeWrapper('cpa-manager-plus', 'manager');
-  writeWrapper('cpa-manager-plus-ingress', 'ingress');
+  writeWrapper('cpamp-runtime-supervisor', 'runtime-supervisor');
+  writeWrapper('cpamp', 'manager');
+  writeWrapper('cpamp-ingress', 'ingress');
 
   return { homeDir, binDir, dataDir, runDir, logDir, cpaBin, cpaSha };
 };
@@ -485,7 +485,7 @@ const buildPortEnv = async (homeDir, overrides = {}) => {
     await allocateLoopbackPorts(5);
   return {
     ...process.env,
-    CPA_MANAGER_PLUS_HOME: homeDir,
+    CPAMP_HOME: homeDir,
     HTTP_ADDR: `127.0.0.1:${ingressPort}`,
     CPAMP_RUNTIME_ADDR: `127.0.0.1:${runtimePort}`,
     CPAMP_MANAGER_ADDR: `127.0.0.1:${managerPort}`,
@@ -737,9 +737,9 @@ const createLicenseTestHarness = (baseDir) => {
       '  version)',
       '    if [ "${2:-}" = "-m" ]; then',
       '      case "$(basename "${3:-}")" in',
-      '        cpa-manager-plus) printf \'%s: %s\\n\' "${3}" "${CPAMP_TEST_MANAGER_GO_VERSION:-${binary_version}}" ;;',
-      '        cpa-manager-plus-ingress) printf \'%s: %s\\n\' "${3}" "${CPAMP_TEST_INGRESS_GO_VERSION:-${binary_version}}" ;;',
-      '        cpa-manager-plus-runtime-supervisor) printf \'%s: %s\\n\' "${3}" "${CPAMP_TEST_SUPERVISOR_GO_VERSION:-${binary_version}}" ;;',
+      '        cpamp) printf \'%s: %s\\n\' "${3}" "${CPAMP_TEST_MANAGER_GO_VERSION:-${binary_version}}" ;;',
+      '        cpamp-ingress) printf \'%s: %s\\n\' "${3}" "${CPAMP_TEST_INGRESS_GO_VERSION:-${binary_version}}" ;;',
+      '        cpamp-runtime-supervisor) printf \'%s: %s\\n\' "${3}" "${CPAMP_TEST_SUPERVISOR_GO_VERSION:-${binary_version}}" ;;',
       '        cpamp-launcher) printf \'%s: %s\\n\' "${3}" "${CPAMP_TEST_LAUNCHER_GO_VERSION:-${binary_version}}" ;;',
       '        *) printf \'%s: %s\\n\' "${3}" "${binary_version}" ;;',
       '      esac',
@@ -760,9 +760,9 @@ const createLicenseTestHarness = (baseDir) => {
       '      exit 1',
       '    fi',
       '    case "$(basename "${out}")" in',
-      '      cpa-manager-plus) cp "${CPAMP_TEST_BUILD_MANAGER_BIN}" "${out}" ;;',
-      '      cpa-manager-plus-ingress) cp "${CPAMP_TEST_BUILD_INGRESS_BIN}" "${out}" ;;',
-      '      cpa-manager-plus-runtime-supervisor) cp "${CPAMP_TEST_BUILD_RUNTIME_SUPERVISOR_BIN}" "${out}" ;;',
+      '      cpamp) cp "${CPAMP_TEST_BUILD_MANAGER_BIN}" "${out}" ;;',
+      '      cpamp-ingress) cp "${CPAMP_TEST_BUILD_INGRESS_BIN}" "${out}" ;;',
+      '      cpamp-runtime-supervisor) cp "${CPAMP_TEST_BUILD_RUNTIME_SUPERVISOR_BIN}" "${out}" ;;',
       '      cpamp-launcher) cp "${CPAMP_TEST_BUILD_LAUNCHER_BIN:-${CPAMP_TEST_BUILD_RUNTIME_SUPERVISOR_BIN}}" "${out}" ;;',
       '      *) echo "stub go build: unknown output ${out}" >&2; exit 1 ;;',
       '    esac',
@@ -913,10 +913,10 @@ afterEach(() => {
   }
   for (const dir of tempDirs.splice(0)) {
     try {
-      const ctl = path.join(dir, 'cpamp-home/cpa-manager-plusctl');
+      const ctl = path.join(dir, 'cpamp-home/cpampctl');
       if (existsSync(ctl)) {
         spawnSync('bash', [ctl, 'stop'], {
-          env: { ...process.env, CPA_MANAGER_PLUS_HOME: path.join(dir, 'cpamp-home') },
+          env: { ...process.env, CPAMP_HOME: path.join(dir, 'cpamp-home') },
           encoding: 'utf8',
         });
       }
@@ -937,7 +937,7 @@ describe('v2 Native linux/amd64 3-process launcher, ctl, and packaging', () => {
     const rawEnv = await buildPortEnv(homeDir, { MOCK_ENV_DUMP_DIR: envDumpDir });
     const { _ports: ports, ...env } = rawEnv;
 
-    const proc = spawn('bash', [path.join(binDir, 'cpa-manager-plus-launcher')], {
+    const proc = spawn('bash', [path.join(binDir, 'cpamp-native-launcher')], {
       env,
       stdio: 'ignore',
     });
@@ -984,7 +984,7 @@ describe('v2 Native linux/amd64 3-process launcher, ctl, and packaging', () => {
     assert.equal(managerDump.env.HTTP_ADDR, `127.0.0.1:${ports.managerPort}`);
     assert.equal(managerDump.env.USAGE_DATA_DIR, dataDir);
     assert.equal(managerDump.env.USAGE_DB_PATH, path.join(dataDir, 'usage.sqlite'));
-    assert.equal(managerDump.env.CPA_MANAGER_DATA_KEY_PATH, path.join(dataDir, 'data.key'));
+    assert.equal(managerDump.env.CPAMP_DATA_KEY_PATH, path.join(dataDir, 'data.key'));
     assert.equal(managerDump.env.CPA_UPSTREAM_URL, `http://127.0.0.1:${ports.cpaPort}`);
     assert.equal(managerDump.env.CPAMP_RUNTIME_URL, `http://127.0.0.1:${ports.runtimePort}`);
     assert.equal(managerDump.env.CPAMP_RUNTIME_TOKEN_FILE, tokenFile);
@@ -1036,14 +1036,14 @@ describe('v2 Native linux/amd64 3-process launcher, ctl, and packaging', () => {
     const rawEnv = await buildPortEnv(homeDir);
     const { _ports: ports, ...env } = rawEnv;
 
-    const nonLoopback = spawnSync('bash', [path.join(binDir, 'cpa-manager-plus-launcher')], {
+    const nonLoopback = spawnSync('bash', [path.join(binDir, 'cpamp-native-launcher')], {
       env: { ...env, CPAMP_MANAGER_ADDR: `0.0.0.0:${ports.managerPort}` },
       encoding: 'utf8',
     });
     assert.notEqual(nonLoopback.status, 0);
     assert.match(nonLoopback.stderr, /Refusing non-loopback internal address/);
 
-    const collision = spawnSync('bash', [path.join(binDir, 'cpa-manager-plus-launcher')], {
+    const collision = spawnSync('bash', [path.join(binDir, 'cpamp-native-launcher')], {
       env: { ...env, CPAMP_MANAGER_ADDR: `127.0.0.1:${ports.runtimePort}` },
       encoding: 'utf8',
     });
@@ -1064,7 +1064,7 @@ describe('v2 Native linux/amd64 3-process launcher, ctl, and packaging', () => {
     });
     const squattedPort = squatter.address().port;
     try {
-      const res = spawnSync('bash', [path.join(binDir, 'cpa-manager-plus-launcher')], {
+      const res = spawnSync('bash', [path.join(binDir, 'cpamp-native-launcher')], {
         env: { ...env, CPAMP_RUNTIME_ADDR: `127.0.0.1:${squattedPort}` },
         encoding: 'utf8',
       });
@@ -1084,7 +1084,7 @@ describe('v2 Native linux/amd64 3-process launcher, ctl, and packaging', () => {
     const rawEnv = await buildPortEnv(homeDir);
     const { _ports: _ports, ...env } = rawEnv;
 
-    const res = spawnSync('bash', [path.join(binDir, 'cpa-manager-plus-launcher')], {
+    const res = spawnSync('bash', [path.join(binDir, 'cpamp-native-launcher')], {
       env: { ...env, CPAMP_RUNTIME_CPA_UID: '10001', CPAMP_RUNTIME_CPA_GID: '10001' },
       encoding: 'utf8',
     });
@@ -1127,7 +1127,7 @@ describe('v2 Native linux/amd64 3-process launcher, ctl, and packaging', () => {
       });
       const { _ports: _ports, ...env } = rawEnv;
 
-      const proc = spawn('bash', [path.join(binDir, 'cpa-manager-plus-launcher')], {
+      const proc = spawn('bash', [path.join(binDir, 'cpamp-native-launcher')], {
         env,
         stdio: 'ignore',
       });
@@ -1162,7 +1162,7 @@ describe('v2 Native linux/amd64 3-process launcher, ctl, and packaging', () => {
     const rawEnv = await buildPortEnv(homeDir);
     const { _ports: _ports, ...env } = rawEnv;
 
-    const proc = spawn('bash', [path.join(binDir, 'cpa-manager-plus-launcher')], {
+    const proc = spawn('bash', [path.join(binDir, 'cpamp-native-launcher')], {
       env,
       stdio: 'ignore',
     });
@@ -1202,7 +1202,7 @@ describe('v2 Native linux/amd64 3-process launcher, ctl, and packaging', () => {
     });
     const { _ports: ports, ...env } = rawEnv;
 
-    const proc = spawn('bash', [path.join(binDir, 'cpa-manager-plus-launcher')], {
+    const proc = spawn('bash', [path.join(binDir, 'cpamp-native-launcher')], {
       env,
       stdio: ['ignore', 'pipe', 'pipe'],
     });
@@ -1242,7 +1242,7 @@ describe('v2 Native linux/amd64 3-process launcher, ctl, and packaging', () => {
     const rawEnv = await buildPortEnv(homeDir, { CPAMP_STOP_TIMEOUT_SEC: '5' });
     const { _ports: ports, ...env } = rawEnv;
 
-    const proc = spawn('bash', [path.join(binDir, 'cpa-manager-plus-launcher')], {
+    const proc = spawn('bash', [path.join(binDir, 'cpamp-native-launcher')], {
       env,
       stdio: ['ignore', 'ignore', 'pipe'],
     });
@@ -1281,7 +1281,7 @@ describe('v2 Native linux/amd64 3-process launcher, ctl, and packaging', () => {
 
       // A start while that listener holds the CPA port must fail closed instead
       // of signalling it or starting a stack behind it.
-      const startRes = spawnSync('bash', [path.join(binDir, 'cpa-manager-plus-launcher')], {
+      const startRes = spawnSync('bash', [path.join(binDir, 'cpamp-native-launcher')], {
         env,
         encoding: 'utf8',
       });
@@ -1312,7 +1312,7 @@ describe('v2 Native linux/amd64 3-process launcher, ctl, and packaging', () => {
     const { _ports: ports, ...env } = rawEnv;
 
     let stderr = '';
-    const proc = spawn('bash', [path.join(binDir, 'cpa-manager-plus-launcher')], {
+    const proc = spawn('bash', [path.join(binDir, 'cpamp-native-launcher')], {
       env,
       stdio: ['ignore', 'ignore', 'pipe'],
     });
@@ -1380,7 +1380,7 @@ describe('v2 Native linux/amd64 3-process launcher, ctl, and packaging', () => {
     const { _ports: ports, ...env } = rawEnv;
 
     let stderr = '';
-    const proc = spawn('bash', [path.join(binDir, 'cpa-manager-plus-launcher')], {
+    const proc = spawn('bash', [path.join(binDir, 'cpamp-native-launcher')], {
       env,
       stdio: ['ignore', 'ignore', 'pipe'],
     });
@@ -1431,7 +1431,7 @@ describe('v2 Native linux/amd64 3-process launcher, ctl, and packaging', () => {
     });
     const { _ports: _unused, ...env } = rawEnv;
 
-    const proc = spawn('bash', [path.join(binDir, 'cpa-manager-plus-launcher')], {
+    const proc = spawn('bash', [path.join(binDir, 'cpamp-native-launcher')], {
       env,
       stdio: 'ignore',
     });
@@ -1483,7 +1483,7 @@ describe('v2 Native linux/amd64 3-process launcher, ctl, and packaging', () => {
     const rawEnv = await buildPortEnv(homeDir, { CPAMP_MAX_RESTARTS: '1' });
     const { _ports: _unused, ...env } = rawEnv;
 
-    const proc = spawn('bash', [path.join(binDir, 'cpa-manager-plus-launcher')], {
+    const proc = spawn('bash', [path.join(binDir, 'cpamp-native-launcher')], {
       env,
       stdio: 'ignore',
     });
@@ -1538,10 +1538,10 @@ describe('v2 Native linux/amd64 3-process launcher, ctl, and packaging', () => {
     assert.equal(existsSync(readyFile), false);
   });
 
-  it('supports cpa-manager-plusctl install, start, status, logs, restart, and stop in v2 3-process mode', async () => {
+  it('supports cpampctl install, start, status, logs, restart, and stop in v2 3-process mode', async () => {
     const baseDir = makeTempDir('cpamp-native-ctl-');
     const { homeDir, runDir } = createMockNativeHome(baseDir);
-    const ctl = path.join(homeDir, 'cpa-manager-plusctl');
+    const ctl = path.join(homeDir, 'cpampctl');
     const systemdDir = path.join(baseDir, 'systemd');
     const systemctlLog = path.join(baseDir, 'systemctl.log');
     const mockSystemctl = path.join(baseDir, 'mock-systemctl');
@@ -1554,7 +1554,7 @@ describe('v2 Native linux/amd64 3-process launcher, ctl, and packaging', () => {
     chmodSync(mockSystemctl, 0o755);
 
     const rawEnv = await buildPortEnv(homeDir, {
-      CPA_MANAGER_PLUS_SYSTEMCTL_BIN: mockSystemctl,
+      CPAMP_SYSTEMCTL_BIN: mockSystemctl,
     });
     const { _ports: ports, ...env } = rawEnv;
 
@@ -1564,13 +1564,13 @@ describe('v2 Native linux/amd64 3-process launcher, ctl, and packaging', () => {
       [ctl, 'install', '--unit-dir', systemdDir],
       { env, encoding: 'utf8' }
     );
-    const unitFile = path.join(systemdDir, 'cpa-manager-plus.service');
+    const unitFile = path.join(systemdDir, 'cpamp.service');
     assert.match(installOut, /Installed systemd unit:/);
     assert.match(installOut, /CPA child identity: \S+ \(UID \d+, GID \d+\)/);
     assert.equal(existsSync(unitFile), true);
     const unitContent = readFileSync(unitFile, 'utf8');
     assert.match(unitContent, new RegExp(`WorkingDirectory=${homeDir}`));
-    assert.match(unitContent, new RegExp(`ExecStart=${homeDir}/bin/cpa-manager-plus-launcher`));
+    assert.match(unitContent, new RegExp(`ExecStart=${homeDir}/bin/cpamp-native-launcher`));
     assert.doesNotMatch(unitContent, /^User=/m);
     assert.doesNotMatch(unitContent, /^Group=/m);
     assert.doesNotMatch(unitContent, /ExecReload=/);
@@ -1578,7 +1578,7 @@ describe('v2 Native linux/amd64 3-process launcher, ctl, and packaging', () => {
     assert.match(unitContent, /^Environment="CPAMP_DRAIN_TIMEOUT=90s"$/m);
     assert.match(unitContent, /^TimeoutStopSec=150$/m);
     const staticServiceContent = readFileSync(
-      path.join(repoRoot, 'bin/native/cpa-manager-plus.service'),
+      path.join(repoRoot, 'bin/native/cpamp.service'),
       'utf8'
     );
     assert.match(staticServiceContent, /^Environment="CPAMP_DRAIN_TIMEOUT=90s"$/m);
@@ -1610,7 +1610,7 @@ describe('v2 Native linux/amd64 3-process launcher, ctl, and packaging', () => {
     );
     assert.equal(
       readFileSync(systemctlLog, 'utf8').trim(),
-      'daemon-reload\nenable cpa-manager-plus.service'
+      'daemon-reload\nenable cpamp.service'
     );
 
     // --user cannot work end to end: the Supervisor needs root to drop CPA.
@@ -1623,7 +1623,7 @@ describe('v2 Native linux/amd64 3-process launcher, ctl, and packaging', () => {
 
     // 2. start
     const startOut = execFileSync('bash', [ctl, 'start'], { env, encoding: 'utf8' });
-    assert.match(startOut, /cpa-manager-plus started with PID \d+/);
+    assert.match(startOut, /cpamp started with PID \d+/);
     assert.match(
       startOut,
       /Components: runtime-supervisor \(PID \d+\), manager \(PID \d+\), ingress \(PID \d+\)/
@@ -1638,7 +1638,7 @@ describe('v2 Native linux/amd64 3-process launcher, ctl, and packaging', () => {
 
     // 3. status
     const statusOut = execFileSync('bash', [ctl, 'status'], { env, encoding: 'utf8' });
-    assert.match(statusOut, /cpa-manager-plus is running with PID \d+/);
+    assert.match(statusOut, /cpamp is running with PID \d+/);
     assert.match(statusOut, /runtime-supervisor: running \(PID \d+\)/);
     assert.match(statusOut, /manager: running \(PID \d+\)/);
     assert.match(statusOut, /ingress: running \(PID \d+\)/);
@@ -1652,17 +1652,17 @@ describe('v2 Native linux/amd64 3-process launcher, ctl, and packaging', () => {
     assert.match(invalidLogs.stderr, /Invalid log line count/);
 
     // 5. restart
-    const beforePid = readFileSync(path.join(runDir, 'cpa-manager-plus.pid'), 'utf8');
+    const beforePid = readFileSync(path.join(runDir, 'cpamp.pid'), 'utf8');
     const restartOut = execFileSync('bash', [ctl, 'restart'], { env, encoding: 'utf8' });
-    assert.match(restartOut, /cpa-manager-plus stopped/);
-    assert.match(restartOut, /cpa-manager-plus started with PID \d+/);
-    const afterPid = readFileSync(path.join(runDir, 'cpa-manager-plus.pid'), 'utf8');
+    assert.match(restartOut, /cpamp stopped/);
+    assert.match(restartOut, /cpamp started with PID \d+/);
+    const afterPid = readFileSync(path.join(runDir, 'cpamp.pid'), 'utf8');
     assert.notEqual(afterPid, beforePid);
 
     // 6. stop
     const stopOut = execFileSync('bash', [ctl, 'stop'], { env, encoding: 'utf8' });
-    assert.match(stopOut, /cpa-manager-plus stopped/);
-    assert.equal(existsSync(path.join(runDir, 'cpa-manager-plus.pid')), false);
+    assert.match(stopOut, /cpamp stopped/);
+    assert.equal(existsSync(path.join(runDir, 'cpamp.pid')), false);
     assert.equal(existsSync(path.join(runDir, 'launcher.ready')), false);
 
     const statusStopped = spawnSync('bash', [ctl, 'status'], { env, encoding: 'utf8' });
@@ -1681,7 +1681,7 @@ describe('v2 Native linux/amd64 3-process launcher, ctl, and packaging', () => {
     symlinkSync(externalTarget, symlinkToken);
     const rawEnv1 = await buildPortEnv(homeDir);
     const { _ports: ports1, ...env1 } = rawEnv1;
-    const symlinkRes = spawnSync('bash', [path.join(binDir, 'cpa-manager-plus-launcher')], {
+    const symlinkRes = spawnSync('bash', [path.join(binDir, 'cpamp-native-launcher')], {
       env: env1,
       encoding: 'utf8',
     });
@@ -1691,7 +1691,7 @@ describe('v2 Native linux/amd64 3-process launcher, ctl, and packaging', () => {
 
     // 2. Startup failure rollback: if manager fails during startup, runtime-supervisor is stopped cleanly
     const eventLog = path.join(baseDir, 'rollback-events.jsonl');
-    const failRes = spawnSync('bash', [path.join(binDir, 'cpa-manager-plus-launcher')], {
+    const failRes = spawnSync('bash', [path.join(binDir, 'cpamp-native-launcher')], {
       env: { ...env1, MOCK_FAIL_ROLE: 'manager', MOCK_EVENT_LOG: eventLog },
       encoding: 'utf8',
     });
@@ -1719,7 +1719,7 @@ describe('v2 Native linux/amd64 3-process launcher, ctl, and packaging', () => {
     };
     delete env2.HTTP_ADDR;
 
-    const proc = spawn('bash', [path.join(binDir, 'cpa-manager-plus-launcher')], {
+    const proc = spawn('bash', [path.join(binDir, 'cpamp-native-launcher')], {
       env: env2,
       stdio: ['ignore', 'pipe', 'pipe'],
     });
@@ -1758,7 +1758,7 @@ describe('v2 Native linux/amd64 3-process launcher, ctl, and packaging', () => {
       });
       const { _ports: ports, ...env } = rawEnv;
 
-      const proc = spawn('bash', [path.join(binDir, 'cpa-manager-plus-launcher')], {
+      const proc = spawn('bash', [path.join(binDir, 'cpamp-native-launcher')], {
         env,
         stdio: ['ignore', 'pipe', 'pipe'],
       });
@@ -1808,7 +1808,7 @@ describe('v2 Native linux/amd64 3-process launcher, ctl, and packaging', () => {
     const rawEnv = await buildPortEnv(homeDir, { CPAMP_STOP_TIMEOUT_SEC: '5' });
     const { _ports: ports, ...env } = rawEnv;
 
-    const proc = spawn('bash', [path.join(binDir, 'cpa-manager-plus-launcher')], {
+    const proc = spawn('bash', [path.join(binDir, 'cpamp-native-launcher')], {
       env,
       stdio: ['ignore', 'pipe', 'pipe'],
     });
@@ -1867,15 +1867,15 @@ describe('v2 Native linux/amd64 3-process launcher, ctl, and packaging', () => {
     const source = createMockNativeHome(sourceBase);
     const targetBase = makeTempDir('cpamp-native-install-target-');
     const target = createMockNativeHome(targetBase);
-    const ctl = path.join(source.homeDir, 'cpa-manager-plusctl');
+    const ctl = path.join(source.homeDir, 'cpampctl');
     const unitDir = path.join(targetBase, 'systemd');
-    const unitPath = path.join(unitDir, 'cpa-manager-plus.service');
+    const unitPath = path.join(unitDir, 'cpamp.service');
 
     // The caller's instance and the install target record different ports.
     writeFileSync(path.join(source.runDir, 'cpa.address'), '127.0.0.1:19111\n');
     writeFileSync(path.join(target.runDir, 'cpa.address'), '127.0.0.1:19222\n');
 
-    const baseEnv = { ...process.env, CPA_MANAGER_PLUS_HOME: source.homeDir };
+    const baseEnv = { ...process.env, CPAMP_HOME: source.homeDir };
     delete baseEnv.CPAMP_RUNTIME_CPA_ADDR;
     delete baseEnv.CPAMP_CPA_PORT;
     delete baseEnv.CPAMP_GATEWAY_URL;
@@ -1940,11 +1940,11 @@ describe('v2 Native linux/amd64 3-process launcher, ctl, and packaging', () => {
       PATH: `${harness.binDir}:${process.env.PATH}`,
       WEB_HTML: harness.webHtml,
       FULL_WEB_DIST: harness.fullWebDist,
-      CPAMP_TEST_BUILD_MANAGER_BIN: path.join(binDir, 'cpa-manager-plus'),
-      CPAMP_TEST_BUILD_INGRESS_BIN: path.join(binDir, 'cpa-manager-plus-ingress'),
+      CPAMP_TEST_BUILD_MANAGER_BIN: path.join(binDir, 'cpamp'),
+      CPAMP_TEST_BUILD_INGRESS_BIN: path.join(binDir, 'cpamp-ingress'),
       CPAMP_TEST_BUILD_RUNTIME_SUPERVISOR_BIN: path.join(
         binDir,
-        'cpa-manager-plus-runtime-supervisor'
+        'cpamp-runtime-supervisor'
       ),
       // This fixture binary is not the released artifact, so the packaging
       // guard requires an explicit opt-in for the override.
@@ -2069,7 +2069,7 @@ describe('v2 Native linux/amd64 3-process launcher, ctl, and packaging', () => {
     assert.notEqual(mixedToolchainResult.status, 0);
     assert.match(
       mixedToolchainResult.stderr,
-      /bin\/cpa-manager-plus-ingress was built with go1\.26\.1 but the collector toolchain is go1\.24\.13/
+      /bin\/cpamp-ingress was built with go1\.26\.1 but the collector toolchain is go1\.24\.13/
     );
 
     // 2f. GOROOT is authoritative for the standard-library notices: a root
@@ -2100,7 +2100,7 @@ describe('v2 Native linux/amd64 3-process launcher, ctl, and packaging', () => {
     assert.notEqual(collectorMismatchResult.status, 0);
     assert.match(
       collectorMismatchResult.stderr,
-      /bin\/cpa-manager-plus was built with go1\.24\.13 but the collector toolchain is go1\.26\.1/
+      /bin\/cpamp was built with go1\.24\.13 but the collector toolchain is go1\.26\.1/
     );
 
     // 2h. v2 packaging builds from source; prebuilt binaries cannot be bound to
@@ -2109,11 +2109,11 @@ describe('v2 Native linux/amd64 3-process launcher, ctl, and packaging', () => {
       env: {
         ...pkgEnv,
         OUT_DIR: path.join(baseDir, 'dist-prebuilt'),
-        CPAMP_PREBUILT_MANAGER_BIN: path.join(binDir, 'cpa-manager-plus'),
-        CPAMP_PREBUILT_INGRESS_BIN: path.join(binDir, 'cpa-manager-plus-ingress'),
+        CPAMP_PREBUILT_MANAGER_BIN: path.join(binDir, 'cpamp'),
+        CPAMP_PREBUILT_INGRESS_BIN: path.join(binDir, 'cpamp-ingress'),
         CPAMP_PREBUILT_RUNTIME_SUPERVISOR_BIN: path.join(
           binDir,
-          'cpa-manager-plus-runtime-supervisor'
+          'cpamp-runtime-supervisor'
         ),
       },
       encoding: 'utf8',
@@ -2153,13 +2153,13 @@ describe('v2 Native linux/amd64 3-process launcher, ctl, and packaging', () => {
     execFileSync('tar', [
       '--no-same-owner',
       '-xzf',
-      path.join(archiveOut, 'cpa-manager-plus-native-v2_v2.0.0-beta.1_linux_amd64.tar.gz'),
+      path.join(archiveOut, 'cpamp-native-v2_v2.0.0-beta.1_linux_amd64.tar.gz'),
       '-C',
       archiveExtract,
     ]);
     const archivePkgRoot = path.join(
       archiveExtract,
-      'cpa-manager-plus-native-v2_v2.0.0-beta.1_linux_amd64'
+      'cpamp-native-v2_v2.0.0-beta.1_linux_amd64'
     );
     const archiveProvenance = JSON.parse(
       readFileSync(path.join(archivePkgRoot, 'share/cpamp/provenance.json'), 'utf8')
@@ -2270,7 +2270,7 @@ describe('v2 Native linux/amd64 3-process launcher, ctl, and packaging', () => {
       );
     }
 
-    const archiveName = 'cpa-manager-plus-native-v2_v2.0.0-beta.1_linux_amd64.tar.gz';
+    const archiveName = 'cpamp-native-v2_v2.0.0-beta.1_linux_amd64.tar.gz';
     assert.equal(
       /^cpa-manager-plus_v/.test(archiveName),
       false,
@@ -2295,16 +2295,16 @@ describe('v2 Native linux/amd64 3-process launcher, ctl, and packaging', () => {
     mkdirSync(extractDir, { recursive: true });
     execFileSync('tar', ['--no-same-owner', '-xzf', archivePath, '-C', extractDir]);
 
-    const pkgRoot = path.join(extractDir, 'cpa-manager-plus-native-v2_v2.0.0-beta.1_linux_amd64');
+    const pkgRoot = path.join(extractDir, 'cpamp-native-v2_v2.0.0-beta.1_linux_amd64');
     for (const relPath of [
-      'bin/cpa-manager-plus',
-      'bin/cpa-manager-plus-ingress',
-      'bin/cpa-manager-plus-runtime-supervisor',
+      'bin/cpamp',
+      'bin/cpamp-ingress',
+      'bin/cpamp-runtime-supervisor',
       'bin/cli-proxy-api',
-      'bin/cpa-manager-plus-launcher',
-      'cpa-manager-plus-launcher',
-      'cpa-manager-plusctl',
-      'cpa-manager-plus.service',
+      'bin/cpamp-native-launcher',
+      'cpamp-native-launcher',
+      'cpampctl',
+      'cpamp.service',
       'share/cpamp/runtime/cpa-artifact.json',
       'share/cpamp/runtime/config.seed.yaml',
       'share/licenses/cli-proxy-api/LICENSE',
@@ -2365,7 +2365,7 @@ describe('v2 Native linux/amd64 3-process launcher, ctl, and packaging', () => {
     assert.equal(provenance.version, 'v2.0.0-beta.1');
     assert.equal(provenance.sourceCommit, sourceCommit);
     assert.equal(provenance.platform, 'linux/amd64');
-    assert.equal(provenance.source, 'https://github.com/seakee/CPA-Manager-Plus');
+    assert.equal(provenance.source, 'https://github.com/cpamp-hq/cpamp');
     assert.deepEqual(
       provenance.components.map((item) => item.name),
       ['manager', 'ingress', 'runtime-supervisor', 'cpa', 'web']
@@ -2465,17 +2465,17 @@ describe('v2 Native linux/amd64 3-process launcher, ctl, and packaging', () => {
       assert.equal(webNames.has(name), true, `web must license direct dependency ${name}`);
     }
 
-    // 5. Run cpa-manager-plusctl start/status/stop directly inside the extracted package
+    // 5. Run cpampctl start/status/stop directly inside the extracted package
     const extractedEnvRaw = await buildPortEnv(pkgRoot);
     const { _ports: extractedPorts, ...extractedEnv } = extractedEnvRaw;
-    const pkgCtl = path.join(pkgRoot, 'cpa-manager-plusctl');
+    const pkgCtl = path.join(pkgRoot, 'cpampctl');
     try {
       const startOut = execFileSync('bash', [pkgCtl, 'start'], {
         cwd: pkgRoot,
         env: extractedEnv,
         encoding: 'utf8',
       });
-      assert.match(startOut, /cpa-manager-plus started with PID \d+/);
+      assert.match(startOut, /cpamp started with PID \d+/);
 
       const res = await fetch(`http://127.0.0.1:${extractedPorts.ingressPort}/health`);
       assert.equal(res.status, 200);
@@ -2494,7 +2494,7 @@ describe('v2 Native linux/amd64 3-process launcher, ctl, and packaging', () => {
         env: extractedEnv,
         encoding: 'utf8',
       });
-      assert.match(stopOut, /cpa-manager-plus stopped/);
+      assert.match(stopOut, /cpamp stopped/);
     } finally {
       spawnSync('bash', [pkgCtl, 'stop'], { cwd: pkgRoot, env: extractedEnv, encoding: 'utf8' });
     }
@@ -2544,7 +2544,7 @@ describe('v2 Native linux/amd64 3-process launcher, ctl, and packaging', () => {
     const rawEnv = await buildPortEnv(homeDir);
     const { _ports: _ports, ...env } = rawEnv;
 
-    const startRes = spawnSync('bash', [path.join(binDir, 'cpa-manager-plus-launcher')], {
+    const startRes = spawnSync('bash', [path.join(binDir, 'cpamp-native-launcher')], {
       env,
       encoding: 'utf8',
     });
@@ -2559,7 +2559,7 @@ describe('v2 Native linux/amd64 3-process launcher, ctl, and packaging', () => {
     assert.equal(readFileSync(target, 'utf8'), 'root secret\n');
 
     // install must fail closed the same way instead of chowning through the link.
-    const ctl = path.join(homeDir, 'cpa-manager-plusctl');
+    const ctl = path.join(homeDir, 'cpampctl');
     const installRes = spawnSync(
       'bash',
       [ctl, 'install', '--unit-dir', path.join(baseDir, 'systemd'), '--no-systemctl'],
@@ -2569,13 +2569,13 @@ describe('v2 Native linux/amd64 3-process launcher, ctl, and packaging', () => {
     assert.match(installRes.stderr, /is a symlink inside/);
     assert.equal(statSync(target).mode & 0o777, 0o600);
     assert.equal(lstatSync(planted).isSymbolicLink(), true);
-    assert.equal(existsSync(path.join(baseDir, 'systemd/cpa-manager-plus.service')), false);
+    assert.equal(existsSync(path.join(baseDir, 'systemd/cpamp.service')), false);
   });
 
   it('rejects unpaired CPA identity overrides and unsafe unit values at install time', async () => {
     const baseDir = makeTempDir('cpamp-native-ctl-validation-');
     const { homeDir, binDir } = createMockNativeHome(baseDir);
-    const ctl = path.join(homeDir, 'cpa-manager-plusctl');
+    const ctl = path.join(homeDir, 'cpampctl');
     const unitDir = path.join(baseDir, 'systemd');
     const rawEnv = await buildPortEnv(homeDir);
     const { _ports: _ports, ...env } = rawEnv;
@@ -2627,7 +2627,7 @@ describe('v2 Native linux/amd64 3-process launcher, ctl, and packaging', () => {
   it('reaps an instance-attributable CPA child from ctl stop after the launcher died', async () => {
     const baseDir = makeTempDir('cpamp-native-ctl-orphan-');
     const { homeDir, runDir } = createMockNativeHome(baseDir);
-    const ctl = path.join(homeDir, 'cpa-manager-plusctl');
+    const ctl = path.join(homeDir, 'cpampctl');
     const cpaPidFile = path.join(baseDir, 'cpa.pid');
     const rawEnv = await buildPortEnv(homeDir, {
       CPAMP_STOP_TIMEOUT_SEC: '5',
@@ -2637,8 +2637,8 @@ describe('v2 Native linux/amd64 3-process launcher, ctl, and packaging', () => {
     const { _ports: ports, ...env } = rawEnv;
 
     const startOut = execFileSync('bash', [ctl, 'start'], { env, encoding: 'utf8' });
-    assert.match(startOut, /cpa-manager-plus started with PID \d+/);
-    const launcherPid = Number(readFileSync(path.join(runDir, 'cpa-manager-plus.pid'), 'utf8').match(/pid=(\d+)/)[1]);
+    assert.match(startOut, /cpamp started with PID \d+/);
+    const launcherPid = Number(readFileSync(path.join(runDir, 'cpamp.pid'), 'utf8').match(/pid=(\d+)/)[1]);
 
     // The Supervisor never stops its CPA child, so after both processes die the
     // Gateway listener survives and the next start would fail "already bound".
@@ -2654,7 +2654,7 @@ describe('v2 Native linux/amd64 3-process launcher, ctl, and packaging', () => {
     // `ctl stop` reaps it from the pinned (pid, start time) identity plus the
     // instance-scoped argv/config tuple - not from a bare port listener.
     const stopOut = execFileSync('bash', [ctl, 'stop'], { env, encoding: 'utf8' });
-    assert.match(stopOut, /cpa-manager-plus stopped|Removed stale PID file/);
+    assert.match(stopOut, /cpamp stopped|Removed stale PID file/);
     assert.equal(await waitFor(() => !isPidAlive(cpaPid), 5000), true, 'ctl must reap the orphaned instance CPA child');
   });
 
@@ -2670,7 +2670,7 @@ describe('v2 Native linux/amd64 3-process launcher, ctl, and packaging', () => {
     const { _ports: ports, ...env } = rawEnv;
 
     let stderr = '';
-    const proc = spawn('bash', [path.join(binDir, 'cpa-manager-plus-launcher')], {
+    const proc = spawn('bash', [path.join(binDir, 'cpamp-native-launcher')], {
       env,
       stdio: ['ignore', 'ignore', 'pipe'],
     });
@@ -2743,7 +2743,7 @@ describe('v2 Native linux/amd64 3-process launcher, ctl, and packaging', () => {
       for (const [label, build] of overrides) {
         const baseDir = makeTempDir(`cpamp-native-cpa-address-${label}-`);
         const { homeDir, runDir } = createMockNativeHome(baseDir);
-        const ctl = path.join(homeDir, 'cpa-manager-plusctl');
+        const ctl = path.join(homeDir, 'cpampctl');
         const cpaPidFile = path.join(baseDir, 'cpa.pid');
         const rawEnv = await buildPortEnv(homeDir, {
           MOCK_SUPERVISOR_SPAWN_CPA: '1',
@@ -2753,7 +2753,7 @@ describe('v2 Native linux/amd64 3-process launcher, ctl, and packaging', () => {
         const startEnv = { ...stripCpaOverrides(baseEnv), ...build(ports.cpaPort) };
 
         const startOut = execFileSync('bash', [ctl, 'start'], { env: startEnv, encoding: 'utf8' });
-        assert.match(startOut, /cpa-manager-plus started with PID \d+/);
+        assert.match(startOut, /cpamp started with PID \d+/);
 
         const expectedAddress = `127.0.0.1:${ports.cpaPort}`;
         const ready = readReadyState(runDir);
@@ -2771,7 +2771,7 @@ describe('v2 Native linux/amd64 3-process launcher, ctl, and packaging', () => {
         );
 
         const launcherPid = Number(
-          readFileSync(path.join(runDir, 'cpa-manager-plus.pid'), 'utf8').match(/pid=(\d+)/)[1]
+          readFileSync(path.join(runDir, 'cpamp.pid'), 'utf8').match(/pid=(\d+)/)[1]
         );
         process.kill(launcherPid, 'SIGKILL');
         process.kill(Number(ready.runtime_pid), 'SIGKILL');
@@ -2798,7 +2798,7 @@ describe('v2 Native linux/amd64 3-process launcher, ctl, and packaging', () => {
         // never the hardcoded default.
         const emptyEnv = stripCpaOverrides(startEnv);
         const restartOut = execFileSync('bash', [ctl, 'start'], { env: emptyEnv, encoding: 'utf8' });
-        assert.match(restartOut, /cpa-manager-plus started with PID \d+/);
+        assert.match(restartOut, /cpamp started with PID \d+/);
         assert.equal(
           readReadyState(runDir).cpa_addr,
           expectedAddress,
@@ -2828,7 +2828,7 @@ describe('v2 Native linux/amd64 3-process launcher, ctl, and packaging', () => {
   it('rejects non-canonical leading-zero ports and reads 08/09 digits as decimal', async () => {
     const baseDir = makeTempDir('cpamp-native-port-');
     const { homeDir, binDir } = createMockNativeHome(baseDir);
-    const ctl = path.join(homeDir, 'cpa-manager-plusctl');
+    const ctl = path.join(homeDir, 'cpampctl');
     const rawEnv = await buildPortEnv(homeDir);
     const { _ports: _ports, ...env } = rawEnv;
 
@@ -2848,7 +2848,7 @@ describe('v2 Native linux/amd64 3-process launcher, ctl, and packaging', () => {
       { CPAMP_RUNTIME_CPA_ADDR: '127.0.0.1:08' },
       { CPAMP_CPA_PORT: '09' },
     ]) {
-      const res = spawnSync('bash', [path.join(binDir, 'cpa-manager-plus-launcher')], {
+      const res = spawnSync('bash', [path.join(binDir, 'cpamp-native-launcher')], {
         env: { ...bareEnv, ...overrides },
         encoding: 'utf8',
       });
@@ -2867,7 +2867,7 @@ describe('v2 Native linux/amd64 3-process launcher, ctl, and packaging', () => {
     assert.notEqual(ctlRes.status, 0);
     assert.match(ctlRes.stderr, /Invalid cpa address/);
     assert.doesNotMatch(ctlRes.stderr, /value too great for base/);
-    assert.equal(existsSync(path.join(unitDir, 'cpa-manager-plus.service')), false);
+    assert.equal(existsSync(path.join(unitDir, 'cpamp.service')), false);
 
     // A canonical port that merely contains "08"/"09" digits must be accepted
     // and reported verbatim: no octal interpretation anywhere.
@@ -2889,7 +2889,7 @@ describe('v2 Native linux/amd64 3-process launcher, ctl, and packaging', () => {
 
     const startEnv = { ...env, CPAMP_CPA_PORT: String(decimalPort) };
     delete startEnv.CPAMP_RUNTIME_CPA_ADDR;
-    const proc = spawn('bash', [path.join(binDir, 'cpa-manager-plus-launcher')], {
+    const proc = spawn('bash', [path.join(binDir, 'cpamp-native-launcher')], {
       env: startEnv,
       stdio: 'ignore',
     });
@@ -2922,7 +2922,7 @@ describe('v2 Native linux/amd64 3-process launcher, ctl, and packaging', () => {
     }
     assert.ok(tarCandidates.size > 0, 'at least one tar implementation must be available');
 
-    const archiveName = 'cpa-manager-plus-native-v2_v2.0.0-beta.1_linux_amd64.tar.gz';
+    const archiveName = 'cpamp-native-v2_v2.0.0-beta.1_linux_amd64.tar.gz';
     for (const tarPath of tarCandidates) {
       const baseDir = makeTempDir(`cpamp-native-deterministic-${path.basename(tarPath)}-`);
       const { binDir, cpaBin } = createMockNativeHome(baseDir);
@@ -2943,11 +2943,11 @@ describe('v2 Native linux/amd64 3-process launcher, ctl, and packaging', () => {
         ...harness.env,
         WEB_HTML: harness.webHtml,
         FULL_WEB_DIST: harness.fullWebDist,
-        CPAMP_TEST_BUILD_MANAGER_BIN: path.join(binDir, 'cpa-manager-plus'),
-        CPAMP_TEST_BUILD_INGRESS_BIN: path.join(binDir, 'cpa-manager-plus-ingress'),
+        CPAMP_TEST_BUILD_MANAGER_BIN: path.join(binDir, 'cpamp'),
+        CPAMP_TEST_BUILD_INGRESS_BIN: path.join(binDir, 'cpamp-ingress'),
         CPAMP_TEST_BUILD_RUNTIME_SUPERVISOR_BIN: path.join(
           binDir,
-          'cpa-manager-plus-runtime-supervisor'
+          'cpamp-runtime-supervisor'
         ),
         CPAMP_SKIP_PACKAGE_DOCS: '1',
         // Force this exact tar implementation for both builds; the harness
@@ -2987,19 +2987,19 @@ describe('v2 Native linux/amd64 3-process launcher, ctl, and packaging', () => {
   it('enforces NH2 CPAMP_RUNTIME_CPA_LISTEN_LOOPBACK=1 across static unit, generated unit, ctl start, and supervisor subshell only', async () => {
     const baseDir = makeTempDir('cpamp-native-nh2-');
     const { homeDir, runDir } = createMockNativeHome(baseDir);
-    const ctl = path.join(homeDir, 'cpa-manager-plusctl');
+    const ctl = path.join(homeDir, 'cpampctl');
     const systemdDir = path.join(baseDir, 'systemd');
     const envDumpDir = path.join(baseDir, 'env-dumps');
     mkdirSync(envDumpDir, { recursive: true });
 
     const staticUnit = readFileSync(
-      path.join(repoRoot, 'bin/native/cpa-manager-plus.service'),
+      path.join(repoRoot, 'bin/native/cpamp.service'),
       'utf8'
     );
     assert.match(staticUnit, /^Environment="CPAMP_RUNTIME_CPA_LISTEN_LOOPBACK=1"$/m);
 
     const rawEnv = await buildPortEnv(homeDir, {
-      CPA_MANAGER_PLUS_SKIP_SYSTEMCTL: '1',
+      CPAMP_SKIP_SYSTEMCTL: '1',
       MOCK_ENV_DUMP_DIR: envDumpDir,
     });
     const { _ports: _ports, ...env } = rawEnv;
@@ -3009,7 +3009,7 @@ describe('v2 Native linux/amd64 3-process launcher, ctl, and packaging', () => {
       encoding: 'utf8',
     });
     const generatedUnit = readFileSync(
-      path.join(systemdDir, 'cpa-manager-plus.service'),
+      path.join(systemdDir, 'cpamp.service'),
       'utf8'
     );
     assert.match(generatedUnit, /^Environment="CPAMP_RUNTIME_CPA_LISTEN_LOOPBACK=1"$/m);
@@ -3058,7 +3058,7 @@ describe('v2 Native linux/amd64 3-process launcher, ctl, and packaging', () => {
         CPAMP_INGRESS_SHUTDOWN_TIMEOUT: '300s',
       });
       const { _ports: _ports, ...env } = rawEnv;
-      const proc = spawn('bash', [path.join(homeDir, 'bin/cpa-manager-plus-launcher')], {
+      const proc = spawn('bash', [path.join(homeDir, 'bin/cpamp-native-launcher')], {
         env,
         stdio: ['ignore', 'pipe', 'pipe'],
       });
@@ -3102,7 +3102,7 @@ describe('v2 Native linux/amd64 3-process launcher, ctl, and packaging', () => {
         CPAMP_INGRESS_SHUTDOWN_TIMEOUT: '300s',
       });
       const { _ports: _ports, ...env } = rawEnv;
-      const proc = spawn('bash', [path.join(homeDir, 'bin/cpa-manager-plus-launcher')], {
+      const proc = spawn('bash', [path.join(homeDir, 'bin/cpamp-native-launcher')], {
         env,
         stdio: ['ignore', 'pipe', 'pipe'],
       });
@@ -3147,7 +3147,7 @@ describe('v2 Native linux/amd64 3-process launcher, ctl, and packaging', () => {
     assert.match(ctlContent, /stop_timeout=\$\(\(drain_sec \+ 45\)\)/);
   });
 
-  it('supports atomic root-safe cpa-manager-plusctl upgrade, enforces safety checks, and rolls back cleanly on swap failure', async () => {
+  it('supports atomic root-safe cpampctl upgrade, enforces safety checks, and rolls back cleanly on swap failure', async () => {
     const createBundleDir = (parentDir, name, versionTag) => {
       const { homeDir: bundleDir } = createMockNativeHome(path.join(parentDir, name));
       mkdirSync(path.join(bundleDir, 'share/cpamp'), { recursive: true });
@@ -3176,7 +3176,7 @@ describe('v2 Native linux/amd64 3-process launcher, ctl, and packaging', () => {
       const bundleDir = createBundleDir(baseDir, 'bundle', 'v2.0.0-beta.2');
       const nonRootRes = spawnSync(
         'bash',
-        [path.join(bundleDir, 'cpa-manager-plusctl'), 'upgrade', '--home', targetHome, '--no-systemctl'],
+        [path.join(bundleDir, 'cpampctl'), 'upgrade', '--home', targetHome, '--no-systemctl'],
         { encoding: 'utf8' }
       );
       assert.notEqual(nonRootRes.status, 0);
@@ -3189,7 +3189,7 @@ describe('v2 Native linux/amd64 3-process launcher, ctl, and packaging', () => {
       const targetHome = createBundleDir(baseDir, 'target', 'v2.0.0-beta.1');
       const selfRes = spawnSync(
         'bash',
-        [path.join(targetHome, 'cpa-manager-plusctl'), 'upgrade', '--home', targetHome, '--no-systemctl'],
+        [path.join(targetHome, 'cpampctl'), 'upgrade', '--home', targetHome, '--no-systemctl'],
         {
           env: { ...process.env, CPAMP_TEST_ALLOW_NON_ROOT_UPGRADE: '1' },
           encoding: 'utf8',
@@ -3207,7 +3207,7 @@ describe('v2 Native linux/amd64 3-process launcher, ctl, and packaging', () => {
       symlinkSync('/etc/passwd', path.join(bundleDir, 'share/cpamp/evil-link'));
       const symRes = spawnSync(
         'bash',
-        [path.join(bundleDir, 'cpa-manager-plusctl'), 'upgrade', '--home', targetHome, '--no-systemctl'],
+        [path.join(bundleDir, 'cpampctl'), 'upgrade', '--home', targetHome, '--no-systemctl'],
         {
           env: { ...process.env, CPAMP_TEST_ALLOW_NON_ROOT_UPGRADE: '1' },
           encoding: 'utf8',
@@ -3227,14 +3227,14 @@ describe('v2 Native linux/amd64 3-process launcher, ctl, and packaging', () => {
       const mockSystemctl = path.join(baseDir, 'mock-systemctl');
 
       // Simulate permissive group/world write bits in extracted tarball
-      chmodSync(path.join(bundleDir, 'bin/cpa-manager-plus'), 0o777);
-      chmodSync(path.join(bundleDir, 'cpa-manager-plusctl'), 0o777);
+      chmodSync(path.join(bundleDir, 'bin/cpamp'), 0o777);
+      chmodSync(path.join(bundleDir, 'cpampctl'), 0o777);
       chmodSync(path.join(bundleDir, 'share/cpamp/provenance.json'), 0o666);
 
       // Populate persistent user data & env file in targetHome
       writeFileSync(path.join(targetHome, 'data/usage.sqlite'), 'sqlite-data-keep');
       writeFileSync(path.join(targetHome, 'data/data.key'), 'secret-key-keep');
-      writeFileSync(path.join(targetHome, 'cpa-manager-plus.env'), 'CPAMP_CUSTOM_ENV=keep\n');
+      writeFileSync(path.join(targetHome, 'cpamp.env'), 'CPAMP_CUSTOM_ENV=keep\n');
 
       const systemdStateFile = path.join(baseDir, 'systemd-state');
       const unitPidFile = path.join(baseDir, 'unit.pid');
@@ -3246,8 +3246,8 @@ describe('v2 Native linux/amd64 3-process launcher, ctl, and packaging', () => {
           `printf '%s\\n' "$*" >> "${systemctlLog}"`,
           `state_file="${systemdStateFile}"`,
           `pid_file="${unitPidFile}"`,
-          `launcher_bin="${targetHome}/bin/cpa-manager-plus-launcher"`,
-          `log_out="${targetHome}/logs/cpa-manager-plus.log"`,
+          `launcher_bin="${targetHome}/bin/cpamp-native-launcher"`,
+          `log_out="${targetHome}/logs/cpamp.log"`,
           'case "${1:-}" in',
           '  is-active)',
           '    [ "$(cat "${state_file}" 2>/dev/null || true)" = "active" ] && exit 0',
@@ -3292,7 +3292,7 @@ describe('v2 Native linux/amd64 3-process launcher, ctl, and packaging', () => {
 
       const rawEnv = await buildPortEnv(targetHome, {
         CPAMP_TEST_ALLOW_NON_ROOT_UPGRADE: '1',
-        CPA_MANAGER_PLUS_SYSTEMCTL_BIN: mockSystemctl,
+        CPAMP_SYSTEMCTL_BIN: mockSystemctl,
       });
       const { _ports: _ports, ...env } = rawEnv;
 
@@ -3300,7 +3300,7 @@ describe('v2 Native linux/amd64 3-process launcher, ctl, and packaging', () => {
         const upgradeOut = execFileSync(
           'bash',
           [
-            path.join(bundleDir, 'cpa-manager-plusctl'),
+            path.join(bundleDir, 'cpampctl'),
             'upgrade',
             '--home',
             targetHome,
@@ -3323,53 +3323,53 @@ describe('v2 Native linux/amd64 3-process launcher, ctl, and packaging', () => {
         );
         assert.equal(readFileSync(path.join(targetHome, 'THIRD_PARTY_NOTICES.txt'), 'utf8'), 'notices v2.0.0-beta.2\n');
         assert.equal(
-          readFileSync(path.join(targetHome, 'cpa-manager-plus-launcher'), 'utf8'),
+          readFileSync(path.join(targetHome, 'cpamp-native-launcher'), 'utf8'),
           readFileSync(launcherScript, 'utf8')
         );
         assert.equal(
-          readFileSync(path.join(targetHome, 'cpa-manager-plusctl'), 'utf8'),
+          readFileSync(path.join(targetHome, 'cpampctl'), 'utf8'),
           readFileSync(ctlScript, 'utf8')
         );
 
         // Group/world write bits stripped
-        assert.equal(statSync(path.join(targetHome, 'bin/cpa-manager-plus')).mode & 0o022, 0);
-        assert.equal(statSync(path.join(targetHome, 'cpa-manager-plusctl')).mode & 0o022, 0);
+        assert.equal(statSync(path.join(targetHome, 'bin/cpamp')).mode & 0o022, 0);
+        assert.equal(statSync(path.join(targetHome, 'cpampctl')).mode & 0o022, 0);
         assert.equal(statSync(path.join(targetHome, 'share/cpamp/provenance.json')).mode & 0o022, 0);
 
         // Persistent state preserved
         assert.equal(readFileSync(path.join(targetHome, 'data/usage.sqlite'), 'utf8'), 'sqlite-data-keep');
         assert.equal(readFileSync(path.join(targetHome, 'data/data.key'), 'utf8'), 'secret-key-keep');
         assert.equal(
-          readFileSync(path.join(targetHome, 'cpa-manager-plus.env'), 'utf8'),
+          readFileSync(path.join(targetHome, 'cpamp.env'), 'utf8'),
           'CPAMP_CUSTOM_ENV=keep\n'
         );
 
         // Systemd unit updated & lifecycle calls executed in order with readiness polling
-        const unitContent = readFileSync(path.join(systemdDir, 'cpa-manager-plus.service'), 'utf8');
+        const unitContent = readFileSync(path.join(systemdDir, 'cpamp.service'), 'utf8');
         assert.match(unitContent, /^TimeoutStopSec=150$/m);
         assert.match(unitContent, /^Environment="CPAMP_DRAIN_TIMEOUT=90s"$/m);
         assert.match(unitContent, /^Environment="CPAMP_SERVICE_STOP_TIMEOUT_SEC=150"$/m);
         assert.equal(existsSync(path.join(targetHome, 'run/launcher.ready')), true);
         const sysLines = readFileSync(systemctlLog, 'utf8').trim().split('\n');
         const expectedPrefix = [
-          'show -p LoadState,ActiveState,SubState --value cpa-manager-plus.service',
-          'is-active --quiet cpa-manager-plus.service',
-          'stop cpa-manager-plus.service',
-          'show -p LoadState,ActiveState,SubState --value cpa-manager-plus.service',
-          'is-active --quiet cpa-manager-plus.service',
+          'show -p LoadState,ActiveState,SubState --value cpamp.service',
+          'is-active --quiet cpamp.service',
+          'stop cpamp.service',
+          'show -p LoadState,ActiveState,SubState --value cpamp.service',
+          'is-active --quiet cpamp.service',
           'daemon-reload',
-          'enable cpa-manager-plus.service',
-          'start cpa-manager-plus.service',
+          'enable cpamp.service',
+          'start cpamp.service',
         ];
         assert.deepEqual(sysLines.slice(0, expectedPrefix.length), expectedPrefix);
         const pollLines = sysLines.slice(expectedPrefix.length);
         assert.ok(pollLines.length >= 4 && pollLines.length % 2 === 0);
         for (let i = 0; i < pollLines.length; i += 2) {
-          assert.equal(pollLines[i], 'is-active --quiet cpa-manager-plus.service');
-          assert.equal(pollLines[i + 1], 'show -p LoadState,ActiveState,SubState --value cpa-manager-plus.service');
+          assert.equal(pollLines[i], 'is-active --quiet cpamp.service');
+          assert.equal(pollLines[i + 1], 'show -p LoadState,ActiveState,SubState --value cpamp.service');
         }
       } finally {
-        spawnSync('bash', [path.join(targetHome, 'cpa-manager-plusctl'), 'stop'], {
+        spawnSync('bash', [path.join(targetHome, 'cpampctl'), 'stop'], {
           env,
           encoding: 'utf8',
         });
@@ -3391,7 +3391,7 @@ describe('v2 Native linux/amd64 3-process launcher, ctl, and packaging', () => {
       mkdirSync(stubBinDir, { recursive: true });
 
       writeFileSync(path.join(targetHome, 'data/usage.sqlite'), 'keep-on-rollback');
-      writeFileSync(path.join(targetHome, 'cpa-manager-plus.env'), 'ROLLBACK_ENV=1\n');
+      writeFileSync(path.join(targetHome, 'cpamp.env'), 'ROLLBACK_ENV=1\n');
       writeFileSync(path.join(targetHome, 'bin/custom-marker'), 'old-bin-marker\n');
 
       const realMv = execFileSync('which', ['mv'], { encoding: 'utf8' }).trim();
@@ -3421,7 +3421,7 @@ describe('v2 Native linux/amd64 3-process launcher, ctl, and packaging', () => {
 
       const failRes = spawnSync(
         'bash',
-        [path.join(bundleDir, 'cpa-manager-plusctl'), 'upgrade', '--home', targetHome, '--no-systemctl'],
+        [path.join(bundleDir, 'cpampctl'), 'upgrade', '--home', targetHome, '--no-systemctl'],
         { env, encoding: 'utf8' }
       );
       assert.notEqual(failRes.status, 0);
@@ -3434,7 +3434,7 @@ describe('v2 Native linux/amd64 3-process launcher, ctl, and packaging', () => {
       );
       assert.equal(readFileSync(path.join(targetHome, 'bin/custom-marker'), 'utf8'), 'old-bin-marker\n');
       assert.equal(readFileSync(path.join(targetHome, 'data/usage.sqlite'), 'utf8'), 'keep-on-rollback');
-      assert.equal(readFileSync(path.join(targetHome, 'cpa-manager-plus.env'), 'utf8'), 'ROLLBACK_ENV=1\n');
+      assert.equal(readFileSync(path.join(targetHome, 'cpamp.env'), 'utf8'), 'ROLLBACK_ENV=1\n');
     }
 
     // 6. Stops ctl-managed running daemon before swap and restarts it afterward when --no-systemctl is used
@@ -3445,14 +3445,14 @@ describe('v2 Native linux/amd64 3-process launcher, ctl, and packaging', () => {
       const systemdDir = path.join(baseDir, 'systemd');
       const rawEnv = await buildPortEnv(targetHome, {
         CPAMP_TEST_ALLOW_NON_ROOT_UPGRADE: '1',
-        CPA_MANAGER_PLUS_SKIP_SYSTEMCTL: '1',
+        CPAMP_SKIP_SYSTEMCTL: '1',
       });
       const { _ports: ports, ...env } = rawEnv;
-      // Remove CPA_MANAGER_PLUS_HOME from caller env so --home proves it works standalone
+      // Remove CPAMP_HOME from caller env so --home proves it works standalone
       const upgradeEnv = { ...env };
-      delete upgradeEnv.CPA_MANAGER_PLUS_HOME;
+      delete upgradeEnv.CPAMP_HOME;
 
-      execFileSync('bash', [path.join(targetHome, 'cpa-manager-plusctl'), 'start'], {
+      execFileSync('bash', [path.join(targetHome, 'cpampctl'), 'start'], {
         env,
         encoding: 'utf8',
       });
@@ -3460,7 +3460,7 @@ describe('v2 Native linux/amd64 3-process launcher, ctl, and packaging', () => {
         execFileSync(
           'bash',
           [
-            path.join(bundleDir, 'cpa-manager-plusctl'),
+            path.join(bundleDir, 'cpampctl'),
             'upgrade',
             '--home',
             targetHome,
@@ -3470,11 +3470,11 @@ describe('v2 Native linux/amd64 3-process launcher, ctl, and packaging', () => {
           ],
           { env: upgradeEnv, encoding: 'utf8' }
         );
-        const statusOut = execFileSync('bash', [path.join(targetHome, 'cpa-manager-plusctl'), 'status'], {
+        const statusOut = execFileSync('bash', [path.join(targetHome, 'cpampctl'), 'status'], {
           env,
           encoding: 'utf8',
         });
-        assert.match(statusOut, /cpa-manager-plus is running with PID \d+/);
+        assert.match(statusOut, /cpamp is running with PID \d+/);
         const healthRes = await fetch(`http://127.0.0.1:${ports.ingressPort}/health`);
         assert.equal(healthRes.status, 200);
         assert.equal(
@@ -3482,7 +3482,7 @@ describe('v2 Native linux/amd64 3-process launcher, ctl, and packaging', () => {
           'v2.0.0-beta.2'
         );
       } finally {
-        spawnSync('bash', [path.join(targetHome, 'cpa-manager-plusctl'), 'stop'], {
+        spawnSync('bash', [path.join(targetHome, 'cpampctl'), 'stop'], {
           env,
           encoding: 'utf8',
         });
@@ -3506,7 +3506,7 @@ describe('v2 Native linux/amd64 3-process launcher, ctl, and packaging', () => {
 
       const unrelatedRes = spawnSync(
         'bash',
-        [path.join(bundleDir, 'cpa-manager-plusctl'), 'upgrade', '--home', unrelatedDir, '--no-systemctl'],
+        [path.join(bundleDir, 'cpampctl'), 'upgrade', '--home', unrelatedDir, '--no-systemctl'],
         { env: guardEnv, encoding: 'utf8' }
       );
       assert.notEqual(unrelatedRes.status, 0);
@@ -3514,14 +3514,14 @@ describe('v2 Native linux/amd64 3-process launcher, ctl, and packaging', () => {
 
       const rootRes = spawnSync(
         'bash',
-        [path.join(bundleDir, 'cpa-manager-plusctl'), 'upgrade', '--home', '/', '--no-systemctl'],
+        [path.join(bundleDir, 'cpampctl'), 'upgrade', '--home', '/', '--no-systemctl'],
         { env: guardEnv, encoding: 'utf8' }
       );
       assert.notEqual(rootRes.status, 0);
 
       const symlinkHomeRes = spawnSync(
         'bash',
-        [path.join(bundleDir, 'cpa-manager-plusctl'), 'upgrade', '--home', symlinkHome, '--no-systemctl'],
+        [path.join(bundleDir, 'cpampctl'), 'upgrade', '--home', symlinkHome, '--no-systemctl'],
         { env: guardEnv, encoding: 'utf8' }
       );
       assert.notEqual(symlinkHomeRes.status, 0);
@@ -3533,7 +3533,7 @@ describe('v2 Native linux/amd64 3-process launcher, ctl, and packaging', () => {
       writeFileSync(path.join(lockDir, 'pid'), `${process.pid}\n`);
       const liveLockRes = spawnSync(
         'bash',
-        [path.join(bundleDir, 'cpa-manager-plusctl'), 'upgrade', '--home', targetHome, '--no-systemctl', '--no-restart'],
+        [path.join(bundleDir, 'cpampctl'), 'upgrade', '--home', targetHome, '--no-systemctl', '--no-restart'],
         { env: guardEnv, encoding: 'utf8' }
       );
       assert.notEqual(liveLockRes.status, 0);
@@ -3549,7 +3549,7 @@ describe('v2 Native linux/amd64 3-process launcher, ctl, and packaging', () => {
       const staleRes = spawnSync(
         'bash',
         [
-          path.join(bundleDir, 'cpa-manager-plusctl'),
+          path.join(bundleDir, 'cpampctl'),
           'upgrade',
           '--home',
           targetHome,
@@ -3567,11 +3567,11 @@ describe('v2 Native linux/amd64 3-process launcher, ctl, and packaging', () => {
       // Refuses symlinked unit path
       const symlinkUnitDir = path.join(baseDir, 'symlink-units');
       mkdirSync(symlinkUnitDir, { recursive: true });
-      symlinkSync('/etc/passwd', path.join(symlinkUnitDir, 'cpa-manager-plus.service'));
+      symlinkSync('/etc/passwd', path.join(symlinkUnitDir, 'cpamp.service'));
       const symUnitRes = spawnSync(
         'bash',
         [
-          path.join(bundleDir, 'cpa-manager-plusctl'),
+          path.join(bundleDir, 'cpampctl'),
           'upgrade',
           '--home',
           targetHome,
@@ -3585,14 +3585,14 @@ describe('v2 Native linux/amd64 3-process launcher, ctl, and packaging', () => {
       assert.notEqual(symUnitRes.status, 0);
       assert.match(symUnitRes.stderr, /Refusing symlinked systemd unit path/);
 
-      // Refuses conflict PID in cpa-manager-plus.pid without killing foreign process
+      // Refuses conflict PID in cpamp.pid without killing foreign process
       const foreignProc = spawn('bash', ['-c', 'sleep 10'], { stdio: 'ignore' });
       try {
-        writeFileSync(path.join(targetHome, 'run/cpa-manager-plus.pid'), `${foreignProc.pid}\n`, { mode: 0o600 });
+        writeFileSync(path.join(targetHome, 'run/cpamp.pid'), `${foreignProc.pid}\n`, { mode: 0o600 });
         const conflictRes = spawnSync(
           'bash',
           [
-            path.join(bundleDir, 'cpa-manager-plusctl'),
+            path.join(bundleDir, 'cpampctl'),
             'upgrade',
             '--home',
             targetHome,
@@ -3637,15 +3637,15 @@ describe('v2 Native linux/amd64 3-process launcher, ctl, and packaging', () => {
 
       const rawEnv = await buildPortEnv(targetHome, {
         CPAMP_TEST_ALLOW_NON_ROOT_UPGRADE: '1',
-        CPA_MANAGER_PLUS_SYSTEMCTL_BIN: mockSystemctl,
+        CPAMP_SYSTEMCTL_BIN: mockSystemctl,
         CPAMP_MAX_RESTARTS: '3',
         CPAMP_STARTUP_TIMEOUT_SEC: '15',
       });
       const { _ports: ports, ...env } = rawEnv;
       const upgradeEnv = { ...env };
-      delete upgradeEnv.CPA_MANAGER_PLUS_HOME;
+      delete upgradeEnv.CPAMP_HOME;
 
-      execFileSync('bash', [path.join(targetHome, 'cpa-manager-plusctl'), 'start'], {
+      execFileSync('bash', [path.join(targetHome, 'cpampctl'), 'start'], {
         env,
         encoding: 'utf8',
       });
@@ -3653,7 +3653,7 @@ describe('v2 Native linux/amd64 3-process launcher, ctl, and packaging', () => {
         // Force ingress restart to stall without readiness so launcher stays alive while ctl status exits 1.
         const ingressPid = Number(readFileSync(path.join(targetHome, 'run/ingress.pid'), 'utf8').match(/^pid=(\d+)/m)[1]);
         writeFileSync(
-          path.join(targetHome, 'bin/cpa-manager-plus-ingress'),
+          path.join(targetHome, 'bin/cpamp-ingress'),
           '#!/usr/bin/env bash\ntrap "exit 0" TERM INT\nsleep 20 &\nwait $!\n',
           { mode: 0o755 }
         );
@@ -3661,7 +3661,7 @@ describe('v2 Native linux/amd64 3-process launcher, ctl, and packaging', () => {
 
         let degradedSeen = false;
         for (let i = 0; i < 40; i++) {
-          const statusRes = spawnSync('bash', [path.join(targetHome, 'cpa-manager-plusctl'), 'status'], {
+          const statusRes = spawnSync('bash', [path.join(targetHome, 'cpampctl'), 'status'], {
             env,
             encoding: 'utf8',
           });
@@ -3676,7 +3676,7 @@ describe('v2 Native linux/amd64 3-process launcher, ctl, and packaging', () => {
         execFileSync(
           'bash',
           [
-            path.join(bundleDir, 'cpa-manager-plusctl'),
+            path.join(bundleDir, 'cpampctl'),
             'upgrade',
             '--home',
             targetHome,
@@ -3686,11 +3686,11 @@ describe('v2 Native linux/amd64 3-process launcher, ctl, and packaging', () => {
           { env: upgradeEnv, encoding: 'utf8' }
         );
 
-        const postStatus = execFileSync('bash', [path.join(targetHome, 'cpa-manager-plusctl'), 'status'], {
+        const postStatus = execFileSync('bash', [path.join(targetHome, 'cpampctl'), 'status'], {
           env,
           encoding: 'utf8',
         });
-        assert.match(postStatus, /cpa-manager-plus is running with PID \d+/);
+        assert.match(postStatus, /cpamp is running with PID \d+/);
         const healthRes = await fetch(`http://127.0.0.1:${ports.ingressPort}/health`);
         assert.equal(healthRes.status, 200);
         assert.equal(
@@ -3700,7 +3700,7 @@ describe('v2 Native linux/amd64 3-process launcher, ctl, and packaging', () => {
         const sysCalls = readFileSync(systemctlLog, 'utf8');
         assert.doesNotMatch(sysCalls, /^start /m);
       } finally {
-        spawnSync('bash', [path.join(targetHome, 'cpa-manager-plusctl'), 'stop'], {
+        spawnSync('bash', [path.join(targetHome, 'cpampctl'), 'stop'], {
           env,
           encoding: 'utf8',
         });
@@ -3732,12 +3732,12 @@ describe('v2 Native linux/amd64 3-process launcher, ctl, and packaging', () => {
 
       const rawEnv = await buildPortEnv(targetHome, {
         CPAMP_TEST_ALLOW_NON_ROOT_UPGRADE: '1',
-        CPA_MANAGER_PLUS_SYSTEMCTL_BIN: mockSystemctl,
+        CPAMP_SYSTEMCTL_BIN: mockSystemctl,
       });
       const { _ports: _ports, ...env } = rawEnv;
       const res = spawnSync(
         'bash',
-        [path.join(bundleDir, 'cpa-manager-plusctl'), 'upgrade', '--home', targetHome, '--unit-dir', systemdDir],
+        [path.join(bundleDir, 'cpampctl'), 'upgrade', '--home', targetHome, '--unit-dir', systemdDir],
         { env, encoding: 'utf8' }
       );
       assert.notEqual(res.status, 0);
@@ -3768,7 +3768,7 @@ describe('v2 Native linux/amd64 3-process launcher, ctl, and packaging', () => {
       const customTokenFile = path.join(extRunDir, 'custom-runtime-token');
       writeFileSync(customTokenFile, 'deadbeef', { mode: 0o600 });
 
-      const unitPath = path.join(systemdDir, 'cpa-manager-plus.service');
+      const unitPath = path.join(systemdDir, 'cpamp.service');
       writeFileSync(
         unitPath,
         [
@@ -3777,13 +3777,13 @@ describe('v2 Native linux/amd64 3-process launcher, ctl, and packaging', () => {
           '',
           '[Service]',
           `WorkingDirectory=${targetHome}`,
-          `Environment="CPA_MANAGER_PLUS_HOME=${targetHome}"`,
+          `Environment="CPAMP_HOME=${targetHome}"`,
           'Environment="HTTP_ADDR=127.0.0.1:18317"',
           `Environment="USAGE_DATA_DIR=${extDataDir}"`,
           `Environment="USAGE_DB_PATH=${customDbPath}"`,
-          `Environment="CPA_MANAGER_DATA_KEY_PATH=${customKeyPath}"`,
-          `Environment="CPA_MANAGER_PLUS_RUN_DIR=${extRunDir}"`,
-          `Environment="CPA_MANAGER_PLUS_LOG_DIR=${extLogDir}"`,
+          `Environment="CPAMP_DATA_KEY_PATH=${customKeyPath}"`,
+          `Environment="CPAMP_RUN_DIR=${extRunDir}"`,
+          `Environment="CPAMP_LOG_DIR=${extLogDir}"`,
           `Environment="CPAMP_RUNTIME_TOKEN_FILE=${customTokenFile}"`,
           `Environment="CPAMP_CPA_EXECUTABLE=${targetHome}/bin/cli-proxy-api"`,
           'Environment="CPAMP_RUNTIME_ADDR=127.0.0.1:18391"',
@@ -3793,7 +3793,7 @@ describe('v2 Native linux/amd64 3-process launcher, ctl, and packaging', () => {
           'Environment="CPAMP_DRAIN_TIMEOUT=120s"',
           'Environment="CPAMP_RUNTIME_CPA_UID=10002"',
           'Environment="CPAMP_RUNTIME_CPA_GID=10002"',
-          `ExecStart=${targetHome}/cpa-manager-plus-launcher`,
+          `ExecStart=${targetHome}/cpamp-native-launcher`,
           'TimeoutStopSec=180',
           `ReadWritePaths=${extDataDir} ${extRunDir} ${extLogDir}`,
           '',
@@ -3812,7 +3812,7 @@ describe('v2 Native linux/amd64 3-process launcher, ctl, and packaging', () => {
       const res = spawnSync(
         'bash',
         [
-          path.join(bundleDir, 'cpa-manager-plusctl'),
+          path.join(bundleDir, 'cpampctl'),
           'upgrade',
           '--home',
           targetHome,
@@ -3829,9 +3829,9 @@ describe('v2 Native linux/amd64 3-process launcher, ctl, and packaging', () => {
       assert.match(updatedUnit, /^Environment="HTTP_ADDR=127\.0\.0\.1:18317"$/m);
       assert.match(updatedUnit, new RegExp(`^Environment="USAGE_DATA_DIR=${extDataDir}"$`, 'm'));
       assert.match(updatedUnit, new RegExp(`^Environment="USAGE_DB_PATH=${customDbPath}"$`, 'm'));
-      assert.match(updatedUnit, new RegExp(`^Environment="CPA_MANAGER_DATA_KEY_PATH=${customKeyPath}"$`, 'm'));
-      assert.match(updatedUnit, new RegExp(`^Environment="CPA_MANAGER_PLUS_RUN_DIR=${extRunDir}"$`, 'm'));
-      assert.match(updatedUnit, new RegExp(`^Environment="CPA_MANAGER_PLUS_LOG_DIR=${extLogDir}"$`, 'm'));
+      assert.match(updatedUnit, new RegExp(`^Environment="CPAMP_DATA_KEY_PATH=${customKeyPath}"$`, 'm'));
+      assert.match(updatedUnit, new RegExp(`^Environment="CPAMP_RUN_DIR=${extRunDir}"$`, 'm'));
+      assert.match(updatedUnit, new RegExp(`^Environment="CPAMP_LOG_DIR=${extLogDir}"$`, 'm'));
       assert.match(updatedUnit, new RegExp(`^Environment="CPAMP_RUNTIME_TOKEN_FILE=${customTokenFile}"$`, 'm'));
       assert.match(updatedUnit, /^Environment="CPAMP_RUNTIME_ADDR=127\.0\.0\.1:18391"$/m);
       assert.match(updatedUnit, /^Environment="CPAMP_MANAGER_ADDR=127\.0\.0\.1:18392"$/m);
@@ -3842,13 +3842,13 @@ describe('v2 Native linux/amd64 3-process launcher, ctl, and packaging', () => {
       assert.match(updatedUnit, /^Environment="CPAMP_RUNTIME_CPA_GID=10002"$/m);
       assert.match(updatedUnit, /^Environment="CPAMP_SERVICE_STOP_TIMEOUT_SEC=180"$/m);
       assert.match(updatedUnit, /^TimeoutStopSec=180$/m);
-      assert.match(updatedUnit, new RegExp(`^ExecStart=${targetHome}/cpa-manager-plus-launcher$`, 'm'));
+      assert.match(updatedUnit, new RegExp(`^ExecStart=${targetHome}/cpamp-native-launcher$`, 'm'));
       assert.match(updatedUnit, new RegExp(`^ReadWritePaths=${extDataDir} ${extRunDir} ${extLogDir}`, 'm'));
 
       // Invalid CPAMP_DRAIN_TIMEOUT is rejected at install time
       const invalidInstall = spawnSync(
         'bash',
-        [path.join(targetHome, 'cpa-manager-plusctl'), 'install', '--unit-dir', systemdDir, '--no-systemctl'],
+        [path.join(targetHome, 'cpampctl'), 'install', '--unit-dir', systemdDir, '--no-systemctl'],
         { env: { ...cleanUpgradeEnv, CPAMP_DRAIN_TIMEOUT: '0s' }, encoding: 'utf8' }
       );
       assert.notEqual(invalidInstall.status, 0);
@@ -3863,7 +3863,7 @@ describe('v2 Native linux/amd64 3-process launcher, ctl, and packaging', () => {
       const bundleDir = createBundleDir(baseDir, 'bundle', 'v2.0.0-beta.2');
       const systemdDir = path.join(baseDir, 'systemd');
       mkdirSync(systemdDir, { recursive: true, mode: 0o755 });
-      const unitPath = path.join(systemdDir, 'cpa-manager-plus.service');
+      const unitPath = path.join(systemdDir, 'cpamp.service');
       const originalUnit = [
         '[Unit]',
         'Description=Original',
@@ -3871,7 +3871,7 @@ describe('v2 Native linux/amd64 3-process launcher, ctl, and packaging', () => {
         '[Service]',
         `WorkingDirectory=${targetHome}`,
         'Environment="HTTP_ADDR=127.0.0.1:18317"',
-        `ExecStart=${targetHome}/bin/cpa-manager-plus-launcher`,
+        `ExecStart=${targetHome}/bin/cpamp-native-launcher`,
         '',
       ].join('\n');
       writeFileSync(unitPath, originalUnit, { mode: 0o644 });
@@ -3895,12 +3895,12 @@ describe('v2 Native linux/amd64 3-process launcher, ctl, and packaging', () => {
 
       const rawEnv = await buildPortEnv(targetHome, {
         CPAMP_TEST_ALLOW_NON_ROOT_UPGRADE: '1',
-        CPA_MANAGER_PLUS_SYSTEMCTL_BIN: mockSystemctl,
+        CPAMP_SYSTEMCTL_BIN: mockSystemctl,
       });
       const { _ports: _ports, ...env } = rawEnv;
       const res = spawnSync(
         'bash',
-        [path.join(bundleDir, 'cpa-manager-plusctl'), 'upgrade', '--home', targetHome, '--unit-dir', systemdDir],
+        [path.join(bundleDir, 'cpampctl'), 'upgrade', '--home', targetHome, '--unit-dir', systemdDir],
         { env, encoding: 'utf8' }
       );
       assert.notEqual(res.status, 0);
@@ -3949,7 +3949,7 @@ describe('v2 Native linux/amd64 3-process launcher, ctl, and packaging', () => {
       const { _ports: _ports, ...env } = rawEnv;
       const res = spawnSync(
         'bash',
-        [path.join(bundleDir, 'cpa-manager-plusctl'), 'upgrade', '--home', targetHome, '--no-systemctl'],
+        [path.join(bundleDir, 'cpampctl'), 'upgrade', '--home', targetHome, '--no-systemctl'],
         { env, encoding: 'utf8' }
       );
       assert.notEqual(res.status, 0);
@@ -3960,7 +3960,7 @@ describe('v2 Native linux/amd64 3-process launcher, ctl, and packaging', () => {
       assert.equal(existsSync(path.join(targetHome, '.upgrade.lock/swapping')), true);
       const lockedStartRes = spawnSync(
         'bash',
-        [path.join(targetHome, 'cpa-manager-plusctl'), 'start'],
+        [path.join(targetHome, 'cpampctl'), 'start'],
         { env, encoding: 'utf8' }
       );
       assert.notEqual(lockedStartRes.status, 0);
@@ -3980,7 +3980,7 @@ describe('v2 Native linux/amd64 3-process launcher, ctl, and packaging', () => {
       CPAMP_SERVICE_STOP_TIMEOUT_SEC: '150',
     });
     const { _ports: _ports, ...env } = rawEnv;
-    const proc = spawn('bash', [path.join(homeDir, 'bin/cpa-manager-plus-launcher')], {
+    const proc = spawn('bash', [path.join(homeDir, 'bin/cpamp-native-launcher')], {
       env,
       stdio: ['ignore', 'pipe', 'pipe'],
     });
@@ -4029,7 +4029,7 @@ describe('v2 Native linux/amd64 3-process launcher, ctl, and packaging', () => {
     });
     const { _ports: ports, ...env } = rawEnv;
 
-    execFileSync('bash', [path.join(homeDir, 'cpa-manager-plusctl'), 'start'], { env, encoding: 'utf8' });
+    execFileSync('bash', [path.join(homeDir, 'cpampctl'), 'start'], { env, encoding: 'utf8' });
     try {
       assert.equal(await waitForFile(cpaPidFile), true);
       const stagedPid = Number(readFileSync(cpaPidFile, 'utf8').trim());
@@ -4049,13 +4049,13 @@ describe('v2 Native linux/amd64 3-process launcher, ctl, and packaging', () => {
       assert.equal(pinned, true, 'expected staged hot-updated CPA child to be pinned in cpa-instance.provenance');
 
       // Even if launcher and supervisor die abruptly, ctl stop must reap the orphaned staged CPA child
-      const launcherPid = Number(readFileSync(path.join(runDir, 'cpa-manager-plus.pid'), 'utf8').match(/^pid=(\d+)/m)[1]);
+      const launcherPid = Number(readFileSync(path.join(runDir, 'cpamp.pid'), 'utf8').match(/^pid=(\d+)/m)[1]);
       const supervisorPid = Number(readFileSync(path.join(runDir, 'runtime-supervisor.pid'), 'utf8').match(/^pid=(\d+)/m)[1]);
       process.kill(launcherPid, 'SIGKILL');
       process.kill(supervisorPid, 'SIGKILL');
       await sleep(150);
 
-      const stopOut = spawnSync('bash', [path.join(homeDir, 'cpa-manager-plusctl'), 'stop'], { env, encoding: 'utf8' });
+      const stopOut = spawnSync('bash', [path.join(homeDir, 'cpampctl'), 'stop'], { env, encoding: 'utf8' });
       assert.equal(stopOut.status, 0, stopOut.stderr);
       let stagedExited = false;
       for (let i = 0; i < 30; i++) {
@@ -4082,7 +4082,7 @@ describe('v2 Native linux/amd64 3-process launcher, ctl, and packaging', () => {
         await sleep(300);
         assert.doesNotThrow(() => process.kill(badChild1.pid, 0));
         assert.doesNotThrow(() => process.kill(badChild2.pid, 0));
-        const stopLookalike = spawnSync('bash', [path.join(homeDir, 'cpa-manager-plusctl'), 'stop'], {
+        const stopLookalike = spawnSync('bash', [path.join(homeDir, 'cpampctl'), 'stop'], {
           env,
           encoding: 'utf8',
         });
@@ -4113,7 +4113,7 @@ describe('v2 Native linux/amd64 3-process launcher, ctl, and packaging', () => {
         MOCK_CPA_SPAWN_EXECUTABLE: unkillableCpa,
         MOCK_CPA_PID_FILE: cpaPid2,
       };
-      execFileSync('bash', [path.join(homeDir, 'cpa-manager-plusctl'), 'start'], { env: env2, encoding: 'utf8' });
+      execFileSync('bash', [path.join(homeDir, 'cpampctl'), 'start'], { env: env2, encoding: 'utf8' });
       assert.equal(await waitForFile(cpaPid2), true);
       const pinnedPid2 = Number(readFileSync(cpaPid2, 'utf8').trim());
 
@@ -4130,41 +4130,41 @@ describe('v2 Native linux/amd64 3-process launcher, ctl, and packaging', () => {
 
       // Kill launcher & supervisor while leaving pinned staged CPA child alive (ignoring SIGTERM).
       // Replace target's ctl with a no-op stop stub so quiescence check hits the live staged CPA child!
-      const launcherPid2 = Number(readFileSync(path.join(runDir, 'cpa-manager-plus.pid'), 'utf8').match(/^pid=(\d+)/m)[1]);
+      const launcherPid2 = Number(readFileSync(path.join(runDir, 'cpamp.pid'), 'utf8').match(/^pid=(\d+)/m)[1]);
       const supervisorPid2 = Number(readFileSync(path.join(runDir, 'runtime-supervisor.pid'), 'utf8').match(/^pid=(\d+)/m)[1]);
       const mgrPid2 = Number(readFileSync(path.join(runDir, 'manager.pid'), 'utf8').match(/^pid=(\d+)/m)[1]);
       const ingPid2 = Number(readFileSync(path.join(runDir, 'ingress.pid'), 'utf8').match(/^pid=(\d+)/m)[1]);
       for (const p of [launcherPid2, supervisorPid2, mgrPid2, ingPid2]) {
         try { process.kill(p, 'SIGKILL'); } catch {}
       }
-      for (const pf of ['cpa-manager-plus.pid', 'runtime-supervisor.pid', 'manager.pid', 'ingress.pid']) {
+      for (const pf of ['cpamp.pid', 'runtime-supervisor.pid', 'manager.pid', 'ingress.pid']) {
         rmSync(path.join(runDir, pf), { force: true });
       }
       // Create a bundle and run upgrade where target's ctl stop leaves the staged CPA child running
       const bundleDir = path.join(baseDir, 'bundle');
       mkdirSync(path.join(bundleDir, 'bin'), { recursive: true, mode: 0o755 });
       mkdirSync(path.join(bundleDir, 'share/cpamp/runtime'), { recursive: true, mode: 0o755 });
-      for (const binName of ['cpa-manager-plus', 'cpa-manager-plus-ingress', 'cpa-manager-plus-runtime-supervisor', 'cli-proxy-api']) {
+      for (const binName of ['cpamp', 'cpamp-ingress', 'cpamp-runtime-supervisor', 'cli-proxy-api']) {
         copyFileSync(path.join(homeDir, 'bin', binName), path.join(bundleDir, 'bin', binName));
         chmodSync(path.join(bundleDir, 'bin', binName), 0o755);
       }
-      copyFileSync(launcherScript, path.join(bundleDir, 'bin/cpa-manager-plus-launcher'));
-      copyFileSync(launcherScript, path.join(bundleDir, 'cpa-manager-plus-launcher'));
-      copyFileSync(ctlScript, path.join(bundleDir, 'cpa-manager-plusctl'));
-      chmodSync(path.join(bundleDir, 'bin/cpa-manager-plus-launcher'), 0o755);
-      chmodSync(path.join(bundleDir, 'cpa-manager-plus-launcher'), 0o755);
-      chmodSync(path.join(bundleDir, 'cpa-manager-plusctl'), 0o755);
-      copyFileSync(systemdUnitTemplate, path.join(bundleDir, 'cpa-manager-plus.service'));
+      copyFileSync(launcherScript, path.join(bundleDir, 'bin/cpamp-native-launcher'));
+      copyFileSync(launcherScript, path.join(bundleDir, 'cpamp-native-launcher'));
+      copyFileSync(ctlScript, path.join(bundleDir, 'cpampctl'));
+      chmodSync(path.join(bundleDir, 'bin/cpamp-native-launcher'), 0o755);
+      chmodSync(path.join(bundleDir, 'cpamp-native-launcher'), 0o755);
+      chmodSync(path.join(bundleDir, 'cpampctl'), 0o755);
+      copyFileSync(systemdUnitTemplate, path.join(bundleDir, 'cpamp.service'));
       writeFileSync(path.join(bundleDir, 'share/cpamp/provenance.json'), JSON.stringify({ version: 'v2.0.0-beta.2' }));
       writeFileSync(path.join(bundleDir, 'share/cpamp/runtime/seed-lineage.json'), JSON.stringify({ seed: 'v2.0.0-beta.2' }));
       writeFileSync(path.join(homeDir, 'share/cpamp/provenance.json'), JSON.stringify({ version: 'v2.0.0-beta.1' }));
       writeFileSync(path.join(homeDir, 'share/cpamp/runtime/seed-lineage.json'), JSON.stringify({ seed: 'v2.0.0-beta.1' }));
-      writeFileSync(path.join(homeDir, 'cpa-manager-plusctl'), '#!/usr/bin/env bash\nexit 0\n', { mode: 0o755 });
+      writeFileSync(path.join(homeDir, 'cpampctl'), '#!/usr/bin/env bash\nexit 0\n', { mode: 0o755 });
 
       try {
         const qFailRes = spawnSync(
           'bash',
-          [path.join(bundleDir, 'cpa-manager-plusctl'), 'upgrade', '--home', homeDir, '--no-systemctl', '--no-restart'],
+          [path.join(bundleDir, 'cpampctl'), 'upgrade', '--home', homeDir, '--no-systemctl', '--no-restart'],
           { env: { ...env2, CPAMP_TEST_ALLOW_NON_ROOT_UPGRADE: '1' }, encoding: 'utf8' }
         );
         assert.notEqual(qFailRes.status, 0);
@@ -4175,7 +4175,7 @@ describe('v2 Native linux/amd64 3-process launcher, ctl, and packaging', () => {
       }
     } finally {
       void ports;
-      spawnSync('bash', [path.join(homeDir, 'cpa-manager-plusctl'), 'stop'], { env, encoding: 'utf8' });
+      spawnSync('bash', [path.join(homeDir, 'cpampctl'), 'stop'], { env, encoding: 'utf8' });
     }
   });
 
@@ -4188,17 +4188,17 @@ describe('v2 Native linux/amd64 3-process launcher, ctl, and packaging', () => {
       mkdirSync(path.join(dir, 'data'), { recursive: true, mode: 0o700 });
       mkdirSync(path.join(dir, 'run'), { recursive: true, mode: 0o700 });
       mkdirSync(path.join(dir, 'logs'), { recursive: true, mode: 0o700 });
-      for (const binName of ['cpa-manager-plus', 'cpa-manager-plus-ingress', 'cpa-manager-plus-runtime-supervisor', 'cli-proxy-api']) {
+      for (const binName of ['cpamp', 'cpamp-ingress', 'cpamp-runtime-supervisor', 'cli-proxy-api']) {
         copyFileSync(path.join(mock.binDir, binName), path.join(dir, 'bin', binName));
         chmodSync(path.join(dir, 'bin', binName), 0o755);
       }
-      copyFileSync(launcherScript, path.join(dir, 'bin/cpa-manager-plus-launcher'));
-      copyFileSync(launcherScript, path.join(dir, 'cpa-manager-plus-launcher'));
-      copyFileSync(ctlScript, path.join(dir, 'cpa-manager-plusctl'));
-      chmodSync(path.join(dir, 'bin/cpa-manager-plus-launcher'), 0o755);
-      chmodSync(path.join(dir, 'cpa-manager-plus-launcher'), 0o755);
-      chmodSync(path.join(dir, 'cpa-manager-plusctl'), 0o755);
-      copyFileSync(systemdUnitTemplate, path.join(dir, 'cpa-manager-plus.service'));
+      copyFileSync(launcherScript, path.join(dir, 'bin/cpamp-native-launcher'));
+      copyFileSync(launcherScript, path.join(dir, 'cpamp-native-launcher'));
+      copyFileSync(ctlScript, path.join(dir, 'cpampctl'));
+      chmodSync(path.join(dir, 'bin/cpamp-native-launcher'), 0o755);
+      chmodSync(path.join(dir, 'cpamp-native-launcher'), 0o755);
+      chmodSync(path.join(dir, 'cpampctl'), 0o755);
+      copyFileSync(systemdUnitTemplate, path.join(dir, 'cpamp.service'));
       writeFileSync(path.join(dir, 'share/cpamp/provenance.json'), JSON.stringify({ version: versionLabel }));
       writeFileSync(path.join(dir, 'share/cpamp/runtime/seed-lineage.json'), JSON.stringify({ seed: versionLabel }));
       return dir;
@@ -4223,18 +4223,18 @@ describe('v2 Native linux/amd64 3-process launcher, ctl, and packaging', () => {
         { mode: 0o755 }
       );
       writeFileSync(
-        path.join(systemdDir, 'cpa-manager-plus.service'),
+        path.join(systemdDir, 'cpamp.service'),
         `[Unit]\nDescription=v1\n[Service]\nUser=cpamp\nWorkingDirectory=${v1Home}\nExecStart=${v1Home}/run.sh\n`
       );
 
       const v1Res = spawnSync(
         'bash',
-        [path.join(bundleDir, 'cpa-manager-plusctl'), 'upgrade', '--home', v1Home, '--unit-dir', systemdDir],
+        [path.join(bundleDir, 'cpampctl'), 'upgrade', '--home', v1Home, '--unit-dir', systemdDir],
         {
           env: {
             ...process.env,
             CPAMP_TEST_ALLOW_NON_ROOT_UPGRADE: '1',
-            CPA_MANAGER_PLUS_SYSTEMCTL_BIN: mockSystemctl,
+            CPAMP_SYSTEMCTL_BIN: mockSystemctl,
           },
           encoding: 'utf8',
         }
@@ -4247,18 +4247,18 @@ describe('v2 Native linux/amd64 3-process launcher, ctl, and packaging', () => {
       rmSync(path.join(v1Home, 'run.sh'), { force: true });
       const v1NoRunRes = spawnSync(
         'bash',
-        [path.join(bundleDir, 'cpa-manager-plusctl'), 'upgrade', '--home', v1Home, '--no-systemctl'],
+        [path.join(bundleDir, 'cpampctl'), 'upgrade', '--home', v1Home, '--no-systemctl'],
         { env: { ...process.env, CPAMP_TEST_ALLOW_NON_ROOT_UPGRADE: '1' }, encoding: 'utf8' }
       );
       assert.notEqual(v1NoRunRes.status, 0);
       assert.match(v1NoRunRes.stderr, /appears to be a 1\.x Native installation/);
 
-      // Rejects partial v2 layout missing bin/cpa-manager-plus-runtime-supervisor (even if cpa-manager-plusctl exists)
+      // Rejects partial v2 layout missing bin/cpamp-runtime-supervisor (even if cpampctl exists)
       const partialHome = createBundleDir(baseDir, 'partial-v2', 'v2.0.0-beta.1');
-      rmSync(path.join(partialHome, 'bin/cpa-manager-plus-runtime-supervisor'), { force: true });
+      rmSync(path.join(partialHome, 'bin/cpamp-runtime-supervisor'), { force: true });
       const partialRes = spawnSync(
         'bash',
-        [path.join(bundleDir, 'cpa-manager-plusctl'), 'upgrade', '--home', partialHome, '--no-systemctl'],
+        [path.join(bundleDir, 'cpampctl'), 'upgrade', '--home', partialHome, '--no-systemctl'],
         { env: { ...process.env, CPAMP_TEST_ALLOW_NON_ROOT_UPGRADE: '1' }, encoding: 'utf8' }
       );
       assert.notEqual(partialRes.status, 0);
@@ -4279,22 +4279,22 @@ describe('v2 Native linux/amd64 3-process launcher, ctl, and packaging', () => {
         `#!/usr/bin/env bash\nprintf '%s\\n' "$*" >> "${systemctlLog}"\nexit 0\n`,
         { mode: 0o755 }
       );
-      const unitPath = path.join(systemdDir, 'cpa-manager-plus.service');
+      const unitPath = path.join(systemdDir, 'cpamp.service');
       const unitCases = [
         {
-          content: `[Service]\nWorkingDirectory=/srv/cpamp-other\nExecStart=${targetHome}/bin/cpa-manager-plus-launcher\n`,
+          content: `[Service]\nWorkingDirectory=/srv/cpamp-other\nExecStart=${targetHome}/bin/cpamp-native-launcher\n`,
           err: /WorkingDirectory .* does not match target installation/,
         },
         {
-          content: `[Service]\nWorkingDirectory=${targetHome}\nExecStart=/srv/cpamp-other/bin/cpa-manager-plus-launcher\n`,
+          content: `[Service]\nWorkingDirectory=${targetHome}\nExecStart=/srv/cpamp-other/bin/cpamp-native-launcher\n`,
           err: /ExecStart .* does not belong to target installation/,
         },
         {
-          content: `[Service]\nUser=cpamp\nWorkingDirectory=${targetHome}\nExecStart=${targetHome}/bin/cpa-manager-plus-launcher\n`,
+          content: `[Service]\nUser=cpamp\nWorkingDirectory=${targetHome}\nExecStart=${targetHome}/bin/cpamp-native-launcher\n`,
           err: /User=cpamp; v2 native launcher must run as root/,
         },
         {
-          content: `[Service]\nWorkingDirectory=${targetHome}\nExecStart=${targetHome}/bin/cpa-manager-plus-launcher\nReadWritePaths="/tmp/quoted space"\n`,
+          content: `[Service]\nWorkingDirectory=${targetHome}\nExecStart=${targetHome}/bin/cpamp-native-launcher\nReadWritePaths="/tmp/quoted space"\n`,
           err: /ReadWritePaths .* unsupported quoting/,
         },
       ];
@@ -4302,12 +4302,12 @@ describe('v2 Native linux/amd64 3-process launcher, ctl, and packaging', () => {
         writeFileSync(unitPath, uc.content);
         const res = spawnSync(
           'bash',
-          [path.join(bundleDir, 'cpa-manager-plusctl'), 'upgrade', '--home', targetHome, '--unit-dir', systemdDir],
+          [path.join(bundleDir, 'cpampctl'), 'upgrade', '--home', targetHome, '--unit-dir', systemdDir],
           {
             env: {
               ...process.env,
               CPAMP_TEST_ALLOW_NON_ROOT_UPGRADE: '1',
-              CPA_MANAGER_PLUS_SYSTEMCTL_BIN: mockSystemctl,
+              CPAMP_SYSTEMCTL_BIN: mockSystemctl,
             },
             encoding: 'utf8',
           }
@@ -4345,7 +4345,7 @@ describe('v2 Native linux/amd64 3-process launcher, ctl, and packaging', () => {
         ].join('\n'),
         { mode: 0o600 }
       );
-      const unitPath = path.join(systemdDir, 'cpa-manager-plus.service');
+      const unitPath = path.join(systemdDir, 'cpamp.service');
       writeFileSync(
         unitPath,
         [
@@ -4354,7 +4354,7 @@ describe('v2 Native linux/amd64 3-process launcher, ctl, and packaging', () => {
           '',
           '[Service]',
           `WorkingDirectory=${targetHome}`,
-          `ExecStart=${targetHome}/bin/cpa-manager-plus-launcher`,
+          `ExecStart=${targetHome}/bin/cpamp-native-launcher`,
           'Environment="CPAMP_DRAIN_TIMEOUT=120s"',
           `EnvironmentFile=-${customEnvFile}`,
           `ReadWritePaths=${targetHome}/data ${targetHome}/run ${targetHome}/logs ${customRwDir}`,
@@ -4374,7 +4374,7 @@ describe('v2 Native linux/amd64 3-process launcher, ctl, and packaging', () => {
       const res = spawnSync(
         'bash',
         [
-          path.join(bundleDir, 'cpa-manager-plusctl'),
+          path.join(bundleDir, 'cpampctl'),
           'upgrade',
           '--home',
           targetHome,
@@ -4389,7 +4389,7 @@ describe('v2 Native linux/amd64 3-process launcher, ctl, and packaging', () => {
       const updatedUnit = readFileSync(unitPath, 'utf8');
       assert.match(updatedUnit, new RegExp(`^EnvironmentFile=-${customEnvFile}$`, 'm'));
       assert.match(updatedUnit, new RegExp(`^Environment="USAGE_DB_PATH=${customDb}"$`, 'm'));
-      assert.match(updatedUnit, new RegExp(`^Environment="CPA_MANAGER_DATA_KEY_PATH=${customKey}"$`, 'm'));
+      assert.match(updatedUnit, new RegExp(`^Environment="CPAMP_DATA_KEY_PATH=${customKey}"$`, 'm'));
       assert.match(updatedUnit, /^Environment="CPAMP_DRAIN_TIMEOUT=75s"$/m);
       assert.match(updatedUnit, /^TimeoutStopSec=150$/m);
       assert.match(updatedUnit, /^Environment="HTTP_ADDR=127\.0\.0\.1:19400"$/m);
@@ -4415,12 +4415,12 @@ describe('v2 Native linux/amd64 3-process launcher, ctl, and packaging', () => {
       );
       const failShowRes = spawnSync(
         'bash',
-        [path.join(bundleDir, 'cpa-manager-plusctl'), 'upgrade', '--home', targetHome, '--unit-dir', systemdDir],
+        [path.join(bundleDir, 'cpampctl'), 'upgrade', '--home', targetHome, '--unit-dir', systemdDir],
         {
           env: {
             ...process.env,
             CPAMP_TEST_ALLOW_NON_ROOT_UPGRADE: '1',
-            CPA_MANAGER_PLUS_SYSTEMCTL_BIN: failShowCtl,
+            CPAMP_SYSTEMCTL_BIN: failShowCtl,
           },
           encoding: 'utf8',
         }
@@ -4444,12 +4444,12 @@ describe('v2 Native linux/amd64 3-process launcher, ctl, and packaging', () => {
       );
       const maintRes = spawnSync(
         'bash',
-        [path.join(bundleDir, 'cpa-manager-plusctl'), 'upgrade', '--home', targetHome, '--unit-dir', systemdDir],
+        [path.join(bundleDir, 'cpampctl'), 'upgrade', '--home', targetHome, '--unit-dir', systemdDir],
         {
           env: {
             ...process.env,
             CPAMP_TEST_ALLOW_NON_ROOT_UPGRADE: '1',
-            CPA_MANAGER_PLUS_SYSTEMCTL_BIN: maintCtl,
+            CPAMP_SYSTEMCTL_BIN: maintCtl,
           },
           encoding: 'utf8',
         }
@@ -4474,12 +4474,12 @@ describe('v2 Native linux/amd64 3-process launcher, ctl, and packaging', () => {
       );
       const autoRestartRes = spawnSync(
         'bash',
-        [path.join(bundleDir, 'cpa-manager-plusctl'), 'upgrade', '--home', targetHome, '--unit-dir', systemdDir],
+        [path.join(bundleDir, 'cpampctl'), 'upgrade', '--home', targetHome, '--unit-dir', systemdDir],
         {
           env: {
             ...process.env,
             CPAMP_TEST_ALLOW_NON_ROOT_UPGRADE: '1',
-            CPA_MANAGER_PLUS_SYSTEMCTL_BIN: autoRestartCtl,
+            CPAMP_SYSTEMCTL_BIN: autoRestartCtl,
           },
           encoding: 'utf8',
         }
@@ -4501,7 +4501,7 @@ describe('v2 Native linux/amd64 3-process launcher, ctl, and packaging', () => {
         ['restart'],
         ['install', '--home', targetHome, '--unit-dir', systemdDir, '--no-systemctl'],
       ]) {
-        const lockRes = spawnSync('bash', [path.join(targetHome, 'cpa-manager-plusctl'), ...cmd], {
+        const lockRes = spawnSync('bash', [path.join(targetHome, 'cpampctl'), ...cmd], {
           env,
           encoding: 'utf8',
         });
@@ -4509,7 +4509,7 @@ describe('v2 Native linux/amd64 3-process launcher, ctl, and packaging', () => {
         assert.match(lockRes.stderr, /an in-place upgrade is currently in progress/);
       }
 
-      const launcherRes = spawnSync('bash', [path.join(targetHome, 'bin/cpa-manager-plus-launcher')], {
+      const launcherRes = spawnSync('bash', [path.join(targetHome, 'bin/cpamp-native-launcher')], {
         env,
         encoding: 'utf8',
       });
@@ -4526,14 +4526,14 @@ describe('v2 Native linux/amd64 3-process launcher, ctl, and packaging', () => {
       const bundleDir = createBundleDir(baseDir, 'bundle', 'v2.0.0-beta.2');
       const systemdDir = path.join(baseDir, 'systemd');
       mkdirSync(systemdDir, { recursive: true });
-      const unitPath = path.join(systemdDir, 'cpa-manager-plus.service');
+      const unitPath = path.join(systemdDir, 'cpamp.service');
       const origUnit = [
         '[Unit]',
         'Description=Original Active',
         '',
         '[Service]',
         `WorkingDirectory=${targetHome}`,
-        `ExecStart=${targetHome}/bin/cpa-manager-plus-launcher`,
+        `ExecStart=${targetHome}/bin/cpamp-native-launcher`,
         'Environment="HTTP_ADDR=127.0.0.1:18317"',
         '',
       ].join('\n');
@@ -4552,8 +4552,8 @@ describe('v2 Native linux/amd64 3-process launcher, ctl, and packaging', () => {
           `state_file="${stateFile}"`,
           `count_file="${startCountFile}"`,
           `pid_file="${unitPidFile}"`,
-          `launcher_bin="${targetHome}/bin/cpa-manager-plus-launcher"`,
-          `log_out="${targetHome}/logs/cpa-manager-plus.log"`,
+          `launcher_bin="${targetHome}/bin/cpamp-native-launcher"`,
+          `log_out="${targetHome}/logs/cpamp.log"`,
           'case "${1:-}" in',
           '  is-active) [ "$(cat "${state_file}")" = "active" ] && exit 0; exit 3 ;;',
           '  show)',
@@ -4585,13 +4585,13 @@ describe('v2 Native linux/amd64 3-process launcher, ctl, and packaging', () => {
       );
       const rawEnv = await buildPortEnv(targetHome, {
         CPAMP_TEST_ALLOW_NON_ROOT_UPGRADE: '1',
-        CPA_MANAGER_PLUS_SYSTEMCTL_BIN: mockSystemctl,
+        CPAMP_SYSTEMCTL_BIN: mockSystemctl,
       });
       const { _ports: _ports, ...env } = rawEnv;
       try {
         const failRes = spawnSync(
           'bash',
-          [path.join(bundleDir, 'cpa-manager-plusctl'), 'upgrade', '--home', targetHome, '--unit-dir', systemdDir],
+          [path.join(bundleDir, 'cpampctl'), 'upgrade', '--home', targetHome, '--unit-dir', systemdDir],
           { env, encoding: 'utf8' }
         );
         assert.notEqual(failRes.status, 0);
@@ -4603,7 +4603,7 @@ describe('v2 Native linux/amd64 3-process launcher, ctl, and packaging', () => {
         assert.equal(existsSync(path.join(targetHome, 'run/launcher.ready')), true);
         assert.equal(readdirSync(targetHome).filter((n) => n.startsWith('.upgrade-backup.')).length, 0);
       } finally {
-        spawnSync('bash', [path.join(targetHome, 'cpa-manager-plusctl'), 'stop'], {
+        spawnSync('bash', [path.join(targetHome, 'cpampctl'), 'stop'], {
           env,
           encoding: 'utf8',
         });
@@ -4622,23 +4622,23 @@ describe('v2 Native linux/amd64 3-process launcher, ctl, and packaging', () => {
       const targetHome = createBundleDir(baseDir, 'target', 'v2.0.0-beta.1');
       const bundleDir = createBundleDir(baseDir, 'bundle', 'v2.0.0-beta.2');
       // Make new bundle fail to start by having ingress exit 1 immediately
-      writeFileSync(path.join(bundleDir, 'bin/cpa-manager-plus-ingress'), '#!/usr/bin/env bash\nexit 1\n', { mode: 0o755 });
+      writeFileSync(path.join(bundleDir, 'bin/cpamp-ingress'), '#!/usr/bin/env bash\nexit 1\n', { mode: 0o755 });
       const systemdDir = path.join(baseDir, 'systemd');
       const rawEnv = await buildPortEnv(targetHome, {
         CPAMP_TEST_ALLOW_NON_ROOT_UPGRADE: '1',
-        CPA_MANAGER_PLUS_SKIP_SYSTEMCTL: '1',
+        CPAMP_SKIP_SYSTEMCTL: '1',
         CPAMP_STARTUP_TIMEOUT_SEC: '4',
       });
       const { _ports: ports, ...env } = rawEnv;
       const upgradeEnv = { ...env };
-      delete upgradeEnv.CPA_MANAGER_PLUS_HOME;
+      delete upgradeEnv.CPAMP_HOME;
 
-      execFileSync('bash', [path.join(targetHome, 'cpa-manager-plusctl'), 'start'], { env, encoding: 'utf8' });
+      execFileSync('bash', [path.join(targetHome, 'cpampctl'), 'start'], { env, encoding: 'utf8' });
       try {
         const failRes = spawnSync(
           'bash',
           [
-            path.join(bundleDir, 'cpa-manager-plusctl'),
+            path.join(bundleDir, 'cpampctl'),
             'upgrade',
             '--home',
             targetHome,
@@ -4654,7 +4654,7 @@ describe('v2 Native linux/amd64 3-process launcher, ctl, and packaging', () => {
         const healthRes = await fetch(`http://127.0.0.1:${ports.ingressPort}/health`);
         assert.equal(healthRes.status, 200);
       } finally {
-        spawnSync('bash', [path.join(targetHome, 'cpa-manager-plusctl'), 'stop'], { env, encoding: 'utf8' });
+        spawnSync('bash', [path.join(targetHome, 'cpampctl'), 'stop'], { env, encoding: 'utf8' });
       }
     }
 
@@ -4665,8 +4665,8 @@ describe('v2 Native linux/amd64 3-process launcher, ctl, and packaging', () => {
       const bundleDir = createBundleDir(baseDir, 'bundle', 'v2.0.0-beta.2');
       const systemdDir = path.join(baseDir, 'systemd');
       mkdirSync(systemdDir, { recursive: true });
-      const unitPath = path.join(systemdDir, 'cpa-manager-plus.service');
-      const origUnit = `[Service]\nWorkingDirectory=${targetHome}\nExecStart=${targetHome}/bin/cpa-manager-plus-launcher\n`;
+      const unitPath = path.join(systemdDir, 'cpamp.service');
+      const origUnit = `[Service]\nWorkingDirectory=${targetHome}\nExecStart=${targetHome}/bin/cpamp-native-launcher\n`;
       writeFileSync(unitPath, origUnit);
       const reloadCountFile = path.join(baseDir, 'reload-count');
       writeFileSync(reloadCountFile, '0\n');
@@ -4692,12 +4692,12 @@ describe('v2 Native linux/amd64 3-process launcher, ctl, and packaging', () => {
       );
       const rawEnv = await buildPortEnv(targetHome, {
         CPAMP_TEST_ALLOW_NON_ROOT_UPGRADE: '1',
-        CPA_MANAGER_PLUS_SYSTEMCTL_BIN: mockSystemctl,
+        CPAMP_SYSTEMCTL_BIN: mockSystemctl,
       });
       const { _ports: _ports, ...env } = rawEnv;
       const failRes = spawnSync(
         'bash',
-        [path.join(bundleDir, 'cpa-manager-plusctl'), 'upgrade', '--home', targetHome, '--unit-dir', systemdDir],
+        [path.join(bundleDir, 'cpampctl'), 'upgrade', '--home', targetHome, '--unit-dir', systemdDir],
         { env, encoding: 'utf8' }
       );
       assert.notEqual(failRes.status, 0);
@@ -4719,7 +4719,7 @@ describe('v2 Native linux/amd64 3-process launcher, ctl, and packaging', () => {
     });
     const { _ports: _ports, ...env } = rawEnv;
 
-    execFileSync('bash', [path.join(homeDir, 'cpa-manager-plusctl'), 'start'], { env, encoding: 'utf8' });
+    execFileSync('bash', [path.join(homeDir, 'cpampctl'), 'start'], { env, encoding: 'utf8' });
     try {
       const drainPath = path.join(runDir, 'launcher.drain');
       assert.equal(existsSync(drainPath), true);
@@ -4730,7 +4730,7 @@ describe('v2 Native linux/amd64 3-process launcher, ctl, and packaging', () => {
       // Run ctl stop with short CPAMP_STOP_TIMEOUT_SEC=1 and WITHOUT CPAMP_DRAIN_TIMEOUT in caller env
       const stopEnv = { ...env, CPAMP_STOP_TIMEOUT_SEC: '1' };
       delete stopEnv.CPAMP_DRAIN_TIMEOUT;
-      const stopRes = spawnSync('bash', [path.join(homeDir, 'cpa-manager-plusctl'), 'stop'], {
+      const stopRes = spawnSync('bash', [path.join(homeDir, 'cpampctl'), 'stop'], {
         env: stopEnv,
         encoding: 'utf8',
       });
@@ -4750,7 +4750,7 @@ describe('v2 Native linux/amd64 3-process launcher, ctl, and packaging', () => {
       assert.notEqual(ingExitIdx, -1, 'expected ingress to exit cleanly');
       assert.ok(ingExitIdx < supTermIdx, 'expected ingress to finish draining before supervisor shutdown');
     } finally {
-      spawnSync('bash', [path.join(homeDir, 'cpa-manager-plusctl'), 'stop'], { env, encoding: 'utf8' });
+      spawnSync('bash', [path.join(homeDir, 'cpampctl'), 'stop'], { env, encoding: 'utf8' });
     }
   });
 
@@ -4763,19 +4763,19 @@ describe('v2 Native linux/amd64 3-process launcher, ctl, and packaging', () => {
       mkdirSync(path.join(dir, 'data'), { recursive: true, mode: 0o700 });
       mkdirSync(path.join(dir, 'run'), { recursive: true, mode: 0o700 });
       mkdirSync(path.join(dir, 'logs'), { recursive: true, mode: 0o700 });
-      for (const binName of ['cpa-manager-plus', 'cpa-manager-plus-ingress', 'cpa-manager-plus-runtime-supervisor', 'cli-proxy-api']) {
+      for (const binName of ['cpamp', 'cpamp-ingress', 'cpamp-runtime-supervisor', 'cli-proxy-api']) {
         copyFileSync(path.join(mock.binDir, binName), path.join(dir, 'bin', binName));
         chmodSync(path.join(dir, 'bin', binName), 0o755);
       }
       copyFileSync(path.join(mock.binDir, 'mock-service.mjs'), path.join(dir, 'bin/mock-service.mjs'));
       chmodSync(path.join(dir, 'bin/mock-service.mjs'), 0o644);
-      copyFileSync(launcherScript, path.join(dir, 'bin/cpa-manager-plus-launcher'));
-      copyFileSync(launcherScript, path.join(dir, 'cpa-manager-plus-launcher'));
-      copyFileSync(ctlScript, path.join(dir, 'cpa-manager-plusctl'));
-      chmodSync(path.join(dir, 'bin/cpa-manager-plus-launcher'), 0o755);
-      chmodSync(path.join(dir, 'cpa-manager-plus-launcher'), 0o755);
-      chmodSync(path.join(dir, 'cpa-manager-plusctl'), 0o755);
-      copyFileSync(systemdUnitTemplate, path.join(dir, 'cpa-manager-plus.service'));
+      copyFileSync(launcherScript, path.join(dir, 'bin/cpamp-native-launcher'));
+      copyFileSync(launcherScript, path.join(dir, 'cpamp-native-launcher'));
+      copyFileSync(ctlScript, path.join(dir, 'cpampctl'));
+      chmodSync(path.join(dir, 'bin/cpamp-native-launcher'), 0o755);
+      chmodSync(path.join(dir, 'cpamp-native-launcher'), 0o755);
+      chmodSync(path.join(dir, 'cpampctl'), 0o755);
+      copyFileSync(systemdUnitTemplate, path.join(dir, 'cpamp.service'));
       writeFileSync(path.join(dir, 'share/cpamp/provenance.json'), JSON.stringify({ version: versionLabel }));
       writeFileSync(path.join(dir, 'share/cpamp/runtime/seed-lineage.json'), JSON.stringify({ seed: versionLabel }));
       return dir;
@@ -4790,11 +4790,11 @@ describe('v2 Native linux/amd64 3-process launcher, ctl, and packaging', () => {
 
       // Make upgraded Manager binary exit 1 after 300ms before launcher.ready is written
       writeFileSync(
-        path.join(bundleDir, 'bin/cpa-manager-plus'),
+        path.join(bundleDir, 'bin/cpamp'),
         '#!/usr/bin/env bash\nsleep 0.3\nexit 1\n',
         { mode: 0o755 }
       );
-      chmodSync(path.join(bundleDir, 'bin/cpa-manager-plus'), 0o755);
+      chmodSync(path.join(bundleDir, 'bin/cpamp'), 0o755);
 
       const stateFile = path.join(baseDir, 'systemd-state');
       const unitPidFile = path.join(baseDir, 'unit.pid');
@@ -4811,8 +4811,8 @@ describe('v2 Native linux/amd64 3-process launcher, ctl, and packaging', () => {
           '#!/usr/bin/env bash',
           `state_file="${stateFile}"`,
           `pid_file="${unitPidFile}"`,
-          `launcher_bin="${targetHome}/bin/cpa-manager-plus-launcher"`,
-          `log_out="${targetHome}/logs/cpa-manager-plus.log"`,
+          `launcher_bin="${targetHome}/bin/cpamp-native-launcher"`,
+          `log_out="${targetHome}/logs/cpamp.log"`,
           'refresh_state() {',
           '  if [ "$(cat "${state_file}" 2>/dev/null || true)" = "active" ] && [ -f "${pid_file}" ]; then',
           '    up="$(cat "${pid_file}" 2>/dev/null || true)"',
@@ -4863,25 +4863,25 @@ describe('v2 Native linux/amd64 3-process launcher, ctl, and packaging', () => {
       );
       chmodSync(mockSystemctl, 0o755);
 
-      const fullEnv = { ...env, CPA_MANAGER_PLUS_SYSTEMCTL_BIN: mockSystemctl };
-      execFileSync('bash', [path.join(targetHome, 'cpa-manager-plusctl'), 'install', '--home', targetHome, '--unit-dir', systemdDir], {
+      const fullEnv = { ...env, CPAMP_SYSTEMCTL_BIN: mockSystemctl };
+      execFileSync('bash', [path.join(targetHome, 'cpampctl'), 'install', '--home', targetHome, '--unit-dir', systemdDir], {
         env: fullEnv,
         encoding: 'utf8',
       });
-      const unitPath = path.join(systemdDir, 'cpa-manager-plus.service');
+      const unitPath = path.join(systemdDir, 'cpamp.service');
       const initialUnit = readFileSync(unitPath, 'utf8');
       // Start v1 active via mockSystemctl
-      execFileSync('bash', [mockSystemctl, 'start', 'cpa-manager-plus.service'], { env: fullEnv });
+      execFileSync('bash', [mockSystemctl, 'start', 'cpamp.service'], { env: fullEnv });
       assert.equal(await waitForFile(path.join(targetHome, 'run/launcher.ready')), true);
 
       const upgradeEnv = { ...fullEnv };
-      delete upgradeEnv.CPA_MANAGER_PLUS_HOME;
+      delete upgradeEnv.CPAMP_HOME;
 
       try {
         const startedAt = Date.now();
         const res = spawnSync(
           'bash',
-          [path.join(bundleDir, 'cpa-manager-plusctl'), 'upgrade', '--home', targetHome, '--unit-dir', systemdDir],
+          [path.join(bundleDir, 'cpampctl'), 'upgrade', '--home', targetHome, '--unit-dir', systemdDir],
           { env: upgradeEnv, encoding: 'utf8' }
         );
         const elapsedMs = Date.now() - startedAt;
@@ -4896,11 +4896,11 @@ describe('v2 Native linux/amd64 3-process launcher, ctl, and packaging', () => {
         );
         assert.equal(readdirSync(targetHome).filter((n) => n.startsWith('.upgrade-backup.')).length, 0);
         assert.equal(existsSync(path.join(targetHome, 'run/launcher.ready')), true);
-        const statusOut = execFileSync('bash', [path.join(targetHome, 'cpa-manager-plusctl'), 'status'], {
+        const statusOut = execFileSync('bash', [path.join(targetHome, 'cpampctl'), 'status'], {
           env: fullEnv,
           encoding: 'utf8',
         });
-        assert.match(statusOut, /cpa-manager-plus is running with PID \d+/);
+        assert.match(statusOut, /cpamp is running with PID \d+/);
         const healthRes = await fetch(`http://127.0.0.1:${ports.ingressPort}/health`, {
           headers: { connection: 'close' },
         });
@@ -4908,7 +4908,7 @@ describe('v2 Native linux/amd64 3-process launcher, ctl, and packaging', () => {
         const healthBody = await healthRes.json();
         assert.equal(healthBody.ok, true);
       } finally {
-        spawnSync('bash', [path.join(targetHome, 'cpa-manager-plusctl'), 'stop'], {
+        spawnSync('bash', [path.join(targetHome, 'cpampctl'), 'stop'], {
           env: fullEnv,
           encoding: 'utf8',
         });
@@ -4933,11 +4933,11 @@ describe('v2 Native linux/amd64 3-process launcher, ctl, and packaging', () => {
 
       // Upgraded ingress hangs without listening so launcher.ready is never written
       writeFileSync(
-        path.join(bundleDir, 'bin/cpa-manager-plus-ingress'),
+        path.join(bundleDir, 'bin/cpamp-ingress'),
         '#!/usr/bin/env bash\ntrap "exit 0" TERM INT\nsleep 20 &\nwait $!\n',
         { mode: 0o755 }
       );
-      chmodSync(path.join(bundleDir, 'bin/cpa-manager-plus-ingress'), 0o755);
+      chmodSync(path.join(bundleDir, 'bin/cpamp-ingress'), 0o755);
 
       // Pre-seed a stale launcher.ready that would fool a naive existence check
       writeFileSync(path.join(targetHome, 'run/launcher.ready'), 'stale=1\n');
@@ -4948,8 +4948,8 @@ describe('v2 Native linux/amd64 3-process launcher, ctl, and packaging', () => {
           '#!/usr/bin/env bash',
           `state_file="${stateFile}"`,
           `pid_file="${unitPidFile}"`,
-          `launcher_bin="${targetHome}/bin/cpa-manager-plus-launcher"`,
-          `log_out="${targetHome}/logs/cpa-manager-plus.log"`,
+          `launcher_bin="${targetHome}/bin/cpamp-native-launcher"`,
+          `log_out="${targetHome}/logs/cpamp.log"`,
           'case "${1:-}" in',
           '  is-active) [ "$(cat "${state_file}")" = "active" ] && exit 0; exit 3 ;;',
           '  show)',
@@ -4980,14 +4980,14 @@ describe('v2 Native linux/amd64 3-process launcher, ctl, and packaging', () => {
 
       const rawEnv = await buildPortEnv(targetHome, {
         CPAMP_TEST_ALLOW_NON_ROOT_UPGRADE: '1',
-        CPA_MANAGER_PLUS_SYSTEMCTL_BIN: mockSystemctl,
+        CPAMP_SYSTEMCTL_BIN: mockSystemctl,
         CPAMP_STARTUP_TIMEOUT_SEC: '2',
       });
       const { _ports: _ports, ...env } = rawEnv;
       try {
         const res = spawnSync(
           'bash',
-          [path.join(bundleDir, 'cpa-manager-plusctl'), 'upgrade', '--home', targetHome, '--unit-dir', systemdDir],
+          [path.join(bundleDir, 'cpampctl'), 'upgrade', '--home', targetHome, '--unit-dir', systemdDir],
           { env, encoding: 'utf8' }
         );
         assert.notEqual(res.status, 0);
@@ -4997,7 +4997,7 @@ describe('v2 Native linux/amd64 3-process launcher, ctl, and packaging', () => {
           'v2.0.0-beta.1'
         );
       } finally {
-        spawnSync('bash', [path.join(targetHome, 'cpa-manager-plusctl'), 'stop'], { env, encoding: 'utf8' });
+        spawnSync('bash', [path.join(targetHome, 'cpampctl'), 'stop'], { env, encoding: 'utf8' });
         if (existsSync(unitPidFile)) {
           const up = Number(readFileSync(unitPidFile, 'utf8').trim());
           if (up > 0) {
@@ -5017,17 +5017,17 @@ describe('v2 Native linux/amd64 3-process launcher, ctl, and packaging', () => {
       mkdirSync(path.join(dir, 'data'), { recursive: true, mode: 0o700 });
       mkdirSync(path.join(dir, 'run'), { recursive: true, mode: 0o700 });
       mkdirSync(path.join(dir, 'logs'), { recursive: true, mode: 0o700 });
-      for (const binName of ['cpa-manager-plus', 'cpa-manager-plus-ingress', 'cpa-manager-plus-runtime-supervisor', 'cli-proxy-api']) {
+      for (const binName of ['cpamp', 'cpamp-ingress', 'cpamp-runtime-supervisor', 'cli-proxy-api']) {
         copyFileSync(path.join(mock.binDir, binName), path.join(dir, 'bin', binName));
         chmodSync(path.join(dir, 'bin', binName), 0o755);
       }
-      copyFileSync(launcherScript, path.join(dir, 'bin/cpa-manager-plus-launcher'));
-      copyFileSync(launcherScript, path.join(dir, 'cpa-manager-plus-launcher'));
-      copyFileSync(ctlScript, path.join(dir, 'cpa-manager-plusctl'));
-      chmodSync(path.join(dir, 'bin/cpa-manager-plus-launcher'), 0o755);
-      chmodSync(path.join(dir, 'cpa-manager-plus-launcher'), 0o755);
-      chmodSync(path.join(dir, 'cpa-manager-plusctl'), 0o755);
-      copyFileSync(systemdUnitTemplate, path.join(dir, 'cpa-manager-plus.service'));
+      copyFileSync(launcherScript, path.join(dir, 'bin/cpamp-native-launcher'));
+      copyFileSync(launcherScript, path.join(dir, 'cpamp-native-launcher'));
+      copyFileSync(ctlScript, path.join(dir, 'cpampctl'));
+      chmodSync(path.join(dir, 'bin/cpamp-native-launcher'), 0o755);
+      chmodSync(path.join(dir, 'cpamp-native-launcher'), 0o755);
+      chmodSync(path.join(dir, 'cpampctl'), 0o755);
+      copyFileSync(systemdUnitTemplate, path.join(dir, 'cpamp.service'));
       writeFileSync(path.join(dir, 'share/cpamp/provenance.json'), JSON.stringify({ version: versionLabel }));
       writeFileSync(path.join(dir, 'share/cpamp/runtime/seed-lineage.json'), JSON.stringify({ seed: versionLabel }));
       return dir;
@@ -5040,18 +5040,18 @@ describe('v2 Native linux/amd64 3-process launcher, ctl, and packaging', () => {
     const rawEnv = await buildPortEnv(targetHome);
     const { _ports: _ports, ...installEnv } = rawEnv;
 
-    // 1. Run real install to produce full 18-key default unit + EnvironmentFile=-<targetHome>/cpa-manager-plus.env
+    // 1. Run real install to produce full 18-key default unit + EnvironmentFile=-<targetHome>/cpamp.env
     execFileSync(
       'bash',
-      [path.join(targetHome, 'cpa-manager-plusctl'), 'install', '--home', targetHome, '--unit-dir', systemdDir, '--no-systemctl'],
+      [path.join(targetHome, 'cpampctl'), 'install', '--home', targetHome, '--unit-dir', systemdDir, '--no-systemctl'],
       { env: installEnv, encoding: 'utf8' }
     );
-    const unitPath = path.join(systemdDir, 'cpa-manager-plus.service');
+    const unitPath = path.join(systemdDir, 'cpamp.service');
     const initialUnit = readFileSync(unitPath, 'utf8');
     assert.match(initialUnit, /^Environment="CPAMP_DRAIN_TIMEOUT=90s"$/m);
-    assert.match(initialUnit, new RegExp(`^EnvironmentFile=-${targetHome}/cpa-manager-plus\\.env$`, 'm'));
+    assert.match(initialUnit, new RegExp(`^EnvironmentFile=-${targetHome}/cpamp\\.env$`, 'm'));
 
-    // 2. Write custom overrides into cpa-manager-plus.env
+    // 2. Write custom overrides into cpamp.env
     const extDataDir = path.join(baseDir, 'ext-data');
     const extRunDir = path.join(baseDir, 'ext-run');
     mkdirSync(path.join(extDataDir, 'runtime/gateway'), { recursive: true, mode: 0o700 });
@@ -5061,10 +5061,10 @@ describe('v2 Native linux/amd64 3-process launcher, ctl, and packaging', () => {
     const customCpaAddr = `127.0.0.1:${customCpaPort}`;
 
     writeFileSync(
-      path.join(targetHome, 'cpa-manager-plus.env'),
+      path.join(targetHome, 'cpamp.env'),
       [
         `USAGE_DATA_DIR=${extDataDir}`,
-        `CPA_MANAGER_PLUS_RUN_DIR=${extRunDir}`,
+        `CPAMP_RUN_DIR=${extRunDir}`,
         `CPAMP_RUNTIME_CPA_ADDR=${customCpaAddr}`,
         'CPAMP_DRAIN_TIMEOUT=180s',
         '',
@@ -5078,19 +5078,19 @@ describe('v2 Native linux/amd64 3-process launcher, ctl, and packaging', () => {
       CPAMP_TEST_ALLOW_NON_ROOT_UPGRADE: '1',
     };
 
-    // 3a. Prove upgrade checks quiescence on .env-configured CPA_MANAGER_PLUS_RUN_DIR (not base unit's targetHome/run)
+    // 3a. Prove upgrade checks quiescence on .env-configured CPAMP_RUN_DIR (not base unit's targetHome/run)
     const foreignProc = spawn('bash', ['-c', 'sleep 20'], { stdio: 'ignore' });
     try {
-      writeFileSync(path.join(extRunDir, 'cpa-manager-plus.pid'), `${foreignProc.pid}\n`, { mode: 0o600 });
+      writeFileSync(path.join(extRunDir, 'cpamp.pid'), `${foreignProc.pid}\n`, { mode: 0o600 });
       const runDirConflict = spawnSync(
         'bash',
-        [path.join(bundleDir, 'cpa-manager-plusctl'), 'upgrade', '--home', targetHome, '--unit-dir', systemdDir, '--no-systemctl', '--no-restart'],
+        [path.join(bundleDir, 'cpampctl'), 'upgrade', '--home', targetHome, '--unit-dir', systemdDir, '--no-systemctl', '--no-restart'],
         { env: cleanEnv, encoding: 'utf8' }
       );
       assert.notEqual(runDirConflict.status, 0);
-      assert.match(runDirConflict.stderr, new RegExp(`${extRunDir.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}/cpa-manager-plus\\.pid points to a running process`));
+      assert.match(runDirConflict.stderr, new RegExp(`${extRunDir.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}/cpamp\\.pid points to a running process`));
     } finally {
-      rmSync(path.join(extRunDir, 'cpa-manager-plus.pid'), { force: true });
+      rmSync(path.join(extRunDir, 'cpamp.pid'), { force: true });
       foreignProc.kill('SIGKILL');
       await waitForExit(foreignProc);
     }
@@ -5098,8 +5098,8 @@ describe('v2 Native linux/amd64 3-process launcher, ctl, and packaging', () => {
     // 3b. Prove upgrade checks quiescence on .env-configured CPAMP_RUNTIME_CPA_ADDR + USAGE_DATA_DIR (even with no cpa.address file)
     const unkillableCpa = path.join(targetHome, 'bin/cli-proxy-api');
     const savedCpaScript = readFileSync(unkillableCpa, 'utf8');
-    const savedTargetCtl = readFileSync(path.join(targetHome, 'cpa-manager-plusctl'), 'utf8');
-    const savedEnvContent = readFileSync(path.join(targetHome, 'cpa-manager-plus.env'), 'utf8');
+    const savedTargetCtl = readFileSync(path.join(targetHome, 'cpampctl'), 'utf8');
+    const savedEnvContent = readFileSync(path.join(targetHome, 'cpamp.env'), 'utf8');
     writeFileSync(
       unkillableCpa,
       [
@@ -5121,13 +5121,13 @@ describe('v2 Native linux/amd64 3-process launcher, ctl, and packaging', () => {
       spawnOpts.gid = 10001;
     } else if (typeof process.getuid === 'function' && process.getuid() > 0) {
       writeFileSync(
-        path.join(targetHome, 'cpa-manager-plus.env'),
+        path.join(targetHome, 'cpamp.env'),
         `${savedEnvContent}CPAMP_RUNTIME_CPA_UID=${process.getuid()}\nCPAMP_RUNTIME_CPA_GID=${process.getgid()}\n`,
         { mode: 0o600 }
       );
     }
     // Simulate target ctl stop leaving the CPA child running so upgrade's own hard quiescence check catches it
-    writeFileSync(path.join(targetHome, 'cpa-manager-plusctl'), '#!/usr/bin/env bash\nexit 0\n', { mode: 0o755 });
+    writeFileSync(path.join(targetHome, 'cpampctl'), '#!/usr/bin/env bash\nexit 0\n', { mode: 0o755 });
     const cpaChild = spawn(unkillableCpa, ['-config', cfgPath], spawnOpts);
     activeProcesses.push(cpaChild);
     try {
@@ -5150,7 +5150,7 @@ describe('v2 Native linux/amd64 3-process launcher, ctl, and packaging', () => {
       );
       const cpaQuiesceRes = spawnSync(
         'bash',
-        [path.join(bundleDir, 'cpa-manager-plusctl'), 'upgrade', '--home', targetHome, '--unit-dir', systemdDir, '--no-systemctl', '--no-restart'],
+        [path.join(bundleDir, 'cpampctl'), 'upgrade', '--home', targetHome, '--unit-dir', systemdDir, '--no-systemctl', '--no-restart'],
         { env: cleanEnv, encoding: 'utf8' }
       );
       assert.notEqual(cpaQuiesceRes.status, 0);
@@ -5160,20 +5160,20 @@ describe('v2 Native linux/amd64 3-process launcher, ctl, and packaging', () => {
       await waitForExit(cpaChild);
       rmSync(path.join(extRunDir, 'cpa-instance.provenance'), { force: true });
       writeFileSync(unkillableCpa, savedCpaScript, { mode: 0o755 });
-      writeFileSync(path.join(targetHome, 'cpa-manager-plusctl'), savedTargetCtl, { mode: 0o755 });
-      writeFileSync(path.join(targetHome, 'cpa-manager-plus.env'), savedEnvContent, { mode: 0o600 });
+      writeFileSync(path.join(targetHome, 'cpampctl'), savedTargetCtl, { mode: 0o755 });
+      writeFileSync(path.join(targetHome, 'cpamp.env'), savedEnvContent, { mode: 0o600 });
     }
 
     // 4. Perform upgrade with clean env and verify regenerated unit reflects .env overrides
     const upgradeRes = spawnSync(
       'bash',
-      [path.join(bundleDir, 'cpa-manager-plusctl'), 'upgrade', '--home', targetHome, '--unit-dir', systemdDir, '--no-systemctl', '--no-restart'],
+      [path.join(bundleDir, 'cpampctl'), 'upgrade', '--home', targetHome, '--unit-dir', systemdDir, '--no-systemctl', '--no-restart'],
       { env: cleanEnv, encoding: 'utf8' }
     );
     assert.equal(upgradeRes.status, 0, upgradeRes.stderr);
     const updatedUnit = readFileSync(unitPath, 'utf8');
     assert.match(updatedUnit, new RegExp(`^Environment="USAGE_DATA_DIR=${extDataDir}"$`, 'm'));
-    assert.match(updatedUnit, new RegExp(`^Environment="CPA_MANAGER_PLUS_RUN_DIR=${extRunDir}"$`, 'm'));
+    assert.match(updatedUnit, new RegExp(`^Environment="CPAMP_RUN_DIR=${extRunDir}"$`, 'm'));
     assert.match(updatedUnit, new RegExp(`^Environment="CPAMP_RUNTIME_CPA_ADDR=${customCpaAddr}"$`, 'm'));
     assert.match(updatedUnit, /^Environment="CPAMP_DRAIN_TIMEOUT=180s"$/m);
     assert.match(updatedUnit, /^Environment="CPAMP_SERVICE_STOP_TIMEOUT_SEC=240"$/m);
@@ -5201,17 +5201,17 @@ describe('v2 Native linux/amd64 3-process launcher, ctl, and packaging', () => {
     );
     const resetRes = spawnSync(
       'bash',
-      [path.join(bundleDir, 'cpa-manager-plusctl'), 'upgrade', '--home', targetHome, '--unit-dir', systemdDir, '--no-systemctl', '--no-restart'],
+      [path.join(bundleDir, 'cpampctl'), 'upgrade', '--home', targetHome, '--unit-dir', systemdDir, '--no-systemctl', '--no-restart'],
       { env: cleanEnv, encoding: 'utf8' }
     );
     assert.equal(resetRes.status, 0, resetRes.stderr);
     const resetUnit = readFileSync(unitPath, 'utf8');
-    // Empty EnvironmentFile= in drop-in cleared base unit's preserved EnvironmentFile=, so default cpa-manager-plus.env is emitted;
+    // Empty EnvironmentFile= in drop-in cleared base unit's preserved EnvironmentFile=, so default cpamp.env is emitted;
     // dropinEnvFile overrides drop-in Environment="CPAMP_DRAIN_TIMEOUT=220s" -> 110s (stop timeout 170).
     assert.match(resetUnit, /^Environment="CPAMP_DRAIN_TIMEOUT=110s"$/m);
     assert.match(resetUnit, /^TimeoutStopSec=170$/m);
     assert.match(resetUnit, /^Environment="CPAMP_SERVICE_STOP_TIMEOUT_SEC=170"$/m);
-    // Empty Environment= cleared base unit's custom USAGE_DATA_DIR/CPA_MANAGER_PLUS_RUN_DIR before dropinEnvFile (which didn't set them)
+    // Empty Environment= cleared base unit's custom USAGE_DATA_DIR/CPAMP_RUN_DIR before dropinEnvFile (which didn't set them)
     assert.match(resetUnit, new RegExp(`^Environment="USAGE_DATA_DIR=${targetHome}/data"$`, 'm'));
     assert.match(resetUnit, new RegExp(`^ReadWritePaths=${targetHome}/data ${targetHome}/run ${targetHome}/logs ${extDataDir}$`, 'm'));
   });
@@ -5280,17 +5280,17 @@ describe('v2 Native linux/amd64 3-process launcher, ctl, and packaging', () => {
       mkdirSync(path.join(dir, 'data'), { recursive: true, mode: 0o700 });
       mkdirSync(path.join(dir, 'run'), { recursive: true, mode: 0o700 });
       mkdirSync(path.join(dir, 'logs'), { recursive: true, mode: 0o700 });
-      for (const binName of ['cpa-manager-plus', 'cpa-manager-plus-ingress', 'cpa-manager-plus-runtime-supervisor', 'cli-proxy-api']) {
+      for (const binName of ['cpamp', 'cpamp-ingress', 'cpamp-runtime-supervisor', 'cli-proxy-api']) {
         copyFileSync(path.join(mock.binDir, binName), path.join(dir, 'bin', binName));
         chmodSync(path.join(dir, 'bin', binName), 0o755);
       }
-      copyFileSync(launcherScript, path.join(dir, 'bin/cpa-manager-plus-launcher'));
-      copyFileSync(launcherScript, path.join(dir, 'cpa-manager-plus-launcher'));
-      copyFileSync(ctlScript, path.join(dir, 'cpa-manager-plusctl'));
-      chmodSync(path.join(dir, 'bin/cpa-manager-plus-launcher'), 0o755);
-      chmodSync(path.join(dir, 'cpa-manager-plus-launcher'), 0o755);
-      chmodSync(path.join(dir, 'cpa-manager-plusctl'), 0o755);
-      copyFileSync(systemdUnitTemplate, path.join(dir, 'cpa-manager-plus.service'));
+      copyFileSync(launcherScript, path.join(dir, 'bin/cpamp-native-launcher'));
+      copyFileSync(launcherScript, path.join(dir, 'cpamp-native-launcher'));
+      copyFileSync(ctlScript, path.join(dir, 'cpampctl'));
+      chmodSync(path.join(dir, 'bin/cpamp-native-launcher'), 0o755);
+      chmodSync(path.join(dir, 'cpamp-native-launcher'), 0o755);
+      chmodSync(path.join(dir, 'cpampctl'), 0o755);
+      copyFileSync(systemdUnitTemplate, path.join(dir, 'cpamp.service'));
       writeFileSync(path.join(dir, 'share/cpamp/provenance.json'), JSON.stringify({ version: versionLabel }));
       writeFileSync(path.join(dir, 'share/cpamp/runtime/seed-lineage.json'), JSON.stringify({ seed: versionLabel }));
       return dir;
@@ -5303,13 +5303,13 @@ describe('v2 Native linux/amd64 3-process launcher, ctl, and packaging', () => {
       const bundleDir = createBundleDir(baseDir, 'bundle', 'v2.0.0-beta.2');
       const systemdDir = path.join(baseDir, 'systemd');
       mkdirSync(systemdDir, { recursive: true });
-      const unitPath = path.join(systemdDir, 'cpa-manager-plus.service');
+      const unitPath = path.join(systemdDir, 'cpamp.service');
       writeFileSync(
         unitPath,
         [
           '[Service]',
           `WorkingDirectory=${targetHome}`,
-          `ExecStart=${targetHome}/bin/cpa-manager-plus-launcher`,
+          `ExecStart=${targetHome}/bin/cpamp-native-launcher`,
           `ReadWritePaths=${targetHome}/data ${targetHome}/run ${targetHome}/logs -/var/opt/cpamp-optional -/var/opt/glob*dir`,
           '',
         ].join('\n')
@@ -5321,7 +5321,7 @@ describe('v2 Native linux/amd64 3-process launcher, ctl, and packaging', () => {
       };
       const okRes = spawnSync(
         'bash',
-        [path.join(bundleDir, 'cpa-manager-plusctl'), 'upgrade', '--home', targetHome, '--unit-dir', systemdDir, '--no-systemctl', '--no-restart'],
+        [path.join(bundleDir, 'cpampctl'), 'upgrade', '--home', targetHome, '--unit-dir', systemdDir, '--no-systemctl', '--no-restart'],
         { env: cleanEnv, encoding: 'utf8' }
       );
       assert.equal(okRes.status, 0, okRes.stderr);
@@ -5335,14 +5335,14 @@ describe('v2 Native linux/amd64 3-process launcher, ctl, and packaging', () => {
           [
             '[Service]',
             `WorkingDirectory=${targetHome}`,
-            `ExecStart=${targetHome}/bin/cpa-manager-plus-launcher`,
+            `ExecStart=${targetHome}/bin/cpamp-native-launcher`,
             `ReadWritePaths=${targetHome}/data ${badEntry}`,
             '',
           ].join('\n')
         );
         const badRes = spawnSync(
           'bash',
-          [path.join(bundleDir, 'cpa-manager-plusctl'), 'upgrade', '--home', targetHome, '--unit-dir', systemdDir, '--no-systemctl', '--no-restart'],
+          [path.join(bundleDir, 'cpampctl'), 'upgrade', '--home', targetHome, '--unit-dir', systemdDir, '--no-systemctl', '--no-restart'],
           { env: cleanEnv, encoding: 'utf8' }
         );
         assert.notEqual(badRes.status, 0);
@@ -5366,7 +5366,7 @@ describe('v2 Native linux/amd64 3-process launcher, ctl, and packaging', () => {
       };
 
       const expectLockRefusal = () => {
-        const res = spawnSync('bash', [path.join(binDir, 'cpa-manager-plus-launcher')], {
+        const res = spawnSync('bash', [path.join(binDir, 'cpamp-native-launcher')], {
           env,
           encoding: 'utf8',
         });
@@ -5416,7 +5416,7 @@ describe('v2 Native linux/amd64 3-process launcher, ctl, and packaging', () => {
       resetLockDir();
       writeFileSync(swappingPath, `${deadPid}\n`);
       writeFileSync(pidPath, `${deadPid}\n`);
-      const deadRes = spawnSync('bash', [path.join(binDir, 'cpa-manager-plus-launcher')], {
+      const deadRes = spawnSync('bash', [path.join(binDir, 'cpamp-native-launcher')], {
         env,
         encoding: 'utf8',
       });
@@ -5430,8 +5430,8 @@ describe('v2 Native linux/amd64 3-process launcher, ctl, and packaging', () => {
       const bundleDir = createBundleDir(baseDir, 'bundle', 'v2.0.0-beta.2');
       const systemdDir = path.join(baseDir, 'systemd');
       mkdirSync(systemdDir, { recursive: true });
-      const unitPath = path.join(systemdDir, 'cpa-manager-plus.service');
-      const origUnit = `[Service]\nWorkingDirectory=${targetHome}\nExecStart=${targetHome}/bin/cpa-manager-plus-launcher\n`;
+      const unitPath = path.join(systemdDir, 'cpamp.service');
+      const origUnit = `[Service]\nWorkingDirectory=${targetHome}\nExecStart=${targetHome}/bin/cpamp-native-launcher\n`;
       writeFileSync(unitPath, origUnit);
       writeFileSync(path.join(targetHome, 'data/usage.sqlite'), 'sigterm-keep');
 
@@ -5465,7 +5465,7 @@ describe('v2 Native linux/amd64 3-process launcher, ctl, and packaging', () => {
       const { _ports: _ports, ...env } = rawEnv;
       const res = spawnSync(
         'bash',
-        [path.join(bundleDir, 'cpa-manager-plusctl'), 'upgrade', '--home', targetHome, '--unit-dir', systemdDir, '--no-systemctl'],
+        [path.join(bundleDir, 'cpampctl'), 'upgrade', '--home', targetHome, '--unit-dir', systemdDir, '--no-systemctl'],
         { env, encoding: 'utf8' }
       );
       assert.notEqual(res.status, 0);
@@ -5481,7 +5481,7 @@ describe('v2 Native linux/amd64 3-process launcher, ctl, and packaging', () => {
     }
   });
 
-  it('hands off cpa-manager-plus-launcher to cpamp-launcher in go engine mode and resets superseded slot-state.json on cpa-manager-plusctl upgrade', async () => {
+  it('hands off cpamp-native-launcher to cpamp-launcher in go engine mode and resets superseded slot-state.json on cpampctl upgrade', async () => {
     // 1. Native launcher --engine=go / CPAMP_NATIVE_ENGINE=go execs bin/cpamp-launcher --mode=native --home=<home> preserving PID
     {
       const { homeDir } = createMockNativeHome(makeTempDir('cpamp-go-handoff-'));
@@ -5500,8 +5500,8 @@ describe('v2 Native linux/amd64 3-process launcher, ctl, and packaging', () => {
       );
       chmodSync(mockGoLauncher, 0o755);
 
-      const res = spawnSync('bash', [path.join(homeDir, 'bin/cpa-manager-plus-launcher'), '--engine=go', 'run'], {
-        env: { ...process.env, CPA_MANAGER_PLUS_HOME: homeDir },
+      const res = spawnSync('bash', [path.join(homeDir, 'bin/cpamp-native-launcher'), '--engine=go', 'run'], {
+        env: { ...process.env, CPAMP_HOME: homeDir },
         encoding: 'utf8',
       });
       assert.equal(res.status, 0, res.stderr);
@@ -5509,7 +5509,7 @@ describe('v2 Native linux/amd64 3-process launcher, ctl, and packaging', () => {
       assert.deepEqual(recorded.args, ['--mode=native', `--home=${homeDir}`]);
     }
 
-    // 2. cpa-manager-plusctl upgrade resets slot-state.json and prunes superseded slots when new bundle version >= active_slot
+    // 2. cpampctl upgrade resets slot-state.json and prunes superseded slots when new bundle version >= active_slot
     {
       const baseDir = makeTempDir('cpamp-upgrade-slot-reset-');
       const createBundleDir = (parentDir, name, versionTag) => {
@@ -5570,7 +5570,7 @@ describe('v2 Native linux/amd64 3-process launcher, ctl, and packaging', () => {
       const { _ports: _ports, ...env } = rawEnv;
       const res = spawnSync(
         'bash',
-        [path.join(bundleDir, 'cpa-manager-plusctl'), 'upgrade', '--home', targetHome, '--unit-dir', systemdDir, '--no-systemctl', '--no-restart'],
+        [path.join(bundleDir, 'cpampctl'), 'upgrade', '--home', targetHome, '--unit-dir', systemdDir, '--no-systemctl', '--no-restart'],
         { env, encoding: 'utf8' }
       );
       assert.equal(res.status, 0, res.stderr);
@@ -5587,7 +5587,7 @@ describe('v2 Native linux/amd64 3-process launcher, ctl, and packaging', () => {
     {
       const baseDir = makeTempDir('cpamp-auto-handoff-');
       const { homeDir: autoHome } = createMockNativeHome(path.join(baseDir, 'inst'));
-      const autoLauncherScript = path.join(autoHome, 'bin/cpa-manager-plus-launcher');
+      const autoLauncherScript = path.join(autoHome, 'bin/cpamp-native-launcher');
       const goHandoffLog = path.join(autoHome, 'auto-handoff.json');
       writeFileSync(
         path.join(autoHome, 'bin/cpamp-launcher'),

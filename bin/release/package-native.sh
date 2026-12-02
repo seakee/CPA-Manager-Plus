@@ -204,9 +204,9 @@ verify_native_binary_toolchain() {
   local binary version
 
   for binary in \
-    cpa-manager-plus \
-    cpa-manager-plus-ingress \
-    cpa-manager-plus-runtime-supervisor \
+    cpamp \
+    cpamp-ingress \
+    cpamp-runtime-supervisor \
     cpamp-launcher; do
     if ! version="$(go version -m "${package_dir}/bin/${binary}" 2>/dev/null | awk 'NR == 1 {print $NF}')" ||
       [ -z "${version}" ]; then
@@ -255,7 +255,7 @@ rm -rf "${out_dir}"
 mkdir -p "${out_dir}"
 
 package_v2_linux_amd64() {
-  local package_prefix="${CPAMP_NATIVE_V2_PREFIX:-cpa-manager-plus-native-v2}"
+  local package_prefix="${CPAMP_NATIVE_V2_PREFIX:-cpamp-native-v2}"
   local package_name="${package_prefix}_${version}_linux_amd64"
   local archive_name="${package_name}.tar.gz"
   local package_dir="${work_dir}/${package_name}"
@@ -461,17 +461,17 @@ package_v2_linux_amd64() {
     cd "${work_dir}/manager-server"
     CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath \
       -ldflags "-s -w -X github.com/seakee/cpa-manager-plus/apps/manager-server/internal/buildinfo.Version=${version} -X github.com/seakee/cpa-manager-plus/apps/manager-server/internal/buildinfo.SourceCommit=${source_commit} -X github.com/seakee/cpa-manager-plus/apps/manager-server/internal/buildinfo.BuildDate=${build_date}" \
-      -o "${package_dir}/bin/cpa-manager-plus" ./cmd/cpa-manager-plus
+      -o "${package_dir}/bin/cpamp" ./cmd/cpa-manager-plus
   )
   (
     cd "${ingress_src}"
     CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags "-s -w" \
-      -o "${package_dir}/bin/cpa-manager-plus-ingress" ./cmd/cpamp-ingress
+      -o "${package_dir}/bin/cpamp-ingress" ./cmd/cpamp-ingress
   )
   (
     cd "${supervisor_src}"
     CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags "-s -w" \
-      -o "${package_dir}/bin/cpa-manager-plus-runtime-supervisor" ./cmd/cpamp-runtime-supervisor
+      -o "${package_dir}/bin/cpamp-runtime-supervisor" ./cmd/cpamp-runtime-supervisor
   )
   (
     cd "${supervisor_src}"
@@ -481,9 +481,9 @@ package_v2_linux_amd64() {
   )
 
   chmod 0755 \
-    "${package_dir}/bin/cpa-manager-plus" \
-    "${package_dir}/bin/cpa-manager-plus-ingress" \
-    "${package_dir}/bin/cpa-manager-plus-runtime-supervisor" \
+    "${package_dir}/bin/cpamp" \
+    "${package_dir}/bin/cpamp-ingress" \
+    "${package_dir}/bin/cpamp-runtime-supervisor" \
     "${package_dir}/bin/cpamp-launcher"
 
   # Native license and provenance evidence, mirroring the image contract.
@@ -500,15 +500,15 @@ package_v2_linux_amd64() {
   chmod 0444 "${package_dir}/share/cpamp/release/base-abi.json"
 
   # Install launcher, control script, systemd unit, and docs
-  cp "${native_script_src}/cpa-manager-plus-launcher" "${package_dir}/bin/cpa-manager-plus-launcher"
-  cp "${native_script_src}/cpa-manager-plus-launcher" "${package_dir}/cpa-manager-plus-launcher"
-  cp "${native_script_src}/cpa-manager-plusctl.sh" "${package_dir}/cpa-manager-plusctl"
-  cp "${native_script_src}/cpa-manager-plus.service" "${package_dir}/cpa-manager-plus.service"
+  cp "${native_script_src}/cpamp-native-launcher" "${package_dir}/bin/cpamp-native-launcher"
+  cp "${native_script_src}/cpamp-native-launcher" "${package_dir}/cpamp-native-launcher"
+  cp "${native_script_src}/cpampctl.sh" "${package_dir}/cpampctl"
+  cp "${native_script_src}/cpamp.service" "${package_dir}/cpamp.service"
   chmod 0755 \
-    "${package_dir}/bin/cpa-manager-plus-launcher" \
-    "${package_dir}/cpa-manager-plus-launcher" \
-    "${package_dir}/cpa-manager-plusctl"
-  chmod 0644 "${package_dir}/cpa-manager-plus.service"
+    "${package_dir}/bin/cpamp-native-launcher" \
+    "${package_dir}/cpamp-native-launcher" \
+    "${package_dir}/cpampctl"
+  chmod 0644 "${package_dir}/cpamp.service"
 
   cp "${repo_root}/README.md" "${package_dir}/README.md"
   cp "${repo_root}/README_CN.md" "${package_dir}/README_CN.md"
@@ -570,9 +570,9 @@ package_v1_matrix() {
     cp -R "${repo_root}/docs" "${package_dir}/docs"
     cp "${repo_root}/LICENSE" "${package_dir}/LICENSE"
     if [ "${goos}" = "windows" ]; then
-      cp "${native_script_src}/cpa-manager-plusctl.ps1" "${package_dir}/cpa-manager-plusctl.ps1"
+      cp "${native_script_src}/cpampctl.ps1" "${package_dir}/cpa-manager-plusctl.ps1"
     else
-      cp "${native_script_src}/cpa-manager-plusctl.sh" "${package_dir}/cpa-manager-plusctl"
+      cp "${native_script_src}/cpampctl.sh" "${package_dir}/cpa-manager-plusctl"
       chmod 0755 "${package_dir}/cpa-manager-plusctl"
     fi
 

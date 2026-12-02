@@ -292,7 +292,7 @@ describe('VersionCard release links', () => {
     const renderer = await renderCard();
 
     expect(findAnchor(renderer, styles.versionLink, '1.12.6').props.href).toBe(
-      'https://github.com/seakee/CPA-Manager-Plus/releases/tag/v1.12.6'
+      'https://github.com/cpamp-hq/cpamp/releases/tag/v1.12.6'
     );
     expect(findAnchor(renderer, styles.versionLink, '7.2.143').props.href).toBe(
       'https://github.com/router-for-me/CLIProxyAPI/releases/tag/v7.2.143'
@@ -338,7 +338,7 @@ describe('VersionCard release links', () => {
       )
     ).toHaveLength(0);
     expect(findAnchor(renderer, styles.versionLink, '1.12.6').props.href).toContain(
-      '/CPA-Manager-Plus/releases/tag/v1.12.6'
+      '/cpamp/releases/tag/v1.12.6'
     );
   });
 
@@ -423,7 +423,7 @@ describe('VersionCard external panel fallback', () => {
     expect(mocks.checkManagerUpdateIndex).toHaveBeenCalledTimes(1);
     const badge = findBadge(renderer, 'a', 'v1.12.12');
     expect(badge.props.href).toBe(
-      'https://github.com/seakee/CPA-Manager-Plus/releases/tag/v1.12.12'
+      'https://github.com/cpamp-hq/cpamp/releases/tag/v1.12.12'
     );
     expect(badge.props.target).toBe('_blank');
     expect(badge.props.rel).toBe('noopener noreferrer');
@@ -712,7 +712,7 @@ describe('VersionCard external panel fallback', () => {
     const badge = findBadge(renderer, 'a', 'v1.12.13');
     expect(badge).toBeDefined();
     expect(badge.props.href).toBe(
-      'https://github.com/seakee/CPA-Manager-Plus/releases/tag/v1.12.13'
+      'https://github.com/cpamp-hq/cpamp/releases/tag/v1.12.13'
     );
     mocks.showNotification.mockClear();
 

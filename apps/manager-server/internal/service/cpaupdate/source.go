@@ -70,7 +70,7 @@ func (s *officialReleaseSource) LatestStable(ctx context.Context) (string, error
 	}
 	request.Header.Set("Accept", "application/vnd.github+json")
 	request.Header.Set("X-GitHub-Api-Version", "2022-11-28")
-	request.Header.Set("User-Agent", "CPA-Manager-Plus")
+	request.Header.Set("User-Agent", "CPAMP")
 
 	client := s.client
 	if client == nil {

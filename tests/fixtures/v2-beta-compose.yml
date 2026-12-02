@@ -1,9 +1,9 @@
 # Immutable v2 Embedded single-image deployment compose.
 # Rendered from verified candidate evidence; service image is digest-pinned.
-name: cpa-manager-plus
+name: cpamp
 services:
-  cpa-manager-plus:
-    image: 'seakee/cpa-manager-plus:2.0.0-beta.1-full@sha256:9e334bf2941c959cf9220f2da126086673eff10fbab4da621a3477c138c967d1'
+  cpamp:
+    image: 'seakee/cpamp:2.0.0-beta.1-full@sha256:9e334bf2941c959cf9220f2da126086673eff10fbab4da621a3477c138c967d1'
     restart: unless-stopped
     stop_grace_period: 150s
     ports:

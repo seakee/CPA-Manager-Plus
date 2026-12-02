@@ -123,7 +123,7 @@ export function resolveSelfUpdateErrorGuidance(
   };
 }
 
-const GITHUB_GUIDE_PREFIX = '/seakee/CPA-Manager-Plus/';
+const GITHUB_GUIDE_PREFIX = '/cpamp-hq/cpamp/';
 
 export function isSafeGuideUrl(raw?: string | null): boolean {
   if (typeof raw !== 'string' || raw === '' || raw.trim() !== raw) {

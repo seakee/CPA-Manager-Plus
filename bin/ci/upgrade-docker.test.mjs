@@ -429,8 +429,8 @@ test('a document without a binary digest or a clean tree is refused', () => {
 });
 
 test('the printed next command is compared as exact shell tokens for labeled and unlabeled runs', () => {
-  assert.deepEqual(shellTokens("cpa-manager-plus upgrade reconcile --legacy '/srv/a b' --target '/srv/t' --source-version 'v1.14.10'"), [
-    'cpa-manager-plus',
+  assert.deepEqual(shellTokens("cpamp upgrade reconcile --legacy '/srv/a b' --target '/srv/t' --source-version 'v1.14.10'"), [
+    'cpamp',
     'upgrade',
     'reconcile',
     '--legacy',
@@ -440,8 +440,8 @@ test('the printed next command is compared as exact shell tokens for labeled and
     '--source-version',
     'v1.14.10',
   ]);
-  assert.deepEqual(shellTokens("cpa-manager-plus upgrade reconcile --legacy '/srv/a b' --target '/srv/t'"), [
-    'cpa-manager-plus',
+  assert.deepEqual(shellTokens("cpamp upgrade reconcile --legacy '/srv/a b' --target '/srv/t'"), [
+    'cpamp',
     'upgrade',
     'reconcile',
     '--legacy',
@@ -450,8 +450,8 @@ test('the printed next command is compared as exact shell tokens for labeled and
     '/srv/t',
   ]);
   assert.deepEqual(shellTokens(`'it'\\''s'`), ["it's"]);
-  assert.notDeepEqual(shellTokens("cpa-manager-plus upgrade reconcile --legacy '/srv/source'"), [
-    'cpa-manager-plus',
+  assert.notDeepEqual(shellTokens("cpamp upgrade reconcile --legacy '/srv/source'"), [
+    'cpamp',
     'upgrade',
     'reconcile',
     '--legacy',
@@ -571,7 +571,7 @@ test('assertAcceptedFixture and chain enforce labeled, unlabeled, contradictory-
         const legacy = effective[effective.indexOf('--legacy') + 1];
         const target = effective[effective.indexOf('--target') + 1];
         const next = overrides.tamperNext ?? (
-          `cpa-manager-plus upgrade reconcile --legacy '${legacy}' --target '${target}'` +
+          `cpamp upgrade reconcile --legacy '${legacy}' --target '${target}'` +
           (declared ? ` --source-version '${declared}'` : '')
         );
         return {
@@ -668,7 +668,7 @@ test('assertAcceptedFixture and chain enforce labeled, unlabeled, contradictory-
     ['contradictory v1.14.4 not blocked', { allowContradictoryPatch: true }, 'a67ed8834a914ab24c36d2490fa6bb6d4166724c', /contradictory v1\.14\.4/],
     ['outside-family v1.13.9 not blocked', { allowOutsideFamily: true }, 'a67ed8834a914ab24c36d2490fa6bb6d4166724c', /outside-family/],
     ['drifted fixture commit', {}, '0'.repeat(40), /fixture resolved to/],
-    ['tampered run next command', { tamperNext: "cpa-manager-plus upgrade reconcile --legacy '/src' --target '/owned/scratch/work/unlabeled-compatibility/target' --source-version 'v1.14.10'" }, 'a67ed8834a914ab24c36d2490fa6bb6d4166724c', /printed next step/],
+    ['tampered run next command', { tamperNext: "cpamp upgrade reconcile --legacy '/src' --target '/owned/scratch/work/unlabeled-compatibility/target' --source-version 'v1.14.10'" }, 'a67ed8834a914ab24c36d2490fa6bb6d4166724c', /printed next step/],
   ]) {
     const bad = buildContext(overrides);
     assert.throws(
@@ -1435,17 +1435,19 @@ test('dockerContainerRunArgvAndEnv keeps admin credentials off host argv and ref
     assert.ok(!token.includes(secret), `argv leaked admin credential in token ${token}`);
     assert.ok(!token.startsWith('CPA_MANAGER_ADMIN_KEY='), `argv assigned CPA_MANAGER_ADMIN_KEY inline: ${token}`);
   }
-  assert.throws(
-    () =>
-      dockerContainerRunArgvAndEnv({
-        name: 'cpampd01234567-seed',
-        image: 'seakee/cpa-manager-plus:latest',
-        port: 29100,
-        dataDir: '/tmp/scratch/data',
-        adminKey: secret,
-      }),
-    /disallowed image reference/,
-  );
+  for (const disallowedImage of ['seakee/cpamp:latest', 'seakee/cpa-manager-plus:latest']) {
+    assert.throws(
+      () =>
+        dockerContainerRunArgvAndEnv({
+          name: 'cpampd01234567-seed',
+          image: disallowedImage,
+          port: 29100,
+          dataDir: '/tmp/scratch/data',
+          adminKey: secret,
+        }),
+      /disallowed image reference/,
+    );
+  }
 });
 
 test('httpJsonSpawnSpec passes headers and bodies over stdin instead of process argv', async () => {

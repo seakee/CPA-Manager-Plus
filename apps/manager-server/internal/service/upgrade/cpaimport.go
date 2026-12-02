@@ -1558,7 +1558,7 @@ func requireSameDestinationRequest(
 	// attempt is unprovable, so it is refused whether or not the files changed.
 	if record.SourceCredentialsDigest == "" {
 		return newUpgradeError(UpgradeErrorCPADestinationRequestChanged,
-			"the recorded destination attempt was staged by a build that did not record a snapshot of the source credential files, so this build cannot prove a retry would hand the destination the credentials that attempt was staged with, and it does not re-derive that snapshot from the files as they are now; this run refused before contacting the destination and wrote nothing. To recover, roll this upgrade back (cpa-manager-plus upgrade rollback) and run it again with this build, which records the credential snapshot before anything is staged", nil)
+			"the recorded destination attempt was staged by a build that did not record a snapshot of the source credential files, so this build cannot prove a retry would hand the destination the credentials that attempt was staged with, and it does not re-derive that snapshot from the files as they are now; this run refused before contacting the destination and wrote nothing. To recover, roll this upgrade back (cpamp upgrade rollback) and run it again with this build, which records the credential snapshot before anything is staged", nil)
 	}
 	if record.SourceCredentialsDigest != sourceCredentialsDigest {
 		return refuse("different source credentials")

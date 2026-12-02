@@ -459,21 +459,21 @@ func refuseUnfinishedCopyIn(targetRoot string) error {
 	marker, found, err := copyinmarker.Read(targetRoot)
 	if err != nil {
 		return newUpgradeError(UpgradeErrorTargetConflict,
-			"the copy-in marker in this v2 data root is unreadable, so no rollback can decide against the store it describes; inspect the marker and run `cpa-manager-plus upgrade run` to resolve the unfinished copy-in", err)
+			"the copy-in marker in this v2 data root is unreadable, so no rollback can decide against the store it describes; inspect the marker and run `cpamp upgrade run` to resolve the unfinished copy-in", err)
 	}
 	if !found {
 		return requireCandidateSidecars(databasePath)
 	}
 	if !copyinmarker.SameTarget(marker.TargetDatabase, databasePath) {
-		return unresumable("the copy-in marker names a different database; preserve the target and marker and recover with `cpa-manager-plus upgrade run`", nil)
+		return unresumable("the copy-in marker names a different database; preserve the target and marker and recover with `cpamp upgrade run`", nil)
 	}
 	if marker.Phase == copyinmarker.PhaseCommitting {
 		if err := copyinmarker.RequirePublishedDatabase(databasePath); err != nil {
-			return unresumable("the committing copy-in target is not a sidecar-free regular database; preserve the target and marker and recover with `cpa-manager-plus upgrade run`", err)
+			return unresumable("the committing copy-in target is not a sidecar-free regular database; preserve the target and marker and recover with `cpamp upgrade run`", err)
 		}
 	}
 	return newUpgradeError(UpgradeErrorRollbackNotApplicable,
-		"a copy-in in this v2 data root has not finished, so there is no recorded state to roll back yet; run `cpa-manager-plus upgrade run --legacy <dir> --target <dir>` to resume it, then prepare or verify the rollback", nil)
+		"a copy-in in this v2 data root has not finished, so there is no recorded state to roll back yet; run `cpamp upgrade run --legacy <dir> --target <dir>` to resume it, then prepare or verify the rollback", nil)
 }
 
 // readRollbackRecord reads the operation row from a v2 data root that may not

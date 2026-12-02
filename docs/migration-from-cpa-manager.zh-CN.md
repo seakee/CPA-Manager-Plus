@@ -1,6 +1,8 @@
-# CPA-Manager 到 CPA Manager Plus 迁移指南
+# CPA-Manager 到 CPAMP 迁移指南
 
-本文面向从旧 `seakee/cpa-manager` / CPA-Manager 项目迁移到 `seakee/cpa-manager-plus` 的用户。目标是保留历史请求统计、模型价格、API Key 别名和已保存的 CPA 连接配置。
+本文说明如何先从旧版 `seakee/cpa-manager`（CPA-Manager）迁移到 `seakee/cpa-manager-plus`（CPAMP 1.x），再按受支持的流程升级到 CPAMP v2。目标是保留历史请求统计、模型价格、API Key 别名和已保存的 CPA 连接配置。请勿把旧数据库直接挂载为 v2 实例。
+
+下文至「管理员密钥丢失」描述的是 1.x 过渡步骤，因此保留原来的镜像名、服务名、密钥环境变量和数据路径。若已经运行 CPAMP 1.x，请跳过这些步骤，按 [1.x → v2 迁移指南](https://cpamp-docs.seakee.dev/next/migration/from-cpa-manager.html) 确认来源版本并升级。v2 目标使用 `cpamp` 及 `seakee/cpamp` 或 `ghcr.io/cpamp-hq/cpamp` 镜像。
 
 ## 关键变化
 
@@ -131,11 +133,11 @@ Plus 会把 CPA Management Key 加密存储到 SQLite。默认数据密钥位于
 
 ## 管理员密钥丢失处理
 
-管理员密钥重置指引已单独维护。请先停止 Manager Server、备份 `/data`，再按 [重置 Manager Server 管理员密钥](reset-admin-key.zh-CN.md) 处理。
+重置丢失的管理员密钥前，请先停止 1.x Manager 并备份 `/data`。用原版本二进制按 [1.x 重置指南](https://cpamp-docs.seakee.dev/operations/reset-admin-key.html) 操作；[v2 重置指南](reset-admin-key.zh-CN.md) 仅用于新部署。
 
 ## Managed CPA 导入
 
-`cpa-manager-plus upgrade cpa-import` 会为已停止的 1.x 实例中受管 CPA 的状态创建、绑定并连接 v2 目标，并把来源能够证明的状态复制进去。复制在本次构建携带的编译期 adoption 权威下运行：已接受的 `CPA8-STAGE-r1` 创建迁移，以及针对同一 CPA v8 产物已接受的 `CPA8-ADOPT-RESOURCE-r1` 目标重放链。provider 凭证文件（`cpa-auth-files`）、网关路由配置（`cpa-config-routing`）与 provider 运行时状态（`provider-state-api-keys`）会被写入目标并回读。若构建携带的编译记录无法同时证明这两者，会在创建目标之前以 `upgrade_cpa_import_unproven` 拒绝，因此未获证明的构建不会写入任何内容。
+`cpamp upgrade cpa-import` 会为已停止的 1.x 实例中受管 CPA 的状态创建、绑定并连接 v2 目标，并把来源能够证明的状态复制进去。复制在本次构建携带的编译期 adoption 权威下运行：已接受的 `CPA8-STAGE-r1` 创建迁移，以及针对同一 CPA v8 产物已接受的 `CPA8-ADOPT-RESOURCE-r1` 目标重放链。provider 凭证文件（`cpa-auth-files`）、网关路由配置（`cpa-config-routing`）与 provider 运行时状态（`provider-state-api-keys`）会被写入目标并回读。若构建携带的编译记录无法同时证明这两者，会在创建目标之前以 `upgrade_cpa_import_unproven` 拒绝，因此未获证明的构建不会写入任何内容。
 
 规划迁移时以下规则很重要：
 

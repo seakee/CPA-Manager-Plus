@@ -1,21 +1,20 @@
 [Unit]
-Description=CPA Manager Plus v2 (3-Process Native Service: Runtime Supervisor, Manager, Ingress)
-Documentation=https://github.com/seakee/CPA-Manager-Plus
+Description=CPAMP v2 (3-Process Native Service: Runtime Supervisor, Manager, Ingress)
+Documentation=https://github.com/cpamp-hq/cpamp
 After=network-online.target
 Wants=network-online.target
 
 [Service]
 Type=simple
-WorkingDirectory=/opt/cpa-manager-plus
-Environment="CPA_MANAGER_PLUS_HOME=/opt/cpa-manager-plus"
+WorkingDirectory=/opt/cpamp
+Environment="CPAMP_HOME=/opt/cpamp"
 Environment="HTTP_ADDR=0.0.0.0:18317"
-Environment="USAGE_DATA_DIR=/opt/cpa-manager-plus/data"
-Environment="USAGE_DB_PATH=/opt/cpa-manager-plus/data/usage.sqlite"
-Environment="CPA_MANAGER_DATA_KEY_PATH=/opt/cpa-manager-plus/data/data.key"
-Environment="CPA_MANAGER_PLUS_RUN_DIR=/opt/cpa-manager-plus/run"
-Environment="CPA_MANAGER_PLUS_LOG_DIR=/opt/cpa-manager-plus/logs"
-Environment="CPAMP_RUNTIME_TOKEN_FILE=/opt/cpa-manager-plus/run/runtime-token"
-Environment="CPAMP_CPA_EXECUTABLE=/opt/cpa-manager-plus/bin/cli-proxy-api"
+Environment="USAGE_DATA_DIR=/opt/cpamp/data"
+Environment="USAGE_DB_PATH=/opt/cpamp/data/usage.sqlite"
+Environment="CPAMP_RUN_DIR=/opt/cpamp/run"
+Environment="CPAMP_LOG_DIR=/opt/cpamp/logs"
+Environment="CPAMP_RUNTIME_TOKEN_FILE=/opt/cpamp/run/runtime-token"
+Environment="CPAMP_CPA_EXECUTABLE=/opt/cpamp/bin/cli-proxy-api"
 Environment="CPAMP_RUNTIME_ADDR=127.0.0.1:18318"
 Environment="CPAMP_MANAGER_ADDR=127.0.0.1:18319"
 Environment="CPAMP_INGRESS_CONTROL_ADDR=127.0.0.1:18320"
@@ -23,13 +22,13 @@ Environment="CPAMP_RUNTIME_CPA_ADDR=127.0.0.1:8317"
 Environment="CPAMP_RUNTIME_CPA_LISTEN_LOOPBACK=1"
 Environment="CPAMP_DRAIN_TIMEOUT=90s"
 # The launcher stays root so the Runtime Supervisor can drop only CPA. The
-# dedicated CPA identity defaults to cpamp-cpa (10001:10001); cpa-manager-plusctl
+# dedicated CPA identity defaults to cpamp-cpa (10001:10001); cpampctl
 # install rewrites these values with the created user's real UID/GID.
 Environment="CPAMP_RUNTIME_CPA_UID=10001"
 Environment="CPAMP_RUNTIME_CPA_GID=10001"
 Environment="CPAMP_SERVICE_STOP_TIMEOUT_SEC=150"
-EnvironmentFile=-/opt/cpa-manager-plus/cpa-manager-plus.env
-ExecStart=/opt/cpa-manager-plus/bin/cpa-manager-plus-launcher
+EnvironmentFile=-/opt/cpamp/cpamp.env
+ExecStart=/opt/cpamp/bin/cpamp-native-launcher
 KillMode=mixed
 KillSignal=SIGTERM
 TimeoutStopSec=150
@@ -41,7 +40,7 @@ UMask=0077
 # only to drop CPA and to own private state, never to escape their install
 # directories. SIGHUP is intentionally not a reload signal.
 ProtectSystem=strict
-ReadWritePaths=/opt/cpa-manager-plus/data /opt/cpa-manager-plus/run /opt/cpa-manager-plus/logs
+ReadWritePaths=/opt/cpamp/data /opt/cpamp/run /opt/cpamp/logs
 ProtectHome=true
 PrivateDevices=true
 PrivateTmp=true

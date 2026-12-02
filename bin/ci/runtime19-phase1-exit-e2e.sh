@@ -37,15 +37,15 @@ cleanup() {
   set +e
   docker rm -f "${initializer_name}" >/dev/null 2>&1 || true
   if [ -n "${paused_manager_pid}" ]; then
-    "${compose[@]}" exec -T cpa-manager-plus sh -ec 'kill -CONT "$1"' sh "${paused_manager_pid}" >/dev/null 2>&1 || true
+    "${compose[@]}" exec -T cpamp sh -ec 'kill -CONT "$1"' sh "${paused_manager_pid}" >/dev/null 2>&1 || true
   fi
-  "${compose[@]}" exec -T cpa-manager-plus sh -ec '
+  "${compose[@]}" exec -T cpamp sh -ec '
     if [ -e "$1" ] && [ ! -e /usr/local/bin/cli-proxy-api ]; then
       mv "$1" /usr/local/bin/cli-proxy-api
     fi
   ' sh "${bundled_hold_path}" >/dev/null 2>&1 || true
   if [ "${stage_restore_moved}" = "true" ]; then
-    "${compose[@]}" exec -T cpa-manager-plus sh -ec '
+    "${compose[@]}" exec -T cpamp sh -ec '
       rt_root="/data/runtime"
       [ ! -d /data/runtime ] && [ -d /runtime ] && rt_root="/runtime"
       stage_bin="${rt_root}/supervisor/artifacts/cpa/8.0.55/cli-proxy-api"
@@ -137,11 +137,11 @@ container_id() {
 }
 
 runtime_root() {
-  "${compose[@]}" exec -T cpa-manager-plus sh -ec 'if [ -d /data/runtime ]; then printf /data/runtime; else printf /runtime; fi'
+  "${compose[@]}" exec -T cpamp sh -ec 'if [ -d /data/runtime ]; then printf /data/runtime; else printf /runtime; fi'
 }
 
 runtime_token_file() {
-  "${compose[@]}" exec -T cpa-manager-plus sh -ec '
+  "${compose[@]}" exec -T cpamp sh -ec '
     for c in /data/runtime-secret/token /run/cpamp/runtime-secret/token /data/.cpamp-runtime-secret/token /data/runtime/supervisor/token; do
       if [ -e "$c" ]; then printf "%s" "$c"; exit 0; fi
     done
@@ -151,14 +151,14 @@ runtime_token_file() {
 
 service_pid() {
   local binary="$1"
-  "${compose[@]}" exec -T cpa-manager-plus sh -ec '
+  "${compose[@]}" exec -T cpamp sh -ec '
     pidof "$1" | awk "{print \$1}"
   ' sh "${binary}"
 }
 
 runtime_get_from_manager() {
   local request_path="$1"
-  "${compose[@]}" exec -T --user 10002:10002 cpa-manager-plus sh -ec '
+  "${compose[@]}" exec -T --user 10002:10002 cpamp sh -ec '
     for c in /data/runtime-secret/token /run/cpamp/runtime-secret/token /data/.cpamp-runtime-secret/token /data/runtime/supervisor/token; do
       if [ -e "$c" ]; then token_file="$c"; break; fi
     done
@@ -172,7 +172,7 @@ runtime_get_from_manager() {
 
 runtime_get_local() {
   local request_path="$1"
-  "${compose[@]}" exec -T cpa-manager-plus sh -ec '
+  "${compose[@]}" exec -T cpamp sh -ec '
     for c in /data/runtime-secret/token /run/cpamp/runtime-secret/token /data/.cpamp-runtime-secret/token /data/runtime/supervisor/token; do
       if [ -e "$c" ]; then token_file="$c"; break; fi
     done
@@ -196,7 +196,7 @@ runtime_get() {
 
 runtime_activate() {
   local payload="$1"
-  "${compose[@]}" exec -T cpa-manager-plus sh -ec '
+  "${compose[@]}" exec -T cpamp sh -ec '
     for c in /data/runtime-secret/token /run/cpamp/runtime-secret/token /data/.cpamp-runtime-secret/token /data/runtime/supervisor/token; do
       if [ -e "$c" ]; then token_file="$c"; break; fi
     done
@@ -246,7 +246,7 @@ wait_runtime_observation() {
 }
 
 runtime_cpa_pid() {
-  "${compose[@]}" exec -T cpa-manager-plus sh -ec '
+  "${compose[@]}" exec -T cpamp sh -ec '
     for process_dir in /proc/[0-9]*; do
       if [ -r "${process_dir}/comm" ] && [ "$(cat "${process_dir}/comm")" = "cli-proxy-api" ]; then
         printf "%s" "${process_dir#/proc/}"
@@ -259,7 +259,7 @@ runtime_cpa_pid() {
 
 assert_cpa_pid_alive() {
   local expected_pid="$1"
-  "${compose[@]}" exec -T cpa-manager-plus sh -ec '
+  "${compose[@]}" exec -T cpamp sh -ec '
     test -r "/proc/${1}/comm"
     test "$(cat "/proc/${1}/comm")" = "cli-proxy-api"
   ' sh "${expected_pid}"
@@ -274,11 +274,11 @@ assert_no_cpa() {
 assert_cpa_identity() {
   local pid="$1"
   local actual_uid actual_gid actual_groups expected_uid expected_gid
-  actual_uid="$("${compose[@]}" exec -T cpa-manager-plus awk '$1 == "Uid:" { print $2; exit }' "/proc/${pid}/status")"
-  actual_gid="$("${compose[@]}" exec -T cpa-manager-plus awk '$1 == "Gid:" { print $2; exit }' "/proc/${pid}/status")"
-  actual_groups="$("${compose[@]}" exec -T cpa-manager-plus awk '$1 == "Groups:" { $1 = ""; sub(/^ +/, ""); print; exit }' "/proc/${pid}/status")"
-  expected_uid="$("${compose[@]}" exec -T cpa-manager-plus sh -ec 'printf %s "${CPAMP_RUNTIME_CPA_UID:-10001}"')"
-  expected_gid="$("${compose[@]}" exec -T cpa-manager-plus sh -ec 'printf %s "${CPAMP_RUNTIME_CPA_GID:-10001}"')"
+  actual_uid="$("${compose[@]}" exec -T cpamp awk '$1 == "Uid:" { print $2; exit }' "/proc/${pid}/status")"
+  actual_gid="$("${compose[@]}" exec -T cpamp awk '$1 == "Gid:" { print $2; exit }' "/proc/${pid}/status")"
+  actual_groups="$("${compose[@]}" exec -T cpamp awk '$1 == "Groups:" { $1 = ""; sub(/^ +/, ""); print; exit }' "/proc/${pid}/status")"
+  expected_uid="$("${compose[@]}" exec -T cpamp sh -ec 'printf %s "${CPAMP_RUNTIME_CPA_UID:-10001}"')"
+  expected_gid="$("${compose[@]}" exec -T cpamp sh -ec 'printf %s "${CPAMP_RUNTIME_CPA_GID:-10001}"')"
   assert_equal "${actual_uid}" "${expected_uid}" "CPA PID ${pid} UID"
   assert_equal "${actual_gid}" "${expected_gid}" "CPA PID ${pid} GID"
   assert_equal "${actual_groups}" "${expected_gid}" "CPA PID ${pid} supplementary groups"
@@ -288,9 +288,9 @@ assert_cpa_identity() {
 assert_gateway_writable() {
   local pid="$1"
   local uid gid
-  uid="$("${compose[@]}" exec -T cpa-manager-plus awk '$1 == "Uid:" { print $2; exit }' "/proc/${pid}/status")"
-  gid="$("${compose[@]}" exec -T cpa-manager-plus awk '$1 == "Gid:" { print $2; exit }' "/proc/${pid}/status")"
-  "${compose[@]}" exec -T --user "${uid}:${gid}" cpa-manager-plus sh -ec '
+  uid="$("${compose[@]}" exec -T cpamp awk '$1 == "Uid:" { print $2; exit }' "/proc/${pid}/status")"
+  gid="$("${compose[@]}" exec -T cpamp awk '$1 == "Gid:" { print $2; exit }' "/proc/${pid}/status")"
+  "${compose[@]}" exec -T --user "${uid}:${gid}" cpamp sh -ec '
     rt_root="/data/runtime"
     [ ! -d /data/runtime ] && [ -d /runtime ] && rt_root="/runtime"
     test -r "${rt_root}/gateway/config.yaml"
@@ -305,29 +305,29 @@ assert_gateway_writable() {
 assert_secret_and_private_state_denied() {
   local pid="$1"
   local uid gid rt_root token_file env_dump
-  uid="$("${compose[@]}" exec -T cpa-manager-plus awk '$1 == "Uid:" { print $2; exit }' "/proc/${pid}/status")"
-  gid="$("${compose[@]}" exec -T cpa-manager-plus awk '$1 == "Gid:" { print $2; exit }' "/proc/${pid}/status")"
+  uid="$("${compose[@]}" exec -T cpamp awk '$1 == "Uid:" { print $2; exit }' "/proc/${pid}/status")"
+  gid="$("${compose[@]}" exec -T cpamp awk '$1 == "Gid:" { print $2; exit }' "/proc/${pid}/status")"
   rt_root="$(runtime_root)"
   token_file="$(runtime_token_file)"
-  if "${compose[@]}" exec -T --user "${uid}:${gid}" cpa-manager-plus cat "${token_file}" >/dev/null 2>&1; then
+  if "${compose[@]}" exec -T --user "${uid}:${gid}" cpamp cat "${token_file}" >/dev/null 2>&1; then
     fail "CPA identity can read the Runtime transport secret"
   fi
-  if "${compose[@]}" exec -T --user "${uid}:${gid}" cpa-manager-plus ls "${rt_root}/supervisor" >/dev/null 2>&1; then
+  if "${compose[@]}" exec -T --user "${uid}:${gid}" cpamp ls "${rt_root}/supervisor" >/dev/null 2>&1; then
     fail "CPA identity can enumerate Supervisor private state"
   fi
-  if "${compose[@]}" exec -T --user "${uid}:${gid}" cpa-manager-plus cat "${rt_root}/supervisor/operations.sqlite" >/dev/null 2>&1; then
+  if "${compose[@]}" exec -T --user "${uid}:${gid}" cpamp cat "${rt_root}/supervisor/operations.sqlite" >/dev/null 2>&1; then
     fail "CPA identity can read the Supervisor journal"
   fi
-  if "${compose[@]}" exec -T --user "${uid}:${gid}" cpa-manager-plus cat "${rt_root}/supervisor/active/cpa/selection.json" >/dev/null 2>&1; then
+  if "${compose[@]}" exec -T --user "${uid}:${gid}" cpamp cat "${rt_root}/supervisor/active/cpa/selection.json" >/dev/null 2>&1; then
     fail "CPA identity can read active selection"
   fi
-  if "${compose[@]}" exec -T --user "${uid}:${gid}" cpa-manager-plus cat "${rt_root}/supervisor/artifacts/cpa/.runtime19-private/marker" >/dev/null 2>&1; then
+  if "${compose[@]}" exec -T --user "${uid}:${gid}" cpamp cat "${rt_root}/supervisor/artifacts/cpa/.runtime19-private/marker" >/dev/null 2>&1; then
     fail "CPA identity can read unrelated Supervisor artifact state"
   fi
-  if "${compose[@]}" exec -T --user "${uid}:${gid}" cpa-manager-plus sh -ec "printf x >>'${rt_root}/supervisor/operations.sqlite'" >/dev/null 2>&1; then
+  if "${compose[@]}" exec -T --user "${uid}:${gid}" cpamp sh -ec "printf x >>'${rt_root}/supervisor/operations.sqlite'" >/dev/null 2>&1; then
     fail "CPA identity can mutate Supervisor private state"
   fi
-  env_dump="$("${compose[@]}" exec -T --user "${uid}:${gid}" cpa-manager-plus sh -ec 'tr "\000" "\n" </proc/"$1"/environ' sh "${pid}")"
+  env_dump="$("${compose[@]}" exec -T --user "${uid}:${gid}" cpamp sh -ec 'tr "\000" "\n" </proc/"$1"/environ' sh "${pid}")"
   if printf '%s\n' "${env_dump}" | grep -Eq '^(CPAMP_RUNTIME_|CPAMP_CPA_EXECUTABLE=|CPAMP_CPA_ARTIFACT_MANIFEST=)'; then
     fail "CPA environment contains Supervisor-private Runtime configuration"
   fi
@@ -338,18 +338,18 @@ assert_mount_isolation() {
   rt_root="$(runtime_root)"
   token_file="$(runtime_token_file)"
   token_dir="${token_file%/*}"
-  "${compose[@]}" exec -T --user 10002:10002 cpa-manager-plus sh -ec '
+  "${compose[@]}" exec -T --user 10002:10002 cpamp sh -ec '
     test -d /data
     test ! -w "$1/supervisor"
     test -r "$2"
     ! touch "$3/.runtime19-write-probe"
   ' sh "${rt_root}" "${token_file}" "${token_dir}" >/dev/null 2>&1 || fail "Manager data, Runtime, or read-only token boundary changed"
-  "${compose[@]}" exec -T --user 10003:10003 cpa-manager-plus sh -ec '
+  "${compose[@]}" exec -T --user 10003:10003 cpamp sh -ec '
     ! ls /data >/dev/null 2>&1
     ! test -r "$2"
     ! ls "$1/supervisor" >/dev/null 2>&1
   ' sh "${rt_root}" "${token_file}" || fail "Ingress gained Manager, Runtime, or token storage"
-  "${compose[@]}" exec -T cpa-manager-plus sh -ec '
+  "${compose[@]}" exec -T cpamp sh -ec '
     test "$(awk '\''$1 == "Uid:" { print $2; exit }'\'' /proc/1/status)" = 0
     test -r "$2"
     test -w "$1/supervisor"
@@ -360,15 +360,15 @@ assert_execution_corridor() {
   local pid="$1"
   local version="$2"
   local uid gid rt_root executable
-  uid="$("${compose[@]}" exec -T cpa-manager-plus awk '$1 == "Uid:" { print $2; exit }' "/proc/${pid}/status")"
-  gid="$("${compose[@]}" exec -T cpa-manager-plus awk '$1 == "Gid:" { print $2; exit }' "/proc/${pid}/status")"
+  uid="$("${compose[@]}" exec -T cpamp awk '$1 == "Uid:" { print $2; exit }' "/proc/${pid}/status")"
+  gid="$("${compose[@]}" exec -T cpamp awk '$1 == "Gid:" { print $2; exit }' "/proc/${pid}/status")"
   rt_root="$(runtime_root)"
   executable="${rt_root}/supervisor/artifacts/cpa/${version}/cli-proxy-api"
-  "${compose[@]}" exec -T --user "${uid}:${gid}" cpa-manager-plus test -r "${executable}" ||
+  "${compose[@]}" exec -T --user "${uid}:${gid}" cpamp test -r "${executable}" ||
     fail "CPA cannot read finalized ${version} executable"
-  "${compose[@]}" exec -T --user "${uid}:${gid}" cpa-manager-plus test -x "${executable}" ||
+  "${compose[@]}" exec -T --user "${uid}:${gid}" cpamp test -x "${executable}" ||
     fail "CPA cannot execute finalized ${version} executable"
-  if "${compose[@]}" exec -T --user "${uid}:${gid}" cpa-manager-plus ls "${rt_root}/supervisor/artifacts/cpa" >/dev/null 2>&1; then
+  if "${compose[@]}" exec -T --user "${uid}:${gid}" cpamp ls "${rt_root}/supervisor/artifacts/cpa" >/dev/null 2>&1; then
     fail "artifact execution corridor permits store enumeration"
   fi
 }
@@ -392,7 +392,7 @@ post_runtime_json() {
 resolve_public_origin() {
   local bound_port="${public_port##*:}"
   if [ "${bound_port}" = "0" ]; then
-    bound_port="$("${compose[@]}" port cpa-manager-plus 18317)"
+    bound_port="$("${compose[@]}" port cpamp 18317)"
     bound_port="${bound_port##*:}"
   fi
   public_origin="http://127.0.0.1:${bound_port}"
@@ -401,9 +401,9 @@ resolve_public_origin() {
 cpa_exe_path() {
   local pid="$1"
   local uid gid
-  uid="$("${compose[@]}" exec -T cpa-manager-plus awk '$1 == "Uid:" { print $2; exit }' "/proc/${pid}/status")"
-  gid="$("${compose[@]}" exec -T cpa-manager-plus awk '$1 == "Gid:" { print $2; exit }' "/proc/${pid}/status")"
-  "${compose[@]}" exec -T --user "${uid}:${gid}" cpa-manager-plus readlink "/proc/${pid}/exe"
+  uid="$("${compose[@]}" exec -T cpamp awk '$1 == "Uid:" { print $2; exit }' "/proc/${pid}/status")"
+  gid="$("${compose[@]}" exec -T cpamp awk '$1 == "Gid:" { print $2; exit }' "/proc/${pid}/status")"
+  "${compose[@]}" exec -T --user "${uid}:${gid}" cpamp readlink "/proc/${pid}/exe"
 }
 
 wait_offline_new_generation() {
@@ -432,7 +432,7 @@ wait_offline_new_generation() {
 seed_negative_fault_stage() {
   local version="$1"
   local source="$2"
-  "${compose[@]}" exec -T cpa-manager-plus sh -ec '
+  "${compose[@]}" exec -T cpamp sh -ec '
     version="$1"
     source="$2"
     rt_root="/data/runtime"
@@ -458,7 +458,7 @@ assert_selection() {
   local expected_version="$1"
   local expected_artifact="$2"
   local selected
-  selected="$("${compose[@]}" exec -T cpa-manager-plus cat "$(runtime_root)/supervisor/active/cpa/selection.json")"
+  selected="$("${compose[@]}" exec -T cpamp cat "$(runtime_root)/supervisor/active/cpa/selection.json")"
   assert_equal "$(printf '%s' "${selected}" | json_field schemaVersion)" 1 "selection schema"
   assert_equal "$(printf '%s' "${selected}" | json_field engine)" cpa "selection engine"
   assert_equal "$(printf '%s' "${selected}" | json_field version)" "${expected_version}" "selection version"
@@ -496,7 +496,7 @@ public_gateway_signature() {
 }
 
 private_gateway_signature() {
-  "${compose[@]}" exec -T cpa-manager-plus sh -ec '
+  "${compose[@]}" exec -T cpamp sh -ec '
     body="$(mktemp)"
     headers="$(mktemp)"
     cleanup_probe() { rm -f "${body}" "${headers}"; }
@@ -561,11 +561,11 @@ copy_sqlite_snapshot() (
 )
 
 snapshot_runtime_journal() {
-  copy_sqlite_snapshot cpa-manager-plus "$(runtime_root)/supervisor/operations.sqlite" "$1"
+  copy_sqlite_snapshot cpamp "$(runtime_root)/supervisor/operations.sqlite" "$1"
 }
 
 snapshot_manager_database() {
-  copy_sqlite_snapshot cpa-manager-plus /data/usage.sqlite "$1"
+  copy_sqlite_snapshot cpamp /data/usage.sqlite "$1"
 }
 
 journal_count() {
@@ -661,11 +661,11 @@ PY
 }
 
 runtime_secret_digest() {
-  "${compose[@]}" exec -T cpa-manager-plus sha256sum "$(runtime_token_file)" | awk '{print $1}'
+  "${compose[@]}" exec -T cpamp sha256sum "$(runtime_token_file)" | awk '{print $1}'
 }
 
 gateway_config_digest() {
-  "${compose[@]}" exec -T cpa-manager-plus sha256sum "$(runtime_root)/gateway/config.yaml" | awk '{print $1}'
+  "${compose[@]}" exec -T cpamp sha256sum "$(runtime_root)/gateway/config.yaml" | awk '{print $1}'
 }
 
 cd "${repo_root}"
@@ -697,9 +697,9 @@ assert_equal "${attempts_a}" 3 "baseline recovery budget"
 assert_equal "$(printf '%s' "${status_a}" | json_field activeGatewayArtifact.version)" "8.0.55" "baseline trusted artifact version"
 assert_equal "$(printf '%s' "${status_a}" | json_field cpaObservedVersion)" "8.0.55" "baseline observed CPA version"
 [[ "${artifact_a}" =~ ^sha256:[0-9a-f]{64}$ ]] || fail "bundled A artifact is not canonical: ${artifact_a}"
-bundled_artifact="sha256:$("${compose[@]}" exec -T cpa-manager-plus sha256sum /usr/local/bin/cli-proxy-api | awk '{print $1}')"
+bundled_artifact="sha256:$("${compose[@]}" exec -T cpamp sha256sum /usr/local/bin/cli-proxy-api | awk '{print $1}')"
 assert_equal "${artifact_a}" "${bundled_artifact}" "baseline bundled A exact artifact"
-manifest_json="$("${compose[@]}" exec -T cpa-manager-plus cat /usr/local/share/cpamp/runtime/cpa-artifact.json)"
+manifest_json="$("${compose[@]}" exec -T cpamp cat /usr/local/share/cpamp/runtime/cpa-artifact.json)"
 assert_equal "$(printf '%s' "${manifest_json}" | json_field version)" "8.0.55" "pinned CPA manifest version"
 assert_equal "$(printf '%s' "${manifest_json}" | json_field artifactId)" "${artifact_a}" "pinned CPA manifest artifactId"
 pid_a="$(runtime_cpa_pid)"
@@ -708,7 +708,7 @@ assert_cpa_identity "${pid_a}"
 assert_equal "$(cpa_exe_path "${pid_a}")" "/usr/local/bin/cli-proxy-api" "baseline CPA executable path"
 
 rt_root="$(runtime_root)"
-"${compose[@]}" exec -T cpa-manager-plus sh -ec '
+"${compose[@]}" exec -T cpamp sh -ec '
   test -f "$1/.cpamp-v8-bootstrap"
   test "$(stat -c %u:%g:%a "$1/.cpamp-v8-bootstrap")" = "0:0:444"
   grep -q "^config-version: 8$" "$1/gateway/config.yaml"
@@ -737,9 +737,9 @@ assert_equal "$(journal_count "${journal_a}" activate_update - - - -)" 0 "fresh 
 assert_manager_starts_are_reconcile_operations "${journal_a}"
 
 scenario 'B — Manager down / real Gateway data-plane independence'
-paused_manager_pid="$(service_pid cpa-manager-plus)"
-"${compose[@]}" exec -T cpa-manager-plus sh -ec 'kill -STOP "$1"' sh "${paused_manager_pid}"
-assert_equal "$("${compose[@]}" exec -T cpa-manager-plus awk '$1 == "State:" { print $2; exit }' "/proc/${paused_manager_pid}/status")" T "Manager stopped state"
+paused_manager_pid="$(service_pid cpamp)"
+"${compose[@]}" exec -T cpamp sh -ec 'kill -STOP "$1"' sh "${paused_manager_pid}"
+assert_equal "$("${compose[@]}" exec -T cpamp awk '$1 == "State:" { print $2; exit }' "/proc/${paused_manager_pid}/status")" T "Manager stopped state"
 private_gateway_down="$(private_gateway_signature)"
 public_gateway_down="$(wait_public_gateway_signature "${private_gateway_a}" 30)"
 assert_equal "${private_gateway_down}" "${private_gateway_a}" "private CPA route while Manager is down"
@@ -754,7 +754,7 @@ assert_equal "$(journal_count "${journal_manager_down}" auto_recovery - - - -)" 
 assert_equal "$(journal_count "${journal_manager_down}" stop - - - -)" 0 "Manager-down Stop count"
 assert_equal "$(journal_count "${journal_manager_down}" restart - - - -)" 0 "Manager-down Restart count"
 
-"${compose[@]}" exec -T cpa-manager-plus sh -ec 'kill -CONT "$1"' sh "${paused_manager_pid}"
+"${compose[@]}" exec -T cpamp sh -ec 'kill -CONT "$1"' sh "${paused_manager_pid}"
 paused_manager_pid=""
 wait_public_health 90
 wait_runtime_observation ready armed "${artifact_a}" manager 60 >/dev/null
@@ -778,7 +778,7 @@ scenario 'C — publish and select finalized 8.0.55 stage via real artifact uplo
 # 8.0.55 + selection.json via PUT /v1/runtime/artifact/upload, verify finalized
 # stage execution overrides the restored bundled binary, and verify same-pin
 # activate-update returns 409 operation_state_conflict.
-cid_c="$(container_id cpa-manager-plus)"
+cid_c="$(container_id cpamp)"
 missing_stage_c="$(
   printf '{"operationId":"runtime19-missing-stage","expectedRuntimeIdentity":"embedded-default","expectedRuntimeGeneration":%s,"expectedActiveArtifactId":"%s","targetVersion":"8.0.55"}' \
     "${generation_a}" "${artifact_a}" |
@@ -788,8 +788,8 @@ assert_equal "$(printf '%s' "${missing_stage_c}" | json_field status)" 409 "pre-
 assert_equal "$(printf '%s' "${missing_stage_c}" | json_field body.error.code)" target_stage_unavailable "pre-stage activate-update error code"
 assert_equal "$(runtime_cpa_pid)" "${pid_a}" "pre-stage 409 preserved bundled child A"
 
-paused_manager_pid="$(service_pid cpa-manager-plus)"
-"${compose[@]}" exec -T cpa-manager-plus sh -ec '
+paused_manager_pid="$(service_pid cpamp)"
+"${compose[@]}" exec -T cpamp sh -ec '
   kill -STOP "$1"
   test -x /usr/local/bin/cli-proxy-api
   test ! -e "$2"
@@ -803,7 +803,7 @@ assert_not_equal "${generation_stage}" "${generation_a}" "artifact acquisition g
 uploaded_artifact_c="$(python3 "${repo_root}/bin/ci/runtime-v8-upload-stage.py" upload-pinned \
   "${cid_c}" "${bundled_hold_path}" "${rt_root}")"
 assert_equal "${uploaded_artifact_c}" "${artifact_a}" "uploaded finalized 8.0.55 artifact digest"
-"${compose[@]}" exec -T cpa-manager-plus sh -ec '
+"${compose[@]}" exec -T cpamp sh -ec '
   mv "$1" /usr/local/bin/cli-proxy-api
   test -x /usr/local/bin/cli-proxy-api
   kill -CONT "$2"
@@ -839,9 +839,9 @@ assert_equal "$(journal_count "${journal_b}" start "${generation_stage}" 'runtim
 assert_equal "$(journal_count "${journal_b}" activate_update - - - -)" 0 "409 pre-admission guards leave no journal entries"
 
 scenario 'D — Runtime recreate / selected 8.0.55 persistence'
-paused_manager_pid="$(service_pid cpa-manager-plus)"
-"${compose[@]}" exec -T cpa-manager-plus sh -ec 'kill -STOP "$1"' sh "${paused_manager_pid}"
-"${compose[@]}" exec -T cpa-manager-plus sh -ec 'kill -TERM $(pidof cpamp-runtime-supervisor)'
+paused_manager_pid="$(service_pid cpamp)"
+"${compose[@]}" exec -T cpamp sh -ec 'kill -STOP "$1"' sh "${paused_manager_pid}"
+"${compose[@]}" exec -T cpamp sh -ec 'kill -TERM $(pidof cpamp-runtime-supervisor)'
 sleep 1
 status_b_inactive="$(wait_runtime_observation offline inactive "${artifact_a}" local 60)"
 generation_b="$(printf '%s' "${status_b_inactive}" | json_uint_field runtimeGeneration)"
@@ -851,7 +851,7 @@ assert_equal "$(gateway_config_digest)" "${config_digest_a}" "Runtime recreate G
 assert_equal "$(runtime_secret_digest)" "${secret_digest_a}" "Runtime recreate secret digest"
 journal_before_b_reconcile="$(snapshot_runtime_journal scenario-d-before-reconcile)"
 assert_equal "$(journal_count "${journal_before_b_reconcile}" start "${generation_b}" 'runtime-reconcile/v2:' - -)" 0 "new generation pre-reconcile Start count"
-"${compose[@]}" exec -T cpa-manager-plus sh -ec 'kill -CONT "$1"' sh "${paused_manager_pid}"
+"${compose[@]}" exec -T cpamp sh -ec 'kill -CONT "$1"' sh "${paused_manager_pid}"
 paused_manager_pid=""
 status_b_recreated="$(wait_runtime_observation ready armed "${artifact_a}" local 120)"
 assert_equal "$(printf '%s' "${status_b_recreated}" | json_uint_field runtimeGeneration)" "${generation_b}" "recreated selected 8.0.55 generation"
@@ -872,7 +872,7 @@ assert_equal "${updated_at_b}" "${updated_at_a}" "Runtime recreate desired times
 
 scenario 'E — automatic recovery of selected 8.0.55'
 pid_b_before_recovery="$(runtime_cpa_pid)"
-"${compose[@]}" exec -T cpa-manager-plus sh -ec 'kill -KILL "$1"' sh "${pid_b_before_recovery}"
+"${compose[@]}" exec -T cpamp sh -ec 'kill -KILL "$1"' sh "${pid_b_before_recovery}"
 status_b_recovered="$(wait_runtime_observation ready armed "${artifact_a}" local 120)"
 assert_equal "$(printf '%s' "${status_b_recovered}" | json_uint_field runtimeGeneration)" "${generation_b}" "selected 8.0.55 recovery RuntimeGeneration"
 assert_equal "$(printf '%s' "${status_b_recovered}" | json_field recovery.attemptsRemaining)" 2 "selected 8.0.55 recovery remaining budget"
@@ -895,7 +895,7 @@ case "${failure_code_c}" in
   activation_start_failed|activation_readiness_failed) ;;
   *) fail "candidate C failure code is ${failure_code_c}" ;;
 esac
-"${compose[@]}" exec -T cpa-manager-plus sh -ec 'chmod 700 "$1" && rm -rf "$1"' sh "${rt_root}/supervisor/artifacts/cpa/7.3.5"
+"${compose[@]}" exec -T cpamp sh -ec 'chmod 700 "$1" && rm -rf "$1"' sh "${rt_root}/supervisor/artifacts/cpa/7.3.5"
 status_after_c="$(wait_runtime_observation ready armed "${artifact_a}" local 120)"
 assert_equal "$(printf '%s' "${status_after_c}" | json_uint_field runtimeGeneration)" "${generation_b}" "C rollback RuntimeGeneration"
 assert_equal "$(printf '%s' "${status_after_c}" | json_field recovery.attemptsRemaining)" 3 "rollback 8.0.55 recovery budget"
@@ -912,7 +912,7 @@ assert_equal "$(journal_count "${journal_after_c}" activate_update "${generation
 scenario 'G — selected 8.0.55 recovery exhaustion / manual-intervention fence'
 selected_b="${rt_root}/supervisor/artifacts/cpa/8.0.55/cli-proxy-api"
 selected_b_restore="${rt_root}/supervisor/artifacts/cpa/8.0.55/cli-proxy-api.runtime19-restore"
-"${compose[@]}" exec -T cpa-manager-plus sh -ec '
+"${compose[@]}" exec -T cpamp sh -ec '
   test -x "$1"
   test ! -e "$2"
   test -x /usr/local/bin/cli-proxy-api
@@ -923,7 +923,7 @@ selected_b_restore="${rt_root}/supervisor/artifacts/cpa/8.0.55/cli-proxy-api.run
 stage_restore_moved="true"
 assert_cpa_pid_alive "${pid_after_c}"
 wait_public_gateway_signature "${private_gateway_after_c}" 30 >/dev/null
-"${compose[@]}" exec -T cpa-manager-plus sh -ec 'kill -KILL "$1"' sh "${pid_after_c}"
+"${compose[@]}" exec -T cpamp sh -ec 'kill -KILL "$1"' sh "${pid_after_c}"
 status_manual="$(wait_runtime_observation offline manual_intervention - local 120)"
 assert_equal "$(printf '%s' "${status_manual}" | json_uint_field runtimeGeneration)" "${generation_b}" "manual-intervention generation"
 assert_equal "$(printf '%s' "${status_manual}" | json_field recovery.attemptsRemaining)" 0 "manual-intervention recovery budget"
@@ -946,7 +946,7 @@ assert_equal "${desired_manual}" running "manual-intervention desired lifecycle"
 assert_equal "${revision_manual}" "${revision_a}" "manual-intervention desired revision"
 assert_equal "${updated_at_manual}" "${updated_at_a}" "manual-intervention desired timestamp"
 
-"${compose[@]}" exec -T cpa-manager-plus sh -ec '
+"${compose[@]}" exec -T cpamp sh -ec '
   test ! -e "$1"
   test -e "$2"
   chmod 710 "$(dirname "$1")"
@@ -962,9 +962,9 @@ assert_no_cpa
 journal_manual_repaired="$(snapshot_runtime_journal scenario-g-repaired-journal)"
 assert_equal "$(journal_count "${journal_manual_repaired}" - - - - -)" "${manual_operation_count}" "repair-only journal size"
 
-paused_manager_pid="$(service_pid cpa-manager-plus)"
-"${compose[@]}" exec -T cpa-manager-plus sh -ec 'kill -STOP "$1"' sh "${paused_manager_pid}"
-"${compose[@]}" exec -T cpa-manager-plus sh -ec 'kill -TERM $(pidof cpamp-runtime-supervisor)'
+paused_manager_pid="$(service_pid cpamp)"
+"${compose[@]}" exec -T cpamp sh -ec 'kill -STOP "$1"' sh "${paused_manager_pid}"
+"${compose[@]}" exec -T cpamp sh -ec 'kill -TERM $(pidof cpamp-runtime-supervisor)'
 sleep 1
 status_new_generation_inactive="$(wait_runtime_observation offline inactive "${artifact_a}" local 60)"
 generation_repaired="$(printf '%s' "${status_new_generation_inactive}" | json_uint_field runtimeGeneration)"
@@ -972,7 +972,7 @@ assert_not_equal "${generation_repaired}" "${generation_b}" "manual repair new R
 assert_selection 8.0.55 "${artifact_a}"
 journal_before_repaired_start="$(snapshot_runtime_journal scenario-g-before-repaired-start)"
 assert_equal "$(journal_count "${journal_before_repaired_start}" start "${generation_repaired}" 'runtime-reconcile/v2:' - -)" 0 "repaired generation pre-reconcile Start count"
-"${compose[@]}" exec -T cpa-manager-plus sh -ec 'kill -CONT "$1"' sh "${paused_manager_pid}"
+"${compose[@]}" exec -T cpamp sh -ec 'kill -CONT "$1"' sh "${paused_manager_pid}"
 paused_manager_pid=""
 status_repaired="$(wait_runtime_observation ready armed "${artifact_a}" local 120)"
 assert_equal "$(printf '%s' "${status_repaired}" | json_uint_field runtimeGeneration)" "${generation_repaired}" "repaired 8.0.55 ready generation"

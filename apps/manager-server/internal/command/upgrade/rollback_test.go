@@ -486,8 +486,8 @@ func printedCommandArgs(command string) ([]string, error) {
 		return nil, fmt.Errorf("unterminated single quote in %q", command)
 	}
 	flush()
-	if len(fields) < 3 || fields[0] != "cpa-manager-plus" || fields[1] != "upgrade" {
-		return nil, fmt.Errorf("want a `cpa-manager-plus upgrade ...` command, got %q", command)
+	if len(fields) < 3 || fields[0] != "cpamp" || fields[1] != "upgrade" {
+		return nil, fmt.Errorf("want a `cpamp upgrade ...` command, got %q", command)
 	}
 	return fields[2:], nil
 }

@@ -171,12 +171,12 @@ func seedUpdateCheckFixture(t *testing.T, st interface{ SaveUpdateCheck(context.
 	fullDigest := "sha256:" + strings.Repeat("2", 64)
 	info.Distribution.Docker.VersionTag = verTag
 	info.Distribution.Docker.Images = []updatechecksvc.DockerImage{
-		{Role: "slim", Name: "seakee/cpa-manager-plus", Tag: verTag, Digest: slimDigest, Platforms: []string{"linux/amd64"}},
-		{Role: "full", Name: "seakee/cpa-manager-plus", Tag: verTag + "-full", Digest: fullDigest, Platforms: []string{"linux/amd64"}},
-		{Role: "slim", Name: "ghcr.io/seakee/cpa-manager-plus", Tag: verTag, Digest: slimDigest, Platforms: []string{"linux/amd64"}},
-		{Role: "full", Name: "ghcr.io/seakee/cpa-manager-plus", Tag: verTag + "-full", Digest: fullDigest, Platforms: []string{"linux/amd64"}},
+		{Role: "slim", Name: "seakee/cpamp", Tag: verTag, Digest: slimDigest, Platforms: []string{"linux/amd64"}},
+		{Role: "full", Name: "seakee/cpamp", Tag: verTag + "-full", Digest: fullDigest, Platforms: []string{"linux/amd64"}},
+		{Role: "slim", Name: "ghcr.io/cpamp-hq/cpamp", Tag: verTag, Digest: slimDigest, Platforms: []string{"linux/amd64"}},
+		{Role: "full", Name: "ghcr.io/cpamp-hq/cpamp", Tag: verTag + "-full", Digest: fullDigest, Platforms: []string{"linux/amd64"}},
 	}
-	info.Distribution.Native.Assets = []string{"cpa-manager-plus-native-v2_" + targetTag + "_linux_amd64.tar.gz"}
+	info.Distribution.Native.Assets = []string{"cpamp-native-v2_" + targetTag + "_linux_amd64.tar.gz"}
 	info.Distribution.Slot = &updatechecksvc.SlotDistribution{
 		Assets: []updatechecksvc.SlotAsset{
 			{
@@ -517,7 +517,7 @@ func TestUpdateCheckHandlerPreSwitchFenceWithAppContextAndTrialHoldGate(t *testi
 		t.Fatal(err)
 	}
 
-	appCtx := app.FromExisting(cfg, st, nil, time.Now().UnixMilli(), nil, nil, nil, "cpa-manager-plus")
+	appCtx := app.FromExisting(cfg, st, nil, time.Now().UnixMilli(), nil, nil, nil, "cpamp")
 	appCtx.UpdateCheckService.WithLauncherClient(client)
 	h := &Handler{App: appCtx}
 
@@ -753,7 +753,7 @@ func TestUpdateCheckHandlerSlotSwitchClientAttemptIDValidationAndPassthrough(t *
 		t.Fatalf("NewLauncherClient: %v", err)
 	}
 
-	appCtx := app.FromExisting(cfg, st, nil, time.Now().UnixMilli(), nil, nil, nil, "cpa-manager-plus")
+	appCtx := app.FromExisting(cfg, st, nil, time.Now().UnixMilli(), nil, nil, nil, "cpamp")
 	appCtx.UpdateCheckService.WithLauncherClient(launcherClient)
 	h := &Handler{App: appCtx}
 

@@ -153,15 +153,42 @@ describe('update contract', () => {
       rmSync(cwd, { recursive: true, force: true });
     }
   });
+  it('keeps schema-1 notes and upgrade_guide_url strictly on the legacy seakee/CPA-Manager-Plus prefix for installed 1.x updaters', () => {
+    const info = makeInfo('v1.14.11');
+    expect(info.content.notes.zh).toBe(
+      'https://github.com/seakee/CPA-Manager-Plus/blob/v1.14.11/docs/release-notes/v1.14.11-zh.md'
+    );
+    expect(info.content.notes.en).toBe(
+      'https://github.com/seakee/CPA-Manager-Plus/blob/v1.14.11/docs/release-notes/v1.14.11-en.md'
+    );
+    expect(() =>
+      generateReleaseInfo(
+        'v1.14.11',
+        'a'.repeat(40),
+        '<!-- cpamp-update\n' +
+          JSON.stringify({
+            summary: { zh: '更新', en: 'Update' },
+            update: {
+              breaking: false,
+              migration_required: false,
+              minimum_direct_upgrade_version: null,
+              upgrade_guide_url: 'https://github.com/cpamp-hq/cpamp/releases/tag/v1.14.11',
+            },
+            compatibility: { minimum_cpa_version: null },
+          }) +
+          '\n-->'
+      )
+    ).toThrow(/Invalid upgrade guide/);
+  });
 });
 
 const v2Tag = 'v2.0.0-beta.1';
 const v2SourceCommit = '8935bce5ea7ce994185ee97acb8a4fdbd9cdd6cc';
 const v2ComposeContent = [
-  'name: cpa-manager-plus',
+  'name: cpamp',
   'services:',
-  '  cpa-manager-plus:',
-  `    image: seakee/cpa-manager-plus:2.0.0-beta.1-full@sha256:${createHash('sha256').update('full-manifest').digest('hex')}`,
+  '  cpamp:',
+  `    image: seakee/cpamp:2.0.0-beta.1-full@sha256:${createHash('sha256').update('full-manifest').digest('hex')}`,
   '',
 ].join('\n');
 const sha256Of = (value) => `sha256:${createHash('sha256').update(value).digest('hex')}`;
@@ -354,28 +381,28 @@ describe('v2 beta release contract', () => {
     expect(info.distribution.docker.images).toEqual([
       {
         role: 'slim',
-        name: 'seakee/cpa-manager-plus',
+        name: 'seakee/cpamp',
         tag: '2.0.0-beta.1',
         digest: sha256Of('slim-manifest'),
         platforms: ['linux/amd64'],
       },
       {
         role: 'full',
-        name: 'seakee/cpa-manager-plus',
+        name: 'seakee/cpamp',
         tag: '2.0.0-beta.1-full',
         digest: sha256Of('full-manifest'),
         platforms: ['linux/amd64'],
       },
       {
         role: 'slim',
-        name: 'ghcr.io/seakee/cpa-manager-plus',
+        name: 'ghcr.io/cpamp-hq/cpamp',
         tag: '2.0.0-beta.1',
         digest: sha256Of('slim-manifest'),
         platforms: ['linux/amd64'],
       },
       {
         role: 'full',
-        name: 'ghcr.io/seakee/cpa-manager-plus',
+        name: 'ghcr.io/cpamp-hq/cpamp',
         tag: '2.0.0-beta.1-full',
         digest: sha256Of('full-manifest'),
         platforms: ['linux/amd64'],
@@ -400,7 +427,7 @@ describe('v2 beta release contract', () => {
     ).toThrow();
 
     for (const validGuide of [
-      `https://github.com/seakee/CPA-Manager-Plus/releases/tag/${v2Tag}`,
+      `https://github.com/cpamp-hq/cpamp/releases/tag/${v2Tag}`,
       'https://cpamp-docs.seakee.dev/next/operations/update.html',
     ]) {
       expect(assertV2UpgradeGuideUrl(validGuide)).toBe(validGuide);
@@ -411,6 +438,7 @@ describe('v2 beta release contract', () => {
       'https://user:pass@cpamp-docs.seakee.dev/next/operations/update.html',
       'https://cpamp-docs.seakee.dev/next/operations/update.html?x=1',
       'https://cpamp-docs.seakee.dev/next/../operations/update.html',
+      `https://github.com/seakee/CPA-Manager-Plus/releases/tag/${v2Tag}`,
       'https://github.com/other/repo/releases/tag/v2.0.0-beta.1',
       'https://docs.example.com/update.html',
     ]) {
@@ -466,13 +494,13 @@ describe('v2 beta release contract', () => {
     ).toThrow(/1.x native asset/);
     expect(() =>
       assertV2AssetSet(
-        replaceNative(`cpa-manager-plus-native-v2_${v2Tag}_linux_arm64.tar.gz`),
+        replaceNative(`cpamp-native-v2_${v2Tag}_linux_arm64.tar.gz`),
         v2Tag
       )
     ).toThrow(/Unsupported v2 native platform/);
     expect(() =>
       assertV2AssetSet(
-        replaceNative(`cpa-manager-plus-native-v2_${v2Tag}_windows_amd64.zip`),
+        replaceNative(`cpamp-native-v2_${v2Tag}_windows_amd64.zip`),
         v2Tag
       )
     ).toThrow(/Unsupported v2 native platform/);
@@ -528,7 +556,7 @@ describe('v2 beta release contract', () => {
     const info = makeV2Info();
     const diverged = structuredClone(info);
     diverged.distribution.docker.images.find(
-      (image) => image.role === 'slim' && image.name === 'ghcr.io/seakee/cpa-manager-plus'
+      (image) => image.role === 'slim' && image.name === 'ghcr.io/cpamp-hq/cpamp'
     ).digest = sha256Of('other-slim');
     expect(() => validateInfo(diverged, v2Tag, { allowV2Beta: true })).toThrow(
       /registry digest mismatch: slim/
@@ -817,16 +845,18 @@ describe('v2 beta release contract', () => {
     expectValid(valid);
     const ghcr = structuredClone(valid);
     for (const image of Object.values(ghcr.images)) {
-      image.repository = 'ghcr.io/seakee/cpa-manager-plus';
+      image.repository = 'ghcr.io/cpamp-hq/cpamp';
       image.image_ref = `${image.repository}:${image.tag}@${image.manifest_digest}`;
     }
     expectValid(ghcr);
     for (const badRepository of [
-      'untrusted.example/cpa-manager-plus',
-      'seakee/extra/cpa-manager-plus',
-      'docker.io/seakee/cpa-manager-plus',
-      'cpa-manager-plus',
-      'ghcr.io/other/cpa-manager-plus',
+      'untrusted.example/cpamp',
+      'seakee/extra/cpamp',
+      'docker.io/seakee/cpamp',
+      'cpamp',
+      'seakee/cpa-manager-plus',
+      'ghcr.io/seakee/cpa-manager-plus',
+      'ghcr.io/other/cpamp',
       'seakee/cpamp-ingress',
       'seakee/cpamp-runtime',
     ]) {

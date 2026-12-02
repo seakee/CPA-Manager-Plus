@@ -14,7 +14,7 @@ import (
 	"github.com/seakee/cpa-manager-plus/apps/manager-server/internal/service/maintenancebundle"
 )
 
-const usage = `Usage: cpa-manager-plus manager-data-bundle <create|recover-create|verify|restore-new|recover-publication> [flags]
+const usage = `Usage: cpamp manager-data-bundle <create|recover-create|verify|restore-new|recover-publication> [flags]
 create: --db PATH --data-key PATH --config PATH --archives PATH --bundle PATH --source-stopped
 recover-create: same source flags as create; recover a rollback journal on a private copy
 verify: --bundle PATH

@@ -1,25 +1,35 @@
 $ErrorActionPreference = 'Stop'
 
-$AppName = 'cpa-manager-plus'
 $ScriptDir = if ($PSScriptRoot) { $PSScriptRoot } else { Split-Path -Parent $MyInvocation.MyCommand.Path }
+$ScriptName = Split-Path -Leaf $MyInvocation.MyCommand.Path
+$AppName = 'cpamp'
+if (($ScriptName -like 'cpa-manager-plusctl*') -or ((-not (Test-Path -LiteralPath (Join-Path $ScriptDir 'cpamp.exe'))) -and (Test-Path -LiteralPath (Join-Path $ScriptDir 'cpa-manager-plus.exe')))) {
+  $AppName = 'cpa-manager-plus'
+}
 $DefaultRunDir = Join-Path $ScriptDir 'run'
 $DefaultLogDir = Join-Path $ScriptDir 'logs'
-$RunDirIsDefault = -not $env:CPA_MANAGER_PLUS_RUN_DIR
-$LogDirIsDefault = -not $env:CPA_MANAGER_PLUS_LOG_DIR
-$Binary = if ($env:CPA_MANAGER_PLUS_BIN) { $env:CPA_MANAGER_PLUS_BIN } else { Join-Path $ScriptDir "$AppName.exe" }
-$RunDir = if ($env:CPA_MANAGER_PLUS_RUN_DIR) { $env:CPA_MANAGER_PLUS_RUN_DIR } else { $DefaultRunDir }
-$LogDir = if ($env:CPA_MANAGER_PLUS_LOG_DIR) { $env:CPA_MANAGER_PLUS_LOG_DIR } else { $DefaultLogDir }
-$PidFile = if ($env:CPA_MANAGER_PLUS_PID_FILE) { $env:CPA_MANAGER_PLUS_PID_FILE } else { Join-Path $RunDir "$AppName.pid" }
-$LogFile = if ($env:CPA_MANAGER_PLUS_LOG_FILE) { $env:CPA_MANAGER_PLUS_LOG_FILE } else { Join-Path $LogDir "$AppName.log" }
-$ErrLogFile = if ($env:CPA_MANAGER_PLUS_ERR_LOG_FILE) { $env:CPA_MANAGER_PLUS_ERR_LOG_FILE } else { Join-Path $LogDir "$AppName.err.log" }
+$BinOverride = if ($env:CPAMP_BIN) { $env:CPAMP_BIN } else { $env:CPA_MANAGER_PLUS_BIN }
+$RunDirOverride = if ($env:CPAMP_RUN_DIR) { $env:CPAMP_RUN_DIR } else { $env:CPA_MANAGER_PLUS_RUN_DIR }
+$LogDirOverride = if ($env:CPAMP_LOG_DIR) { $env:CPAMP_LOG_DIR } else { $env:CPA_MANAGER_PLUS_LOG_DIR }
+$PidFileOverride = if ($env:CPAMP_PID_FILE) { $env:CPAMP_PID_FILE } else { $env:CPA_MANAGER_PLUS_PID_FILE }
+$LogFileOverride = if ($env:CPAMP_LOG_FILE) { $env:CPAMP_LOG_FILE } else { $env:CPA_MANAGER_PLUS_LOG_FILE }
+$ErrLogFileOverride = if ($env:CPAMP_ERR_LOG_FILE) { $env:CPAMP_ERR_LOG_FILE } else { $env:CPA_MANAGER_PLUS_ERR_LOG_FILE }
+$RunDirIsDefault = -not $RunDirOverride
+$LogDirIsDefault = -not $LogDirOverride
+$Binary = if ($BinOverride) { $BinOverride } else { Join-Path $ScriptDir "$AppName.exe" }
+$RunDir = if ($RunDirOverride) { $RunDirOverride } else { $DefaultRunDir }
+$LogDir = if ($LogDirOverride) { $LogDirOverride } else { $DefaultLogDir }
+$PidFile = if ($PidFileOverride) { $PidFileOverride } else { Join-Path $RunDir "$AppName.pid" }
+$LogFile = if ($LogFileOverride) { $LogFileOverride } else { Join-Path $LogDir "$AppName.log" }
+$ErrLogFile = if ($ErrLogFileOverride) { $ErrLogFileOverride } else { Join-Path $LogDir "$AppName.err.log" }
 $CurrentUserSid = [System.Security.Principal.WindowsIdentity]::GetCurrent().User
 
 function Show-Usage {
   Write-Host @"
-Usage: .\cpa-manager-plusctl.ps1 <command> [args...]
+Usage: .\cpampctl.ps1 <command> [args...]
 
 Commands:
-  start [args...]  Start cpa-manager-plus in the background
+  start [args...]  Start cpamp in the background
   stop             Stop the background process
   restart          Restart the background process
   status           Show process status
@@ -27,12 +37,12 @@ Commands:
                    Print recent logs, or follow with -f/--follow
 
 Environment overrides:
-  CPA_MANAGER_PLUS_BIN          Binary path
-  CPA_MANAGER_PLUS_RUN_DIR      Runtime directory, default: .\run
-  CPA_MANAGER_PLUS_LOG_DIR      Log directory, default: .\logs
-  CPA_MANAGER_PLUS_PID_FILE     PID file path
-  CPA_MANAGER_PLUS_LOG_FILE     stdout log file path
-  CPA_MANAGER_PLUS_ERR_LOG_FILE stderr log file path
+  CPAMP_BIN          Binary path
+  CPAMP_RUN_DIR      Runtime directory, default: .\run
+  CPAMP_LOG_DIR      Log directory, default: .\logs
+  CPAMP_PID_FILE     PID file path
+  CPAMP_LOG_FILE     stdout log file path
+  CPAMP_ERR_LOG_FILE stderr log file path
 
 Note:
   Prefer environment variables for runtime configuration. Windows argument
@@ -639,7 +649,7 @@ function Show-Logs {
   param([string[]]$Options = @())
 
   if ($Options.Count -gt 1) {
-    throw "Usage: .\cpa-manager-plusctl.ps1 logs [lines|-f|--follow]"
+    throw "Usage: .\cpampctl.ps1 logs [lines|-f|--follow]"
   }
 
   $option = if ($Options.Count -eq 1) { $Options[0] } else { $null }

@@ -289,7 +289,7 @@ describe('panel feature availability', () => {
 
   it('shares one feature detection request across concurrent hook consumers', async () => {
     const getInfoSpy = vi.spyOn(usageServiceApi, 'getInfo').mockImplementation(async (base) => ({
-      service: base === 'http://manager.local:18317' ? 'cpa-manager-plus' : 'cli-proxy-api',
+      service: base === 'http://manager.local:18317' ? 'cpamp' : 'cli-proxy-api',
     }));
     const getManagerConfigSpy = vi
       .spyOn(usageServiceApi, 'getManagerConfig')
@@ -338,7 +338,7 @@ describe('panel feature availability', () => {
 
   it('confirms a Manager-hosted panel after a successful Manager probe', async () => {
     const getInfoSpy = vi.spyOn(usageServiceApi, 'getInfo').mockResolvedValue({
-      service: 'cpa-manager-plus',
+      service: 'cpamp',
     });
     const getManagerConfigSpy = vi
       .spyOn(usageServiceApi, 'getManagerConfig')
@@ -457,7 +457,7 @@ describe('panel feature availability', () => {
       resolveSecondConfig = resolve;
     });
     const getInfoSpy = vi.spyOn(usageServiceApi, 'getInfo').mockResolvedValue({
-      service: 'cpa-manager-plus',
+      service: 'cpamp',
     });
     const getManagerConfigSpy = vi
       .spyOn(usageServiceApi, 'getManagerConfig')
@@ -560,7 +560,7 @@ describe('panel feature availability', () => {
       null;
     let callCount = 0;
     const getInfoSpy = vi.spyOn(usageServiceApi, 'getInfo').mockResolvedValue({
-      service: 'cpa-manager-plus',
+      service: 'cpamp',
     });
     const getManagerConfigSpy = vi
       .spyOn(usageServiceApi, 'getManagerConfig')

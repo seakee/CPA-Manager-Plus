@@ -802,7 +802,7 @@ const LegacyConnectionConflictRepairHint = `
 
 The persisted manager_config_v1 and legacy setup rows contain conflicting CPA connection data: neither side was chosen and nothing was overwritten. To repair the stored connection explicitly, stop Manager Server and re-run:
 
-  cpa-manager-plus store-cpa-connection --repair-conflict --cpa-base-url <url> --management-key-file <key-file> [--db-path <db>] [--data-key-path <key>]`
+  cpamp store-cpa-connection --repair-conflict --cpa-base-url <url> --management-key-file <key-file> [--db-path <db>] [--data-key-path <key>]`
 
 // LegacyConnectionCompleteAuthorityNote is appended when --repair-conflict
 // cannot apply because the persisted authority is complete and consistent.

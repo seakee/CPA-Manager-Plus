@@ -240,7 +240,7 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 }
 
 func writeUsage(w io.Writer) {
-	_, _ = fmt.Fprintln(w, "Usage: cpa-manager-plus upgrade <subcommand>")
+	_, _ = fmt.Fprintln(w, "Usage: cpamp upgrade <subcommand>")
 	_, _ = fmt.Fprintln(w, "  worker [--check | --restart-parent]    serve the authenticated Linux Docker upgrade Unix socket")
 	_, _ = fmt.Fprintln(w, "  preflight --legacy <dir> [--source-version <vX.Y.Z>] [--target-dir DIR] [--scratch-dir DIR] [--json]")
 	_, _ = fmt.Fprintln(w, "                                      inspect a stopped 1.x source; writes nothing")
@@ -834,7 +834,7 @@ func stagePastCopyIn(stage model.UpgradeStage) bool {
 // argument is quoted for the shell, not for Go: the operator pastes this line,
 // so a path containing `$` or backticks must reach the command unchanged.
 func nextReconcileCommand(legacyRoot, targetRoot, bundleDir string, declaredVersion string, explicitBundle bool) string {
-	command := fmt.Sprintf("cpa-manager-plus upgrade reconcile --legacy %s --target %s",
+	command := fmt.Sprintf("cpamp upgrade reconcile --legacy %s --target %s",
 		upgradeservice.ShellQuote(legacyRoot), upgradeservice.ShellQuote(targetRoot))
 	if trimmed := strings.TrimSpace(declaredVersion); trimmed != "" {
 		command += fmt.Sprintf(" --source-version %s", upgradeservice.ShellQuote(trimmed))

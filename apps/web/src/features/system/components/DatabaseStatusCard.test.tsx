@@ -122,7 +122,7 @@ describe('DatabaseStatusCard', () => {
 
   it('treats a missing database payload as unavailable instead of a pending healthy checkpoint', () => {
     const markup = renderToStaticMarkup(
-      <DatabaseStatusCard status={{ service: 'cpa-manager-plus' }} loading={false} error="" />
+      <DatabaseStatusCard status={{ service: 'cpamp' }} loading={false} error="" />
     );
 
     expect(markup).toContain('system_info.database_checkpoint_unavailable');

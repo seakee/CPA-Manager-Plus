@@ -63,7 +63,7 @@ type slotSubprocessBehavior struct {
 
 // maybeRunSlotSubprocessFromTestMain intercepts invocations when the compiled test binary
 // is placed inside a simulated Native/Slot bin/ directory and executed as cpamp-launcher,
-// cpamp-runtime-supervisor, cpa-manager-plus, or cpamp-ingress.
+// cpamp-runtime-supervisor, cpamp, or cpamp-ingress.
 func maybeRunSlotSubprocessFromTestMain() bool {
 	if len(os.Args) == 0 {
 		return false
@@ -101,7 +101,7 @@ func maybeRunSlotSubprocessFromTestMain() bool {
 		runSimulatedSupervisorProcess()
 		return true
 
-	case "cpa-manager-plus":
+	case "cpamp", "cpa-manager-plus":
 		runSimulatedManagerProcess()
 		return true
 
@@ -276,7 +276,7 @@ func runSimulatedManagerProcess() {
 		}
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"ok":                      true,
-			"service":                 "cpa-manager-plus",
+			"service":                 "cpamp",
 			"manager_pid":             os.Getpid(),
 			"launcher_pid":            os.Getppid(),
 			"exe":                     selfExe,
@@ -733,7 +733,7 @@ func TestSlotManifestEd25519VerificationAndArchiveGuards(t *testing.T) {
 	tamperedBinArchive, tamperedBinSHA := buildSignedSlotArchive(t, slotArchiveBuildOptions{
 		Version: "v2.0.0-beta.3",
 		TamperFileAfter: map[string][]byte{
-			"bin/cpa-manager-plus": []byte("#!/bin/sh\necho modified\n"),
+			"bin/cpamp": []byte("#!/bin/sh\necho modified\n"),
 		},
 	})
 	_, _, err = store.StageSlotArchive(bytes.NewReader(tamperedBinArchive), "v2.0.0-beta.3", tamperedBinSHA, int64(len(tamperedBinArchive)), nil)
@@ -1043,7 +1043,7 @@ func TestColdStartArbitrationBaseSupersedesSlotAndPrunes(t *testing.T) {
 		t.Fatalf("expected no further re-exec when already in target slot, got %+v", inSlotPlan.ExecTarget)
 	}
 	wantSlotRoot := filepath.Join(slotsDir, "v2.0.0-beta.3")
-	if inSlotPlan.ManagerExecutable != filepath.Join(wantSlotRoot, "bin", "cpa-manager-plus") ||
+	if inSlotPlan.ManagerExecutable != filepath.Join(wantSlotRoot, "bin", "cpamp") ||
 		inSlotPlan.SeedConfigPath != filepath.Join(wantSlotRoot, "share", "cpamp", "runtime", "config.seed.yaml") ||
 		inSlotPlan.CPAExecutable != baseInfo.CPAExecutable {
 		t.Fatalf("unexpected active slot path resolution: %+v", inSlotPlan)
@@ -1337,9 +1337,9 @@ func setupSubprocessNativeFixture(t *testing.T, baseVersion string) subprocessNa
 	// dispatches cleanly in TestMain across unix.Exec and child spawns.
 	for _, binName := range []string{
 		"cpamp-launcher",
-		"cpa-manager-plus-runtime-supervisor",
-		"cpa-manager-plus",
-		"cpa-manager-plus-ingress",
+		"cpamp-runtime-supervisor",
+		"cpamp",
+		"cpamp-ingress",
 	} {
 		copyExecutableFile(t, selfExe, filepath.Join(binDir, binName), 0o755)
 	}
@@ -1419,7 +1419,7 @@ func buildRealBinarySlotArchive(t *testing.T, selfExe string, version string, be
 	files := map[string][]byte{
 		"bin/cpamp-launcher":           binBytes,
 		"bin/cpamp-runtime-supervisor": binBytes,
-		"bin/cpa-manager-plus":         binBytes,
+		"bin/cpamp":                    binBytes,
 		"bin/cpamp-ingress":            binBytes,
 	}
 	if behavior != (slotSubprocessBehavior{}) {
@@ -1679,9 +1679,9 @@ func TestSubprocessUnixExecForwardTransitionAndOnlineRollback(t *testing.T) {
 	if int(health["trial_release_calls"].(float64)) < 1 {
 		t.Fatalf("expected POST /internal/v1/trial/release to be called on trial commit")
 	}
-	// 3. Manager executable is running from slots/v2.0.0-beta.2/bin/cpa-manager-plus and sees CPAMP_BASE_INSTALL_ROOT!
+	// 3. Manager executable is running from slots/v2.0.0-beta.2/bin/cpamp and sees CPAMP_BASE_INSTALL_ROOT!
 	exeStr, _ := health["exe"].(string)
-	if !strings.Contains(exeStr, filepath.Join("slots", "v2.0.0-beta.2", "bin", "cpa-manager-plus")) {
+	if !strings.Contains(exeStr, filepath.Join("slots", "v2.0.0-beta.2", "bin", "cpamp")) {
 		t.Fatalf("expected manager exe inside slots/v2.0.0-beta.2, got %q", exeStr)
 	}
 	if health["base_install_root"] != fx.HomeDir {
@@ -2281,7 +2281,7 @@ func TestColdStartTrialBootCountAndRecoveryRequiredStateMachine(t *testing.T) {
 		Environ:     []string{"CPAMP_ACTIVE_SLOT=v2.0.0-beta.2"},
 		LogOut:      &logBuf,
 	})
-	wantSnapRestoreCmd := "cpa-manager-plus restore-pre-migrate --snapshot-dir " + snapDir + " --confirm"
+	wantSnapRestoreCmd := "cpamp restore-pre-migrate --snapshot-dir " + snapDir + " --confirm"
 	if err == nil || !strings.Contains(err.Error(), wantSnapRestoreCmd) {
 		t.Fatalf("expected fail-closed error naming %q, got %v", wantSnapRestoreCmd, err)
 	}
@@ -2777,10 +2777,10 @@ func TestArbitrateColdStartBundledVsSlimCPAArtifactManifestAndRestoreFlags(t *te
 	}
 
 	// 3. Recovery CLI flag formatting when SnapshotDir is empty uses --latest --confirm.
-	if got := formatRestorePreMigrateCommand(""); got != "cpa-manager-plus restore-pre-migrate --latest --confirm" {
+	if got := formatRestorePreMigrateCommand(""); got != "cpamp restore-pre-migrate --latest --confirm" {
 		t.Fatalf("formatRestorePreMigrateCommand(\"\") = %q", got)
 	}
-	if got := formatRestorePreMigrateCommand("/var/lib/cpamp/backups/snap-1"); got != "cpa-manager-plus restore-pre-migrate --snapshot-dir /var/lib/cpamp/backups/snap-1 --confirm" {
+	if got := formatRestorePreMigrateCommand("/var/lib/cpamp/backups/snap-1"); got != "cpamp restore-pre-migrate --snapshot-dir /var/lib/cpamp/backups/snap-1 --confirm" {
 		t.Fatalf("formatRestorePreMigrateCommand(snap) = %q", got)
 	}
 }
@@ -3095,16 +3095,16 @@ func TestShellQuotePOSIXArgAndRestorePreMigrateCommandWithSpaces(t *testing.T) {
 
 	gotCmd := formatRestorePreMigrateCommand(spacedSnapDir)
 	wantQuoted := "'" + strings.ReplaceAll(spacedSnapDir, "'", `'\''`) + "'"
-	wantCmd := "cpa-manager-plus restore-pre-migrate --snapshot-dir " + wantQuoted + " --confirm"
+	wantCmd := "cpamp restore-pre-migrate --snapshot-dir " + wantQuoted + " --confirm"
 	if gotCmd != wantCmd {
 		t.Fatalf("formatRestorePreMigrateCommand(%q)\n got: %s\nwant: %s", spacedSnapDir, gotCmd, wantCmd)
 	}
 
 	plainCmd := formatRestorePreMigrateCommand("/var/lib/cpamp/backups/pre-slot-v2.0.0")
-	if plainCmd != "cpa-manager-plus restore-pre-migrate --snapshot-dir /var/lib/cpamp/backups/pre-slot-v2.0.0 --confirm" {
+	if plainCmd != "cpamp restore-pre-migrate --snapshot-dir /var/lib/cpamp/backups/pre-slot-v2.0.0 --confirm" {
 		t.Fatalf("expected safe path unquoted, got %s", plainCmd)
 	}
-	if latestCmd := formatRestorePreMigrateCommand("   "); latestCmd != "cpa-manager-plus restore-pre-migrate --latest --confirm" {
+	if latestCmd := formatRestorePreMigrateCommand("   "); latestCmd != "cpamp restore-pre-migrate --latest --confirm" {
 		t.Fatalf("unexpected fallback command: %s", latestCmd)
 	}
 }
@@ -3163,7 +3163,7 @@ func buildTrialSupervisorTestConfig(
 		ManagerSpec: ChildSpec{
 			Name:       "manager",
 			Prefix:     "[manager] ",
-			Executable: filepath.Join(slotBinDir, "cpa-manager-plus"),
+			Executable: filepath.Join(slotBinDir, "cpamp"),
 			Dir:        fx.DataDir,
 			Env:        mgrEnv,
 		},
@@ -3197,7 +3197,7 @@ func buildTrialSupervisorTestConfig(
 			ManagerUID:          os.Geteuid(),
 			ManagerGID:          os.Getegid(),
 			RollbackLauncherExe: filepath.Join(baseBinDir, "cpamp-launcher"),
-			RollbackManagerExe:  filepath.Join(baseBinDir, "cpa-manager-plus"),
+			RollbackManagerExe:  filepath.Join(baseBinDir, "cpamp"),
 			BaseInstallRoot:     fx.HomeDir,
 			BaseVersion:         "v2.0.0-beta.1",
 			LauncherArgs:        []string{filepath.Join(baseBinDir, "cpamp-launcher"), "--mode=native", "--home=" + fx.HomeDir},

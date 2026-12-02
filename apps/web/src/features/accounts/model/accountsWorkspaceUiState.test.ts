@@ -46,6 +46,25 @@ describe('accountsWorkspaceUiState', () => {
     expect(readAccountsWorkspaceUiState()).toEqual(state);
   });
 
+  it('reads legacy preferences until the next save writes the CPAMP key', () => {
+    const legacyKey = 'cpa_manager_accounts_workspace_ui_v1';
+    const currentKey = 'cpamp_accounts_workspace_ui_v1';
+    const legacy = JSON.stringify({ pageSize: 50, layoutMode: 'grid' });
+    window.localStorage.setItem(legacyKey, legacy);
+
+    const state = readAccountsWorkspaceUiState();
+    expect(state).toMatchObject({ pageSize: 50, layoutMode: 'grid' });
+    expect(window.localStorage.getItem(currentKey)).toBeNull();
+
+    writeAccountsWorkspaceUiState({ ...state, pageSize: 20 });
+    expect(window.localStorage.getItem(legacyKey)).toBe(legacy);
+    expect(JSON.parse(window.localStorage.getItem(currentKey) ?? 'null')).toMatchObject({
+      pageSize: 20,
+      layoutMode: 'grid',
+    });
+    expect(readAccountsWorkspaceUiState().pageSize).toBe(20);
+  });
+
   it('drops unsupported persisted values', () => {
     expect(
       normalizeAccountsWorkspaceUiState({

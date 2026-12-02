@@ -967,7 +967,7 @@ describe('GitHub Actions workflow integrity', () => {
     const jobs = workflow.jobs;
     const build = jobBlock(readWorkflow('release.yml'), 'build_release_assets');
     expect(build).toContain("PACKAGE_MODE: ${{ needs.preflight.outputs.release_major == '2' && 'v2' || 'v1' }}");
-    expect(build).toContain('cpa-manager-plus-native-v2_${RELEASE_TAG}_linux_amd64.tar.gz');
+    expect(build).toContain('cpamp-native-v2_${RELEASE_TAG}_linux_amd64.tar.gz');
     const docker = jobs.build_and_push_docker.steps;
     expect(docker.find((step) => step.name === 'Build and publish Manager Server image').if).toBe("env.RELEASE_MAJOR == '1'");
     const candidate = docker.find((step) => step.name === 'Build and verify Embedded OCI candidate without publication');

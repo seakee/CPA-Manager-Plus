@@ -83,6 +83,16 @@ type Service struct {
 	activateTimeout   time.Duration
 }
 
+func resolveIndexURL() string {
+	if value := strings.TrimSpace(os.Getenv("CPAMP_UPDATE_INDEX_URL")); value != "" {
+		return value
+	}
+	if value := strings.TrimSpace(os.Getenv("CPA_MANAGER_UPDATE_INDEX_URL")); value != "" {
+		return value
+	}
+	return IndexURL
+}
+
 func New(store Store, current, commit string, automatic bool) *Service {
 	launcher, err := NewLauncherClientFromEnv()
 	if err != nil {
@@ -95,7 +105,7 @@ func New(store Store, current, commit string, automatic bool) *Service {
 		automatic:        automatic,
 		state:            State{SchemaVersion: 1, Preference: "auto", Releases: map[string]ReleaseInfo{}, ReleaseDigests: map[string]string{}},
 		now:              time.Now,
-		indexURL:         IndexURL,
+		indexURL:         resolveIndexURL(),
 		releaseBaseURL:   Repository,
 		detectDeployment: DetectDeploymentVariant,
 		baseImageVersion: strings.TrimSpace(os.Getenv(BaseVersionEnv)),

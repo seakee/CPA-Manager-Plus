@@ -1864,20 +1864,16 @@ const USAGE_SERVICE_TIMEOUT_MS = 30 * 1000;
 const USAGE_SERVICE_TRANSFER_TIMEOUT_MS = 60 * 1000;
 const USAGE_IMPORT_CHUNK_TIMEOUT_MS = 5 * 60 * 1000;
 const CODEX_INSPECTION_RUN_TIMEOUT_MS = 10 * 60 * 1000;
-export const USAGE_SERVICE_ID = 'cpa-manager-plus';
-export const LEGACY_USAGE_SERVICE_ID = 'cpa-manager';
-export const LEGACY_USAGE_SERVICE_IDS = [LEGACY_USAGE_SERVICE_ID, 'cpa-usage-service'] as const;
-export const USAGE_SERVICE_LAST_CPA_BASE_KEY = 'cpa-manager-plus:last-cpa-base';
-export const LEGACY_USAGE_SERVICE_LAST_CPA_BASE_KEY = 'cpa-manager:last-cpa-base';
-export const LEGACY_USAGE_SERVICE_LAST_CPA_BASE_KEYS = [
+export {
+  LEGACY_USAGE_SERVICE_ID,
+  LEGACY_USAGE_SERVICE_IDS,
   LEGACY_USAGE_SERVICE_LAST_CPA_BASE_KEY,
-  'cpa-usage-service:last-cpa-base',
-] as const;
-
-export const isUsageServiceId = (service?: string): boolean =>
-  service === USAGE_SERVICE_ID ||
-  (typeof service === 'string' &&
-    (LEGACY_USAGE_SERVICE_IDS as readonly string[]).includes(service));
+  LEGACY_USAGE_SERVICE_LAST_CPA_BASE_KEYS,
+  USAGE_SERVICE_ID,
+  USAGE_SERVICE_LAST_CPA_BASE_KEY,
+  isUsageServiceId,
+  readLastUsageServiceCpaBase,
+} from './usageServiceIdentity';
 
 export const normalizeUsageServiceBase = (input: string): string => normalizeApiBase(input);
 

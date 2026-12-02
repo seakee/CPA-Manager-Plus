@@ -64,7 +64,7 @@ remain **STOP**.
 ## Original `e97e36a3` evidence (historical)
 
 Implementation base: `aec7a0da2ed6bda960fc80607fc3cd5ea655ed79`, continuing
-[Draft #1017](https://github.com/seakee/CPA-Manager-Plus/pull/1017) against
+[Draft #1017](https://github.com/cpamp-hq/cpamp/pull/1017) against
 `v2@0a8c6029001872282fcaf07a2b1b377194bce477`.
 
 **Result: PASS for bounded private S1; STOP for Gateway / merge / release pending

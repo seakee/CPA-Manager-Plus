@@ -31,12 +31,12 @@ const yaml = loadYamlModule();
 
 export const ROLES = Object.freeze(['slim', 'full']);
 export const COMPOSE_SERVICES = Object.freeze({
-  slim: 'cpa-manager-plus',
-  full: 'cpa-manager-plus',
+  slim: 'cpamp',
+  full: 'cpamp',
 });
 export const DEFAULT_REPOSITORIES = Object.freeze({
-  slim: 'cpa-manager-plus',
-  full: 'cpa-manager-plus',
+  slim: 'cpamp',
+  full: 'cpamp',
 });
 export const DEFAULT_REGISTRY_PREFIX = 'seakee';
 export const COMPOSE_FILENAME = 'docker-compose.v2-embedded.yml';
@@ -55,7 +55,7 @@ export const EXPECTED_API_PATH = '/phase4-test/api/v2/technical';
 export const PACKAGED_PATHS = Object.freeze({
   binaries: Object.freeze({
     launcher: '/usr/local/bin/cpamp-launcher',
-    manager: '/usr/local/bin/cpa-manager-plus',
+    manager: '/usr/local/bin/cpamp',
     ingress: '/usr/local/bin/cpamp-ingress',
     'runtime-supervisor': '/usr/local/bin/cpamp-runtime-supervisor',
   }),
@@ -154,7 +154,7 @@ function parseTarEntries(buffer) {
 export const CANONICAL_INGRESS_PORT_SPEC = '${CPAMP_PUBLIC_PORT:-18317}:18317';
 const EXPECTED_TOP_VOLUMES = Object.freeze(['cpamp-data']);
 const EXPECTED_SERVICE_MOUNTS = Object.freeze({
-  'cpa-manager-plus': Object.freeze(['volume:cpamp-data:/data:rw']),
+  cpamp: Object.freeze(['volume:cpamp-data:/data:rw']),
 });
 
 export function extractFilesFromOciArchive(ociTarPath, wantedPaths, options = {}) {
@@ -750,7 +750,7 @@ export function renderEmbeddedComposeYaml(imageRefs) {
   const fullRef =
     typeof imageRefs === 'string'
       ? imageRefs
-      : (imageRefs?.['cpa-manager-plus'] ?? imageRefs?.full);
+      : (imageRefs?.['cpamp'] ?? imageRefs?.full);
   parsePinnedImageReference(fullRef, 'full');
   for (const role of ROLES) {
     if (imageRefs?.[role] !== undefined) {
@@ -760,9 +760,9 @@ export function renderEmbeddedComposeYaml(imageRefs) {
   const lines = [
     '# Immutable v2 Embedded single-image deployment compose.',
     '# Rendered from verified candidate evidence; service image is digest-pinned.',
-    'name: cpa-manager-plus',
+    'name: cpamp',
     'services:',
-    '  cpa-manager-plus:',
+    '  cpamp:',
     `    image: '${fullRef}'`,
     '    restart: unless-stopped',
     '    stop_grace_period: 150s',
@@ -895,10 +895,10 @@ export function parseEmbeddedComposeText(composeText) {
         if (!Array.isArray(value)) {
           fail(`${serviceName}.ports must be a sequence`);
         }
-        if (serviceName !== 'cpa-manager-plus') {
+        if (serviceName !== 'cpamp') {
           if (value.length > 0) {
             fail(
-              `Runtime 13 Compose validation failed: expected only cpa-manager-plus 18317:18317, but ${serviceName} defines ports`
+              `Runtime 13 Compose validation failed: expected only cpamp 18317:18317, but ${serviceName} defines ports`
             );
           }
           normalized.ports = [];
@@ -906,18 +906,18 @@ export function parseEmbeddedComposeText(composeText) {
         }
         if (value.length !== 1) {
           fail(
-            `Runtime 13 Compose validation failed: expected only cpa-manager-plus 18317:18317, got ${JSON.stringify(value)}`
+            `Runtime 13 Compose validation failed: expected only cpamp 18317:18317, got ${JSON.stringify(value)}`
           );
         }
         const rawPortItem = value[0];
         if (typeof rawPortItem !== 'string') {
           fail(
-            `cpa-manager-plus.ports must use canonical short syntax '${CANONICAL_INGRESS_PORT_SPEC}'; long-syntax or non-string port definitions are forbidden: ${JSON.stringify(rawPortItem)}`
+            `cpamp.ports must use canonical short syntax '${CANONICAL_INGRESS_PORT_SPEC}'; long-syntax or non-string port definitions are forbidden: ${JSON.stringify(rawPortItem)}`
           );
         }
         if (rawPortItem !== CANONICAL_INGRESS_PORT_SPEC) {
           fail(
-            `Runtime 13 Compose validation failed: expected only cpa-manager-plus 18317:18317 via canonical '${CANONICAL_INGRESS_PORT_SPEC}', got ${JSON.stringify(rawPortItem)}`
+            `Runtime 13 Compose validation failed: expected only cpamp 18317:18317 via canonical '${CANONICAL_INGRESS_PORT_SPEC}', got ${JSON.stringify(rawPortItem)}`
           );
         }
         // Static template '${CPAMP_PUBLIC_PORT:-18317}:18317' verified above:
@@ -1014,7 +1014,7 @@ export function parseEmbeddedComposeText(composeText) {
     }
     services[serviceName] = normalized;
   }
-  return { name: rawDoc.name ?? 'cpa-manager-plus', services, volumes };
+  return { name: rawDoc.name ?? 'cpamp', services, volumes };
 }
 
 const GO_DURATION_UNIT_SECONDS = Object.freeze({
@@ -1073,7 +1073,7 @@ function parseGoDurationSeconds(raw) {
 export function validateRuntime12ComposeDocument(document, options = {}) {
   const services = document?.services ?? {};
   const serviceNames = Object.keys(services).sort();
-  const expectedNames = ['cpa-manager-plus'];
+  const expectedNames = ['cpamp'];
   if (JSON.stringify(serviceNames) !== JSON.stringify(expectedNames)) {
     fail(
       `compose must define exact services ${expectedNames.join(', ')}, got ${serviceNames.join(', ')}`
@@ -1127,10 +1127,10 @@ export function validateRuntime12ComposeDocument(document, options = {}) {
         fail(`${serviceName} must not set init: true; cpamp-launcher must run as PID 1`);
       }
     }
-    if (serviceName === 'cpa-manager-plus' && 'user' in serviceConfig && String(serviceConfig.user ?? '') !== '') {
-      fail('cpa-manager-plus must start as root so cpamp-launcher can provision /data and drop privileges per child');
+    if (serviceName === 'cpamp' && 'user' in serviceConfig && String(serviceConfig.user ?? '') !== '') {
+      fail('cpamp must start as root so cpamp-launcher can provision /data and drop privileges per child');
     }
-    if (serviceName === 'cpa-manager-plus') {
+    if (serviceName === 'cpamp') {
       const env = serviceConfig.environment ?? {};
       const drainTimeoutRaw =
         env.CPAMP_DRAIN_TIMEOUT && String(env.CPAMP_DRAIN_TIMEOUT).trim() !== ''
@@ -1146,7 +1146,7 @@ export function validateRuntime12ComposeDocument(document, options = {}) {
         graceSeconds < minGraceSeconds
       ) {
         fail(
-          `cpa-manager-plus must set stop_grace_period >= CPAMP_DRAIN_TIMEOUT + 60s (at least ${minGraceSeconds}s for CPAMP_DRAIN_TIMEOUT=${drainTimeoutRaw}), got ${JSON.stringify(serviceConfig.stop_grace_period)}`
+          `cpamp must set stop_grace_period >= CPAMP_DRAIN_TIMEOUT + 60s (at least ${minGraceSeconds}s for CPAMP_DRAIN_TIMEOUT=${drainTimeoutRaw}), got ${JSON.stringify(serviceConfig.stop_grace_period)}`
         );
       }
       const loopbackAddrRules = {
@@ -1164,14 +1164,14 @@ export function validateRuntime12ComposeDocument(document, options = {}) {
     }
     parsePinnedImageReference(serviceConfig.image, serviceName);
     const ports = serviceConfig.ports ?? [];
-    if (serviceName === 'cpa-manager-plus') {
+    if (serviceName === 'cpamp') {
       if (!Array.isArray(ports) || ports.length !== 1 || !isPlainObject(ports[0])) {
-        fail(`cpa-manager-plus must publish exactly one 18317:18317/tcp port`);
+        fail(`cpamp must publish exactly one 18317:18317/tcp port`);
       }
       const portObj = ports[0];
       for (const portKey of Object.keys(portObj)) {
         if (!ALLOWED_PORT_OBJECT_KEYS.has(portKey)) {
-          fail(`forbidden cpa-manager-plus port property: ${portKey}`);
+          fail(`forbidden cpamp port property: ${portKey}`);
         }
       }
       if (
@@ -1181,12 +1181,12 @@ export function validateRuntime12ComposeDocument(document, options = {}) {
         Number(portObj.target) !== 18317
       ) {
         fail(
-          `Runtime 13 Compose validation failed: expected only cpa-manager-plus 18317:18317/tcp, got ${JSON.stringify(portObj)}`
+          `Runtime 13 Compose validation failed: expected only cpamp 18317:18317/tcp, got ${JSON.stringify(portObj)}`
         );
       }
     } else if (Array.isArray(ports) && ports.length > 0) {
       fail(
-        `Runtime 13 Compose validation failed: expected only cpa-manager-plus 18317:18317, but ${serviceName} defines ports`
+        `Runtime 13 Compose validation failed: expected only cpamp 18317:18317, but ${serviceName} defines ports`
       );
     }
 
@@ -1211,12 +1211,12 @@ export function validateRuntime12ComposeDocument(document, options = {}) {
     const expectedMountSpecs = [...EXPECTED_SERVICE_MOUNTS[serviceName]].sort();
     if (JSON.stringify(actualMountSpecs) !== JSON.stringify(expectedMountSpecs)) {
       if (
-        serviceName === 'cpa-manager-plus' &&
+        serviceName === 'cpamp' &&
         mounts.some(
           (m) => m.target === '/data' && m.read_only === true
         )
       ) {
-        fail('cpa-manager-plus /data volume must be writable');
+        fail('cpamp /data volume must be writable');
       }
       fail(
         `strict volume whitelist violation on ${serviceName}: expected [${expectedMountSpecs.join(', ')}], got [${actualMountSpecs.join(', ')}]`
@@ -1376,7 +1376,7 @@ export function verifyEmbeddedReleaseArtifacts({
       fail(`image_ref missing or mismatched for ${role} in pairing`);
     }
     if (role === 'full') {
-      const serviceName = 'cpa-manager-plus';
+      const serviceName = 'cpamp';
       const actualServiceImage = composeDoc.services[serviceName]?.image;
       if (actualServiceImage !== expectedImageRef) {
         fail(

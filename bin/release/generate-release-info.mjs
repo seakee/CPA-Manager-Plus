@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { gunzipSync } from 'node:zlib';
 import {
   repository,
+  legacyRepository,
   parseVersion,
   nativeAssets,
   validateInfo,
@@ -44,7 +45,7 @@ const resolveOptionPublicKeyHex = (options = {}) => {
 const REQUIRED_SLOT_FILE_MODES = Object.freeze({
   'bin/cpamp-launcher': '0555',
   'bin/cpamp-runtime-supervisor': '0555',
-  'bin/cpa-manager-plus': '0555',
+  'bin/cpamp': '0555',
   'bin/cpamp-ingress': '0555',
   'share/cpamp/runtime/config.seed.yaml': '0444',
   'share/cpamp/runtime/seed-lineage.json': '0444',
@@ -470,12 +471,12 @@ const parseUpdateMetadata = (chineseNotes) => {
   return JSON.parse(matches[0][1]);
 };
 
-const contentFor = (tag, metadata) => ({
+const contentFor = (tag, metadata, repositoryUrl = repository) => ({
   summary: metadata.summary,
   notes: Object.fromEntries(
     ['zh', 'en'].map((lang) => [
       lang,
-      `${repository}/blob/${tag}/docs/release-notes/${tag}-${lang}.md`,
+      `${repositoryUrl}/blob/${tag}/docs/release-notes/${tag}-${lang}.md`,
     ])
   ),
 });
@@ -617,7 +618,7 @@ export function generateReleaseInfo(tag, sha, chineseNotes, options = {}) {
     {
       schema_version: 1,
       release: { version: tag, stage: parseVersion(tag).stage, source_commit: sha },
-      content: contentFor(tag, metadata),
+      content: contentFor(tag, metadata, legacyRepository),
       update: metadata.update,
       distribution: {
         docker: { image: 'seakee/cpa-manager-plus', version_tag: tag },

@@ -95,7 +95,7 @@ for role in slim full; do
     --build-arg VERSION=2.0.0-r1candidate
     --tag "cpamp-r1-$role:candidate"
     --label "org.opencontainers.image.revision=$source_sha"
-    --label "org.opencontainers.image.source=https://github.com/seakee/CPA-Manager-Plus"
+    --label "org.opencontainers.image.source=https://github.com/cpamp-hq/cpamp"
     --label "org.opencontainers.image.version=2.0.0-r1candidate"
     --label "io.cpamp.candidate.event=$event"
     --label "io.cpamp.candidate.role=$role"
