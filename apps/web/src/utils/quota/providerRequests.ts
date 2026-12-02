@@ -80,7 +80,12 @@ import {
   parseXaiBillingPayload,
 } from './parsers';
 import { resolveCodexChatgptAccountId, resolveCodexPlanType } from './resolvers';
-import { buildCodexQuotaWindowInfos, type CodexQuotaScopeResolution } from './codexQuota';
+import {
+  buildCodexQuotaWindowInfos,
+  getCodexQuotaWindowUsedPercent,
+  isCodexRateLimitReached,
+  type CodexQuotaScopeResolution,
+} from './codexQuota';
 import {
   buildCodexResetCreditsRequestHeaders,
   buildCodexUsageRequestHeaders,
@@ -98,6 +103,8 @@ const XAI_LEGACY_BILLING_REQUEST_TIMEOUT_MS = 3000;
 export type CodexQuotaData = {
   planType: string | null;
   windows: CodexQuotaWindow[];
+  /** Fresh /wham/usage evidence, never inferred from cached/model-only windows. */
+  mainRateLimitHealthy?: boolean;
   observedAtMs?: number;
   quotaInventoryObserved: boolean;
   subscriptionActiveUntil: string | number | null;
@@ -625,10 +632,19 @@ export const fetchCodexQuotaSummary = async (
   const observedAtMs = Date.now();
   const windows = buildCodexQuotaWindows(payload, t, planType, observedAtMs);
   const usageResetCreditsAvailableCount = resolveCodexRateLimitResetCreditsAvailableCount(payload);
+  const mainRateLimit = payload.rate_limit ?? payload.rateLimit;
+  const primaryUsedPercent = getCodexQuotaWindowUsedPercent(
+    mainRateLimit?.primary_window ?? mainRateLimit?.primaryWindow
+  );
+  const mainRateLimitHealthy =
+    primaryUsedPercent !== null && primaryUsedPercent >= 0 && primaryUsedPercent < 100 &&
+    !isCodexRateLimitReached(payload.rate_limit) && !isCodexRateLimitReached(payload.rateLimit) &&
+    !payload.rate_limit_reached_type && !payload.rateLimitReachedType;
 
   return {
     planType,
     windows,
+    mainRateLimitHealthy,
     observedAtMs,
     quotaInventoryObserved: hasCodexQuotaInventory(payload),
     subscriptionActiveUntil: resolveCodexSubscriptionActiveUntil(payload),

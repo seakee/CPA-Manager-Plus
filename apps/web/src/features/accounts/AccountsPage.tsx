@@ -267,6 +267,14 @@ import {
 } from '@/features/accounts/model/accountReauthSession';
 import { beginAccountQuotaRequest } from '@/features/accounts/model/accountQuotaRequestGate';
 import {
+  CODEX_COOLDOWN_OWNER,
+  canReconcileCodexCooldownFromQuota,
+  getCodexCooldownTarget,
+  hasBlockingCodexCooldownDiagnostics,
+  reconcileCodexCooldown,
+  type CodexCooldownTarget,
+} from '@/features/accounts/model/codexCooldownSync';
+import {
   buildAccountOperationalItemsByRowKey,
   getAccountOperationalItemIdentityKey,
 } from '@/features/accounts/model/accountOperationalScope';
@@ -484,7 +492,7 @@ const getCardQuotaWindowGroups = (
 };
 
 type AccountQuotaRefreshOutcome =
-  | { status: 'success'; rateLimited?: boolean }
+  | { status: 'success'; rateLimited?: boolean; cooldownSyncFailed?: boolean }
   | { status: 'error'; error: string; errorStatus?: number }
   | { status: 'skipped'; reason: 'provider_rate_limit' }
   | { status: 'ignored' };
@@ -4326,7 +4334,11 @@ export function AccountsPage() {
           return !isEvidenceOlderThan(
             Math.max(cooldown.disabledAtMs ?? 0, cooldown.createdAtMs ?? 0),
             Math.max(
-              cutoffs.healthyQuotaAtMs,
+              // A live, owned record is actionable even after a healthy quota read.
+              // Only a recovery or an explicit credential mutation supersedes it.
+              row.provider === CODEX_CONFIG.type && cooldown.owner === CODEX_COOLDOWN_OWNER
+                ? 0
+                : cutoffs.healthyQuotaAtMs,
               evidenceBoundary.cooldownAtMs,
               cooldownUsesFileNameFallback ? evidenceBoundary.fallbackCooldownAtMs : 0,
               statusBoundary?.cooldownAtMs ?? 0
@@ -6512,10 +6524,69 @@ export function AccountsPage() {
   }, [detailEventsAutoLoadKey, detailTab, loadDetailEvents, selectedRow]);
 
 
+  const cooldownContextRef = useRef({ rows, requestEvidenceBySelectionKey, getFreshCodexHeaderSnapshot });
+  useLayoutEffect(() => {
+    cooldownContextRef.current = { rows, requestEvidenceBySelectionKey, getFreshCodexHeaderSnapshot };
+  }, [rows, requestEvidenceBySelectionKey, getFreshCodexHeaderSnapshot]);
+  const cooldownScopeGenerationRef = useRef(0);
+  useLayoutEffect(() => {
+    cooldownScopeGenerationRef.current += 1;
+  }, [connectionStatus, connectionFingerprint, featureAvailability.checking, managerConnectionFingerprint]);
+
+  const [clearingCodexCooldownKeys, setClearingCodexCooldownKeys] = useState<Set<string>>(new Set());
+  const clearingCodexCooldownKeysRef = useRef(new Map<string, symbol>());
+  useLayoutEffect(() => {
+    clearingCodexCooldownKeysRef.current.clear();
+    setClearingCodexCooldownKeys(new Set());
+  }, [connectionStatus, connectionFingerprint, featureAvailability.checking, managerConnectionFingerprint]);
+
+  const readCodexCooldownBaseline = useCallback((): Promise<QuotaCooldownInfo[] | null> => {
+    const managerBase = featureAvailability.managerServiceBase;
+    return managerStorageAvailable && managerBase
+      ? usageServiceApi.getActiveQuotaCooldowns(managerBase, managementKey).catch(() => null)
+      : Promise.resolve([]);
+  }, [featureAvailability.managerServiceBase, managementKey, managerStorageAvailable]);
+
+  const syncCodexCooldown = useCallback(
+    (
+      row: AccountRow,
+      target: CodexCooldownTarget,
+      isCurrent: () => boolean,
+      refreshStartedAtMs: number
+    ) => {
+      const managerBase = managerStorageAvailable ? featureAvailability.managerServiceBase : '';
+      return reconcileCodexCooldown({
+        target,
+        isCurrent: () => {
+          const context = cooldownContextRef.current;
+          const latest = context.rows.find((item) => item.selectionKey === row.selectionKey);
+          return isCurrent() && Boolean(latest && !hasBlockingCodexCooldownDiagnostics(
+            latest, context.requestEvidenceBySelectionKey.get(row.selectionKey),
+            context.getFreshCodexHeaderSnapshot(latest.raw), refreshStartedAtMs
+          ));
+        },
+        readInventory: async () => (await authFilesApi.list(authFilesRequestScope)).files,
+        readCooldowns: () => managerBase
+          ? usageServiceApi.getActiveQuotaCooldowns(managerBase, managementKey)
+          : Promise.resolve([]),
+        resetGateway: async (authIndex) =>
+          (await authFilesApi.resetQuota(authIndex, authFilesRequestScope)).status === 'ok',
+        recoverManager: async (record, authIndex) => Boolean(managerBase &&
+          (await usageServiceApi.recoverQuotaCooldown(managerBase, managementKey, {
+            authFileName: record.authFileName, authIndex, provider: 'codex',
+          })).recovered
+        ),
+      });
+    },
+    [authFilesRequestScope, featureAvailability.managerServiceBase, managementKey, managerStorageAvailable]
+  );
+
   const refreshQuotaForRow = useCallback(
     async (
       row: AccountRow,
-      mode: AccountQuotaRefreshMode = 'summary'
+      mode: AccountQuotaRefreshMode = 'summary',
+      syncCooldown = true,
+      batchCooldownBaseline?: Promise<QuotaCooldownInfo[] | null>
     ): Promise<AccountQuotaRefreshOutcome> => {
       if (row.runtimeOnly || !isQuotaRefreshSupportedProvider(row.provider)) {
         return { status: 'ignored' };
@@ -6523,22 +6594,14 @@ export function AccountsPage() {
       const refreshWithConfig = <TState, TData>(
         config: QuotaConfig<TState, TData>,
         setQuota: QuotaSetter<TState>,
-        currentState?: TState
-      ) => {
-        const storeKey = config.getStoreKey?.(row.raw) ?? row.fileName;
-        return refreshQuotaWithConfig({
-          config,
-          file: row.raw,
-          setQuota,
-          t,
-          isCurrent: beginAccountQuotaRequest(
-            quotaRequestVersionsRef.current,
-            `${config.type}:${storeKey}`
-          ),
-          requestScope: authFilesRequestScope,
-          currentState,
-        });
-      };
+        currentState?: TState,
+        isCurrent = beginAccountQuotaRequest(
+          quotaRequestVersionsRef.current,
+          `${config.type}:${config.getStoreKey?.(row.raw) ?? row.fileName}`
+        )
+      ) => refreshQuotaWithConfig({
+        config, file: row.raw, setQuota, t, isCurrent, requestScope: authFilesRequestScope, currentState,
+      });
       switch (row.provider) {
         case CODEX_CONFIG.type: {
           // Any quota refresh supersedes an in-flight reset-credit verification
@@ -6554,13 +6617,31 @@ export function AccountsPage() {
           );
           codexResetCreditDetailRequestsRef.current.delete(key);
           const config = mode === 'detail' ? CODEX_CONFIG : CODEX_SUMMARY_CONFIG;
+          const isQuotaCurrent = beginAccountQuotaRequest(
+            quotaRequestVersionsRef.current, `${CODEX_CONFIG.type}:${key}`
+          );
+          const scopeGeneration = cooldownScopeGenerationRef.current;
+          const cacheGeneration = captureQuotaCacheGeneration();
+          const isCurrent = () => isMountedRef.current && isQuotaCurrent() &&
+            cooldownScopeGenerationRef.current === scopeGeneration &&
+            captureQuotaCacheGeneration() === cacheGeneration;
+          const refreshStartedAtMs = Date.now();
+          const context = cooldownContextRef.current;
+          const blocked = hasBlockingCodexCooldownDiagnostics(
+            row, context.requestEvidenceBySelectionKey.get(row.selectionKey),
+            context.getFreshCodexHeaderSnapshot(row.raw)
+          );
+          const cooldownBaseline = syncCooldown && !blocked
+            ? batchCooldownBaseline ?? readCodexCooldownBaseline()
+            : undefined;
           const result = await refreshWithConfig(
             config,
             setCodexQuota,
-            getScopedQuotaState(CODEX_CONFIG, baseQuotaStores.codexQuota, row.raw)
+            getScopedQuotaState(CODEX_CONFIG, baseQuotaStores.codexQuota, row.raw),
+            isCurrent
           );
           const outcome = toAccountQuotaRefreshOutcome(result);
-          if (!result || result.status !== 'success') return outcome;
+          if (!result || result.status !== 'success' || !isCurrent()) return outcome;
           const refreshedQuota = result.state;
           if (mode === 'summary' && supersededResetRequest) {
             // The refresh intentionally invalidated an in-flight dedicated read.
@@ -6572,11 +6653,47 @@ export function AccountsPage() {
             );
           }
           const healthyQuota = isKnownHealthyCodexQuota(refreshedQuota);
-          invalidateCodexCredentialStatusForSelectionKeys([row.selectionKey], {
-            supersedeAuthenticationActionEvidence: true,
-            supersedeQuotaActionEvidence: healthyQuota,
-            supersedeCooldownEvidence: healthyQuota,
-          });
+          const records = await cooldownBaseline;
+          if (!isCurrent()) return { status: 'ignored' };
+          // A failed Manager read leaves cooldown state unknown, even without
+          // cached evidence. Keep the refreshed quota and leave status intact.
+          if (records === null) return { status: 'success', cooldownSyncFailed: true };
+          const cooldownTarget = getCodexCooldownTarget(
+            row.raw, records ?? (managerStorageAvailable ? quotaCooldownsRef.current.values() : [])
+          );
+          if (syncCooldown && cooldownTarget) {
+            if (blocked || connectionStatus !== 'connected' || featureAvailability.checking ||
+                clearingCodexCooldownKeysRef.current.has(getAccountQuotaRefreshKey(row)) ||
+                resettingQuotaKeysRef.current.has(`${CODEX_CONFIG.type}:${key}`) ||
+                !canReconcileCodexCooldownFromQuota(refreshedQuota, result.data.mainRateLimitHealthy)) {
+              return outcome;
+            }
+            if (cooldownTarget.manager && Math.max(
+              cooldownTarget.manager.createdAtMs ?? 0, cooldownTarget.manager.disabledAtMs ?? 0
+            ) > refreshStartedAtMs) return outcome;
+            const sync = await syncCodexCooldown(row, cooldownTarget, isCurrent, refreshStartedAtMs);
+            if (!isCurrent()) return { status: 'ignored' };
+            if (sync === 'failed') return { status: 'success', cooldownSyncFailed: true };
+            if (sync !== 'synced') return outcome;
+            invalidateCodexCredentialStatusForSelectionKeys([row.selectionKey], {
+              supersedeAuthenticationActionEvidence: true,
+              supersedeQuotaActionEvidence: true,
+            });
+            const reads = await Promise.allSettled([
+              loadFiles({ throwOnError: true }),
+              ...(cooldownTarget.manager ? [loadQuotaCooldowns({ throwOnError: true })] : []),
+            ]);
+            if (!isCurrent()) return { status: 'ignored' };
+            if (reads.some((read) => read.status === 'rejected')) {
+              return { status: 'success', cooldownSyncFailed: true };
+            }
+          } else if (syncCooldown) {
+            invalidateCodexCredentialStatusForSelectionKeys([row.selectionKey], {
+              supersedeAuthenticationActionEvidence: true,
+              supersedeQuotaActionEvidence: healthyQuota,
+              supersedeCooldownEvidence: healthyQuota,
+            });
+          }
           return outcome;
         }
         case CLAUDE_CONFIG.type:
@@ -6632,7 +6749,14 @@ export function AccountsPage() {
       }
     },
     [
+      connectionStatus,
+      featureAvailability.checking,
       invalidateCodexCredentialStatusForSelectionKeys,
+      loadFiles,
+      loadQuotaCooldowns,
+      managerStorageAvailable,
+      readCodexCooldownBaseline,
+      syncCodexCooldown,
       setAntigravityQuota,
       setClaudeQuota,
       setCodexQuota,
@@ -6671,6 +6795,9 @@ export function AccountsPage() {
         setQuotaRefreshing(true);
         const blockedProviders = new Set<string>();
         let selectedDetailSucceeded = false;
+        const cooldownBaseline = refreshable.some((row) => row.provider === CODEX_CONFIG.type)
+          ? readCodexCooldownBaseline()
+          : undefined;
         try {
           const results = await runProviderCredentialTaskPlan<AccountRow, AccountQuotaRefreshOutcome>(
             taskPlan,
@@ -6685,7 +6812,7 @@ export function AccountsPage() {
               if (blockedProviders.has(providerKey)) {
                 return { status: 'skipped', reason: 'provider_rate_limit' };
               }
-              const outcome = await refreshQuotaForRow(item, 'summary');
+              const outcome = await refreshQuotaForRow(item, 'summary', true, cooldownBaseline);
               if (outcome.status === 'success' && selectedRowKeyRef.current === item.selectionKey) {
                 selectedDetailSucceeded = true;
               }
@@ -6715,6 +6842,12 @@ export function AccountsPage() {
             (result): result is Extract<AccountQuotaRefreshOutcome, { status: 'error' }> =>
               result.status === 'error'
           );
+          const cooldownSyncFailed = currentResults.some(
+            (result) => result.status === 'success' && result.cooldownSyncFailed === true
+          );
+          if (cooldownSyncFailed) {
+            showNotification(t('codex_quota.cooldown_sync_failed'), 'warning');
+          }
           const totalCount = taskPlan.length;
 
           if (successCount > 0) {
@@ -6738,7 +6871,7 @@ export function AccountsPage() {
                 t('accounts.quota_refresh_failed', { name, message: firstError.error }),
                 'error'
               );
-            } else {
+            } else if (!cooldownSyncFailed) {
               showNotification(t('accounts.quota_refresh_success', { name }), 'success');
             }
             return;
@@ -6753,7 +6886,7 @@ export function AccountsPage() {
               }),
               successCount === 0 ? 'error' : 'warning'
             );
-          } else if (rateLimitedSuccessCount > 0 || rateLimitSkippedCount > 0) {
+          } else if (rateLimitedSuccessCount > 0 || rateLimitSkippedCount > 0 || cooldownSyncFailed) {
             showNotification(
               t('accounts.quota_refresh_result', {
                 success: successCount,
@@ -6798,7 +6931,7 @@ export function AccountsPage() {
       quotaRefreshBatchRef.current = { connectionFingerprint, generation, promise: batchPromise };
       return batchPromise;
     },
-    [accountDisplayMode, connectionFingerprint, refreshQuotaForRow, showNotification, t]
+    [accountDisplayMode, connectionFingerprint, readCodexCooldownBaseline, refreshQuotaForRow, showNotification, t]
   );
 
   const refreshAccountQuota = useCallback(
@@ -6832,12 +6965,16 @@ export function AccountsPage() {
           );
         } else if (result.status === 'success') {
           const isRateLimited = result.rateLimited === true;
-          showNotification(
-            isRateLimited
-              ? t('accounts.quota_refresh_partial_rate_limited', { name })
-              : t('accounts.quota_refresh_success', { name }),
-            isRateLimited ? 'warning' : 'success'
-          );
+          if (result.cooldownSyncFailed) {
+            showNotification(t('codex_quota.cooldown_sync_failed'), 'warning');
+          } else {
+            showNotification(
+              isRateLimited
+                ? t('accounts.quota_refresh_partial_rate_limited', { name })
+                : t('accounts.quota_refresh_success', { name }),
+              isRateLimited ? 'warning' : 'success'
+            );
+          }
           setListWindowUsageRefreshRevision((current) => current + 1);
           if (selectedRowKeyRef.current === row.selectionKey) {
             setAccountQuotaRefreshRevision((current) => current + 1);
@@ -6860,6 +6997,87 @@ export function AccountsPage() {
 
   const isManualQuotaRefreshing = (row: AccountRow): boolean =>
     manualQuotaRefreshingKeys.has(getAccountQuotaRefreshKey(row));
+
+  const clearCodexCooldown = useCallback(async (row: AccountRow) => {
+    const refreshKey = getAccountQuotaRefreshKey(row);
+    const requestKey = `${CODEX_CONFIG.type}:${CODEX_CONFIG.getStoreKey?.(row.raw) ?? row.fileName}`;
+    if (connectionStatus !== 'connected' || featureAvailability.checking ||
+        selectedRowKeyRef.current !== row.selectionKey ||
+        clearingCodexCooldownKeysRef.current.has(refreshKey) ||
+        manualQuotaRefreshingKeysRef.current.has(refreshKey) ||
+        resettingQuotaKeysRef.current.has(requestKey)) return;
+    const target = getCodexCooldownTarget(
+      row.raw, managerStorageAvailable ? quotaCooldownsRef.current.values() : []
+    );
+    const context = cooldownContextRef.current;
+    if (!target || hasBlockingCodexCooldownDiagnostics(
+      row, context.requestEvidenceBySelectionKey.get(row.selectionKey),
+      context.getFreshCodexHeaderSnapshot(row.raw)
+    )) return;
+
+    const token = Symbol();
+    clearingCodexCooldownKeysRef.current.set(refreshKey, token);
+    setClearingCodexCooldownKeys((current) => new Set(current).add(refreshKey));
+    const scopeGeneration = cooldownScopeGenerationRef.current;
+    const isQuotaCurrent = beginAccountQuotaRequest(quotaRequestVersionsRef.current, requestKey);
+    const isInScope = () => isMountedRef.current &&
+      cooldownScopeGenerationRef.current === scopeGeneration &&
+      selectedRowKeyRef.current === row.selectionKey;
+    const isCurrent = () => isInScope() && isQuotaCurrent();
+    const refreshStartedAtMs = Date.now();
+    try {
+      // A gateway-only manual clear can be explicitly requested even while quota
+      // is exhausted. A Manager-owned disable may be lifted only after recovery
+      // is confirmed. Both paths require successful provider authentication.
+      const data = await CODEX_SUMMARY_CONFIG.fetchQuota(row.raw, t, authFilesRequestScope);
+      if (!isCurrent()) return;
+      if (target.manager && !canReconcileCodexCooldownFromQuota(
+        CODEX_SUMMARY_CONFIG.buildSuccessState(data, row.raw), data.mainRateLimitHealthy
+      )) {
+        showNotification(t('codex_quota.cooldown_clear_quota_unconfirmed'), 'warning');
+        return;
+      }
+      const sync = await syncCodexCooldown(row, target, isCurrent, refreshStartedAtMs);
+      if (!isCurrent()) return;
+      if (sync !== 'synced') {
+        showNotification(t('codex_quota.cooldown_clear_failed'), 'error');
+        return;
+      }
+      invalidateCodexCredentialStatusForSelectionKeys([row.selectionKey], {
+        supersedeAuthenticationActionEvidence: true,
+        supersedeQuotaActionEvidence: true,
+      });
+      const [quota, ...reloads] = await Promise.allSettled([
+        refreshQuotaForRow(row, 'summary', false),
+        loadFiles({ throwOnError: true }),
+        ...(target.manager ? [loadQuotaCooldowns({ throwOnError: true })] : []),
+      ]);
+      if (!isInScope()) return;
+      if (quota.status === 'fulfilled' && quota.value.status === 'success' &&
+          reloads.every((reload) => reload.status === 'fulfilled')) {
+        showNotification(t('codex_quota.cooldown_clear_success'), 'success');
+      } else {
+        showNotification(t('codex_quota.cooldown_clear_reload_failed'), 'warning');
+      }
+    } catch {
+      if (isCurrent()) showNotification(t('codex_quota.cooldown_clear_failed'), 'error');
+    } finally {
+      if (clearingCodexCooldownKeysRef.current.get(refreshKey) === token) {
+        clearingCodexCooldownKeysRef.current.delete(refreshKey);
+        if (isMountedRef.current) {
+          setClearingCodexCooldownKeys((current) => {
+            const next = new Set(current);
+            next.delete(refreshKey);
+            return next;
+          });
+        }
+      }
+    }
+  }, [
+    authFilesRequestScope, connectionStatus, featureAvailability.checking,
+    invalidateCodexCredentialStatusForSelectionKeys, loadFiles, loadQuotaCooldowns,
+    managerStorageAvailable, refreshQuotaForRow, showNotification, syncCodexCooldown, t,
+  ]);
 
   const refreshAccountHistory = useCallback(
     (row: AccountRow): Promise<void> => {
@@ -9992,6 +10210,13 @@ export function AccountsPage() {
       previousCycle: definition.previousCycle,
     }));
     const selectedQuotaCooldown = quotaCooldownsByRowKey.get(selectedRow.selectionKey)?.[0] ?? null;
+    const clearingSelectedCooldown = clearingCodexCooldownKeys.has(getAccountQuotaRefreshKey(selectedRow));
+    const canClearSelectedCooldown = Boolean(getCodexCooldownTarget(
+      selectedRow.raw, managerStorageAvailable ? quotaCooldowns.values() : []
+    )) && !hasBlockingCodexCooldownDiagnostics(
+      selectedRow, requestEvidenceBySelectionKey.get(selectedRow.selectionKey),
+      getFreshCodexHeaderSnapshot(selectedRow.raw)
+    );
     const selectedCodexQuota =
       selectedRow.provider === CODEX_CONFIG.type
         ? getDisplayCodexResetEvidenceQuota(selectedRow)
@@ -10045,8 +10270,15 @@ export function AccountsPage() {
             onRefreshHistory={() => void refreshAccountHistory(selectedRow)}
             onResetQuota={() => resetCodexQuotaForRow(selectedRow)}
             resetQuotaDisabled={
-              !canResetCodexQuota(selectedRow) || resettingSelectedQuota || configurationSaving
+              !canResetCodexQuota(selectedRow) || resettingSelectedQuota || configurationSaving ||
+              clearingSelectedCooldown
             }
+            clearCooldown={canClearSelectedCooldown || clearingSelectedCooldown ? {
+              onClick: () => void clearCodexCooldown(selectedRow),
+              loading: clearingSelectedCooldown,
+              disabled: disableControls || featureAvailability.checking || resettingSelectedQuota ||
+                configurationSaving || isManualQuotaRefreshing(selectedRow) || quotaRefreshing,
+            } : undefined}
           />
         );
       }
