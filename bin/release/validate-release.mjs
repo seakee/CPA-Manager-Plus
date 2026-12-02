@@ -6,7 +6,7 @@ import { generateReleaseInfo, validateReleaseMetadata } from './generate-release
 import { assertSupportedVersion, assertV2Rehearsal } from './update-contract.mjs';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
-const repositoryUrl = 'https://github.com/seakee/CPA-Manager-Plus';
+const repositoryUrl = 'https://github.com/cpamp-hq/cpamp';
 const maximumTelegramCharacters = 3500;
 const prereleaseIdentifier = String.raw`(?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*)`;
 const releaseTagPattern = new RegExp(
@@ -65,7 +65,7 @@ export const validateTelegramHtml = (body) => {
   if (Array.from(body).length > maximumTelegramCharacters) {
     fail(`Telegram release post exceeds ${maximumTelegramCharacters} characters`);
   }
-  if (body.includes('发布截图') || /CPA-Manager-Plus\s*\[/.test(body)) {
+  if (body.includes('发布截图') || /(?:CPA-Manager-Plus|CPAMP)\s*\[/.test(body)) {
     fail('Telegram release post contains Markdown-only release sections');
   }
 

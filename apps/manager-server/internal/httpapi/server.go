@@ -17,7 +17,7 @@ import (
 //go:embed all:web
 var embeddedPanel embed.FS
 
-const serviceID = "cpa-manager-plus"
+const serviceID = "cpamp"
 
 var modelsDevModelPriceSyncURL = modelpricesvc.DefaultModelsDevSyncURL
 var modelPriceSyncURL = modelpricesvc.DefaultLiteLLMSyncURL

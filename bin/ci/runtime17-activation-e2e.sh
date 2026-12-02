@@ -36,9 +36,9 @@ cleanup() {
   set +e
   docker rm -f "${initializer_name}" >/dev/null 2>&1 || true
   if [ -n "${paused_manager_pid}" ]; then
-    "${compose[@]}" exec -T cpa-manager-plus sh -ec 'kill -CONT "$1"' sh "${paused_manager_pid}" >/dev/null 2>&1 || true
+    "${compose[@]}" exec -T cpamp sh -ec 'kill -CONT "$1"' sh "${paused_manager_pid}" >/dev/null 2>&1 || true
   fi
-  "${compose[@]}" exec -T cpa-manager-plus sh -ec '
+  "${compose[@]}" exec -T cpamp sh -ec '
     if [ -e "$1" ] && [ ! -e /usr/local/bin/cli-proxy-api ]; then
       mv "$1" /usr/local/bin/cli-proxy-api
     fi
@@ -88,7 +88,7 @@ json_uint_field() {
 
 runtime_get() {
   local request_path="$1"
-  "${compose[@]}" exec -T cpa-manager-plus sh -ec '
+  "${compose[@]}" exec -T cpamp sh -ec '
     for c in /data/runtime-secret/token /run/cpamp/runtime-secret/token /data/.cpamp-runtime-secret/token /data/runtime/supervisor/token; do
       if [ -e "$c" ]; then token_file="$c"; break; fi
     done
@@ -102,7 +102,7 @@ runtime_get() {
 
 runtime_activate() {
   local payload="$1"
-  "${compose[@]}" exec -T cpa-manager-plus sh -ec '
+  "${compose[@]}" exec -T cpamp sh -ec '
     for c in /data/runtime-secret/token /run/cpamp/runtime-secret/token /data/.cpamp-runtime-secret/token /data/runtime/supervisor/token; do
       if [ -e "$c" ]; then token_file="$c"; break; fi
     done
@@ -136,7 +136,7 @@ wait_ready() {
 }
 
 runtime_cpa_pid() {
-  "${compose[@]}" exec -T cpa-manager-plus sh -ec '
+  "${compose[@]}" exec -T cpamp sh -ec '
     for process_dir in /proc/[0-9]*; do
       if [ -r "${process_dir}/comm" ] && [ "$(cat "${process_dir}/comm")" = "cli-proxy-api" ]; then
         printf "%s" "${process_dir##*/}"
@@ -149,13 +149,13 @@ runtime_cpa_pid() {
 
 container_id() {
   local id
-  id="$("${compose[@]}" ps --all -q cpa-manager-plus)"
+  id="$("${compose[@]}" ps --all -q cpamp)"
   test -n "${id}"
   printf '%s' "${id}"
 }
 
 runtime_root() {
-  "${compose[@]}" exec -T cpa-manager-plus sh -ec 'if [ -d /data/runtime ]; then printf /data/runtime; else printf /runtime; fi'
+  "${compose[@]}" exec -T cpamp sh -ec 'if [ -d /data/runtime ]; then printf /data/runtime; else printf /runtime; fi'
 }
 
 post_runtime_json() {
@@ -177,9 +177,9 @@ post_runtime_json() {
 cpa_exe_path() {
   local pid="$1"
   local uid gid
-  uid="$("${compose[@]}" exec -T cpa-manager-plus awk '$1 == "Uid:" { print $2; exit }' "/proc/${pid}/status")"
-  gid="$("${compose[@]}" exec -T cpa-manager-plus awk '$1 == "Gid:" { print $2; exit }' "/proc/${pid}/status")"
-  "${compose[@]}" exec -T --user "${uid}:${gid}" cpa-manager-plus readlink "/proc/${pid}/exe"
+  uid="$("${compose[@]}" exec -T cpamp awk '$1 == "Uid:" { print $2; exit }' "/proc/${pid}/status")"
+  gid="$("${compose[@]}" exec -T cpamp awk '$1 == "Gid:" { print $2; exit }' "/proc/${pid}/status")"
+  "${compose[@]}" exec -T --user "${uid}:${gid}" cpamp readlink "/proc/${pid}/exe"
 }
 
 wait_offline_new_generation() {
@@ -208,7 +208,7 @@ wait_offline_new_generation() {
 seed_negative_fault_stage() {
   local version="$1"
   local source="$2"
-  "${compose[@]}" exec -T cpa-manager-plus sh -ec '
+  "${compose[@]}" exec -T cpamp sh -ec '
     version="$1"
     source="$2"
     rt_root="/data/runtime"
@@ -234,7 +234,7 @@ assert_selection() {
   local expected_version="$1"
   local expected_artifact="$2"
   local selected
-  selected="$("${compose[@]}" exec -T cpa-manager-plus sh -ec 'rt_root="/data/runtime"; [ -d "${rt_root}" ] || rt_root="/runtime"; cat "${rt_root}/supervisor/active/cpa/selection.json"')"
+  selected="$("${compose[@]}" exec -T cpamp sh -ec 'rt_root="/data/runtime"; [ -d "${rt_root}" ] || rt_root="/runtime"; cat "${rt_root}/supervisor/active/cpa/selection.json"')"
   [ "$(printf '%s' "${selected}" | json_field schemaVersion)" = "1" ] || fail "selection schema is not v1"
   [ "$(printf '%s' "${selected}" | json_field engine)" = "cpa" ] || fail "selection engine is not cpa"
   [ "$(printf '%s' "${selected}" | json_field version)" = "${expected_version}" ] || fail "selection version changed"
@@ -255,7 +255,7 @@ fi
 "${compose[@]}" up "${up_args[@]}"
 bound_port="${public_port##*:}"
 if [ "${bound_port}" = "0" ]; then
-  bound_port="$("${compose[@]}" port cpa-manager-plus 18317)"
+  bound_port="$("${compose[@]}" port cpamp 18317)"
   bound_port="${bound_port##*:}"
 fi
 public_origin="http://127.0.0.1:${bound_port}"
@@ -271,7 +271,7 @@ generation_a="$(printf '%s' "${status_a}" | json_uint_field runtimeGeneration)"
 pid_a="$(runtime_cpa_pid)"
 [[ "${artifact_a}" =~ ^sha256:[0-9a-f]{64}$ ]] || fail "bundled A artifact is not canonical"
 [ "$(cpa_exe_path "${pid_a}")" = "/usr/local/bin/cli-proxy-api" ] || fail "initial CPA did not execute bundled binary"
-"${compose[@]}" exec -T cpa-manager-plus test ! -e "${rt_root}/supervisor/active/cpa/selection.json"
+"${compose[@]}" exec -T cpamp test ! -e "${rt_root}/supervisor/active/cpa/selection.json"
 
 # Pre-stage admission guard: activate-update before 8.0.55 is staged fails closed with 409 target_stage_unavailable.
 cid="$(container_id)"
@@ -291,8 +291,8 @@ missing_stage_resp="$(
 # PUT /v1/runtime/artifact/upload API, verify finalized stage execution overrides
 # the restored bundled binary, and verify same-artifact activate-update returns
 # 409 operation_state_conflict.
-paused_manager_pid="$("${compose[@]}" exec -T cpa-manager-plus sh -ec 'pidof cpa-manager-plus | awk "{print \$1}"')"
-"${compose[@]}" exec -T cpa-manager-plus sh -ec '
+paused_manager_pid="$("${compose[@]}" exec -T cpamp sh -ec 'pidof cpamp | awk "{print \$1}"')"
+"${compose[@]}" exec -T cpamp sh -ec '
   kill -STOP "$1"
   test -x /usr/local/bin/cli-proxy-api
   test ! -e "$2"
@@ -305,7 +305,7 @@ generation_selected="$(printf '%s' "${status_unbundled}" | json_uint_field runti
 uploaded_artifact="$(python3 "${repo_root}/bin/ci/runtime-v8-upload-stage.py" upload-pinned \
   "${cid}" "${bundled_hold_path}" "${rt_root}")"
 [ "${uploaded_artifact}" = "${artifact_a}" ] || fail "uploaded artifact digest ${uploaded_artifact} != ${artifact_a}"
-"${compose[@]}" exec -T cpa-manager-plus sh -ec '
+"${compose[@]}" exec -T cpamp sh -ec '
   mv "$1" /usr/local/bin/cli-proxy-api
   test -x /usr/local/bin/cli-proxy-api
   kill -CONT "$2"
@@ -333,7 +333,7 @@ same_artifact_resp="$(
 [ "$(runtime_cpa_pid)" = "${pid_selected}" ] || fail "same-artifact conflict disturbed running CPA child"
 assert_selection 8.0.55 "${artifact_a}"
 
-"${compose[@]}" exec -T cpa-manager-plus sh -ec 'kill -TERM $(pidof cpamp-runtime-supervisor)'
+"${compose[@]}" exec -T cpamp sh -ec 'kill -TERM $(pidof cpamp-runtime-supervisor)'
 status_b_recreated="$(wait_ready "${artifact_a}" 120)"
 generation_b="$(printf '%s' "${status_b_recreated}" | json_uint_field runtimeGeneration)"
 [ "${generation_b}" != "${generation_selected}" ] || fail "Runtime recreation did not rotate generation"
@@ -352,7 +352,7 @@ case "${failure_code}" in
   activation_start_failed|activation_readiness_failed) ;;
   *) fail "unready C failure code is ${failure_code}" ;;
 esac
-"${compose[@]}" exec -T cpa-manager-plus sh -ec 'chmod 700 "$1" && rm -rf "$1"' sh "${rt_root}/supervisor/artifacts/cpa/7.3.5"
+"${compose[@]}" exec -T cpamp sh -ec 'chmod 700 "$1" && rm -rf "$1"' sh "${rt_root}/supervisor/artifacts/cpa/7.3.5"
 status_after_rollback="$(wait_ready "${artifact_a}" 120)"
 [ "$(printf '%s' "${status_after_rollback}" | json_field recovery.state)" = "armed" ] || fail "rollback 8.0.55 recovery is not armed"
 pid_after_rollback="$(runtime_cpa_pid)"
@@ -361,7 +361,7 @@ retry 30 curl --fail --silent --show-error "${public_origin}/v1/models" >/dev/nu
 assert_selection 8.0.55 "${artifact_a}"
 
 generation_before_second_recreate="$(printf '%s' "${status_after_rollback}" | json_uint_field runtimeGeneration)"
-"${compose[@]}" exec -T cpa-manager-plus sh -ec 'kill -TERM $(pidof cpamp-runtime-supervisor)'
+"${compose[@]}" exec -T cpamp sh -ec 'kill -TERM $(pidof cpamp-runtime-supervisor)'
 status_after_second_recreate="$(wait_ready "${artifact_a}" 120)"
 generation_after_second_recreate="$(printf '%s' "${status_after_second_recreate}" | json_uint_field runtimeGeneration)"
 [ "${generation_after_second_recreate}" != "${generation_before_second_recreate}" ] || fail "second Runtime recreation did not rotate generation"

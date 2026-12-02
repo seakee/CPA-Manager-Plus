@@ -375,7 +375,7 @@ func newFreshApplication(opened *fresh.Opened, cfg config.Config, driver freshro
 		&freshModelsDevModelPriceSyncURL,
 		&freshModelPriceSyncURL,
 		&freshOpenRouterModelPriceSyncURL,
-		"cpa-manager-plus",
+		"cpamp",
 	)
 	a.legacyCollector = legacyCollectorService
 	a.legacyApp = legacyContext
@@ -1099,7 +1099,7 @@ func (a *freshApplication) serve(w http.ResponseWriter, r *http.Request) {
 		if _, err := a.current(r.Context()); err != nil {
 			bootstrapdiscovery.NotReadyHandler{}.ServeHTTP(w, r)
 		} else {
-			handler := healthcontroller.Handler{ServiceID: "cpa-manager-plus"}
+			handler := healthcontroller.Handler{ServiceID: "cpamp"}
 			handler.Health(w, r)
 		}
 		return

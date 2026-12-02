@@ -39,7 +39,7 @@ func parseArgs(args []string, stderr io.Writer) (options, error) {
 	fs.StringVar(&opts.InputPath, "input", "", "existing runtime config path")
 	fs.StringVar(&opts.OutputPath, "output", "", "sanitized runtime config path")
 	fs.Usage = func() {
-		_, _ = fmt.Fprintln(stderr, "Usage: cpa-manager-plus sanitize-runtime-config --input PATH --output PATH")
+		_, _ = fmt.Fprintln(stderr, "Usage: cpamp sanitize-runtime-config --input PATH --output PATH")
 		fs.PrintDefaults()
 	}
 	if err := fs.Parse(args); err != nil {

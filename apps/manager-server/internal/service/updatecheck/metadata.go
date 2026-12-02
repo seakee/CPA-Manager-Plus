@@ -11,14 +11,14 @@ import (
 	"time"
 )
 
-const Repository = "https://github.com/seakee/CPA-Manager-Plus"
+const Repository = "https://github.com/cpamp-hq/cpamp"
 const DocsBaseURL = "https://cpamp-docs.seakee.dev"
-const IndexURL = "https://raw.githubusercontent.com/seakee/CPA-Manager-Plus/update-channel/update-index-v2.json"
+const IndexURL = "https://raw.githubusercontent.com/cpamp-hq/cpamp/update-channel/update-index-v2.json"
 
 var (
 	sha256Pattern       = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
 	sourceCommitPattern = regexp.MustCompile(`^[0-9a-f]{40}$`)
-	nativeAssetPattern  = regexp.MustCompile(`^cpa-manager-plus-native-v2_(.+)_(darwin|linux|windows)_(amd64|arm64)\.(?:tar\.gz|zip)$`)
+	nativeAssetPattern  = regexp.MustCompile(`^cpamp-native-v2_(.+)_(darwin|linux|windows)_(amd64|arm64)\.(?:tar\.gz|zip)$`)
 	slotAssetPattern    = regexp.MustCompile(`^cpamp-slot_(.+)_linux_(amd64|arm64)\.tar\.gz$`)
 )
 
@@ -200,7 +200,7 @@ func safeUpgradeGuideURL(raw string) bool {
 	cleanPath := path.Clean(u.Path)
 	switch u.Host {
 	case "github.com":
-		return strings.HasPrefix(cleanPath, "/seakee/CPA-Manager-Plus/") && len(cleanPath) > len("/seakee/CPA-Manager-Plus/")
+		return strings.HasPrefix(cleanPath, "/cpamp-hq/cpamp/") && len(cleanPath) > len("/cpamp-hq/cpamp/")
 	case "cpamp-docs.seakee.dev":
 		return strings.HasPrefix(cleanPath, "/") && cleanPath != "/"
 	default:
@@ -248,7 +248,7 @@ func (info ReleaseInfo) Validate(tag string) error {
 		default:
 			return errors.New("invalid docker image role")
 		}
-		if img.Name != "seakee/cpa-manager-plus" && img.Name != "ghcr.io/seakee/cpa-manager-plus" {
+		if img.Name != "seakee/cpamp" && img.Name != "ghcr.io/cpamp-hq/cpamp" {
 			return errors.New("invalid docker image repository")
 		}
 		if img.Tag != expectedTag {

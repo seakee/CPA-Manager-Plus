@@ -7,7 +7,8 @@ type StorageLike = {
   clear: () => void;
 };
 
-const STORAGE_KEY = 'cpa_manager_accounts_pinned_v1';
+const STORAGE_KEY = 'cpamp_accounts_pinned_v1';
+const LEGACY_STORAGE_KEY = 'cpa_manager_accounts_pinned_v1';
 
 const createMemoryStorage = (): StorageLike => {
   const store = new Map<string, string>();
@@ -70,7 +71,7 @@ describe('usePinnedAccountsStore persistence', () => {
 
   it('adopts the pin list that 1.x wrote as a bare array', async () => {
     storage.setItem(
-      STORAGE_KEY,
+      LEGACY_STORAGE_KEY,
       JSON.stringify(['xai.json\u0000auth-7', 1, '', 'xai.json\u0000auth-7', 'codex.json\u0000auth-1'])
     );
 
@@ -81,6 +82,22 @@ describe('usePinnedAccountsStore persistence', () => {
     ]);
   });
 
+
+  it('hydrates a legacy envelope and saves changes under the CPAMP key', async () => {
+    const key = 'codex.json\u0000auth-1';
+    storage.setItem(LEGACY_STORAGE_KEY, JSON.stringify({ state: { pinnedKeys: [key] }, version: 0 }));
+
+    const { usePinnedAccountsStore } = await loadStore();
+    expect(usePinnedAccountsStore.getState().pinnedKeys).toEqual([key]);
+    expect(storage.getItem(STORAGE_KEY)).toBeNull();
+
+    usePinnedAccountsStore.getState().clearPinned();
+    expect(JSON.parse(storage.getItem(STORAGE_KEY) ?? 'null')).toMatchObject({
+      state: { pinnedKeys: [] },
+    });
+    const reloaded = await loadStore();
+    expect(reloaded.usePinnedAccountsStore.getState().pinnedKeys).toEqual([]);
+  });
   it('survives corrupt stored data', async () => {
     storage.setItem(STORAGE_KEY, '{broken');
 

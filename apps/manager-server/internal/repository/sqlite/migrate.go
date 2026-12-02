@@ -279,7 +279,7 @@ const CurrentSchemaGeneration = 1
 const minimumCompatibleAppVersion = "v2.0.0-beta.1"
 
 var (
-	ErrIncompatibleNewerSchema   = errors.New("database requires a newer CPA Manager Plus")
+	ErrIncompatibleNewerSchema   = errors.New("database requires a newer CPAMP")
 	ErrIncompatibleSchemaVersion = ErrIncompatibleNewerSchema
 )
 

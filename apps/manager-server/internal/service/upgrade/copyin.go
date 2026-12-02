@@ -192,7 +192,7 @@ func CopyIn(ctx context.Context, options Options) (Result, error) {
 	if inFlight {
 		marker, found, err := copyinmarker.Read(paths.Root)
 		if err := copyinmarker.DatabaseSidecarsAbsent(paths.Database); err != nil {
-			return Result{}, unresumable("the unfinished copy-in target has a database sidecar; preserve the target and marker, move the foreign database and sidecars aside, then run `cpa-manager-plus upgrade run`", err)
+			return Result{}, unresumable("the unfinished copy-in target has a database sidecar; preserve the target and marker, move the foreign database and sidecars aside, then run `cpamp upgrade run`", err)
 		}
 		if err != nil || !found {
 			return Result{}, unresumable("the copy-in marker changed while resuming; preserve the data root and recover from the verified bundle", err)
@@ -217,7 +217,7 @@ func CopyIn(ctx context.Context, options Options) (Result, error) {
 			if !found || recorded.BackupManifestSHA256 != marker.BackupManifestSHA256 ||
 				recorded.SourceKind != marker.SourceKind || recorded.SourceFingerprintBefore != marker.SourceFingerprintBefore ||
 				recorded.SourceFingerprintAfter != marker.SourceFingerprintAfter {
-				return Result{}, unresumable("the target database has no committed row for this copy-in; preserve the target and marker, move unexpected database members out of this data root, then run `cpa-manager-plus upgrade run`", nil)
+				return Result{}, unresumable("the target database has no committed row for this copy-in; preserve the target and marker, move unexpected database members out of this data root, then run `cpamp upgrade run`", nil)
 			}
 			completed, err := completedResult(ctx, paths, bundleDir, recorded, result, snapshot.DB())
 			if err != nil {
@@ -672,7 +672,7 @@ func ReadRecordFrom(ctx context.Context, db *sql.DB) (model.UpgradeOperation, bo
 	}
 	if len(missing) > 0 {
 		return model.UpgradeOperation{}, false, newUpgradeError(UpgradeErrorStoreSchemaOutdated,
-			fmt.Sprintf("this Manager store predates the current build's upgrade table (missing %s), so its operation cannot be read read-only; stop the v2 Manager and run `cpa-manager-plus upgrade migrate`, which opens the store writable under the v2 process lock and adds them (it refuses a store that carries no recorded copy-in)",
+			fmt.Sprintf("this Manager store predates the current build's upgrade table (missing %s), so its operation cannot be read read-only; stop the v2 Manager and run `cpamp upgrade migrate`, which opens the store writable under the v2 process lock and adds them (it refuses a store that carries no recorded copy-in)",
 				strings.Join(missing, ", ")), nil)
 	}
 	operation, found, err := repository.Get(ctx)
@@ -1273,7 +1273,7 @@ func manifestDigest(ctx context.Context, bundleDir string) (string, error) {
 func copyInInFlight(paths targetPaths) (bool, error) {
 	_, found, err := copyinmarker.Read(paths.Root)
 	if err != nil {
-		return false, unresumable("the copy-in marker is unreadable or uses an older version or unknown phase; preserve the data root and verified bundle, recover into an empty v2 data root with `cpa-manager-plus upgrade run`", err)
+		return false, unresumable("the copy-in marker is unreadable or uses an older version or unknown phase; preserve the data root and verified bundle, recover into an empty v2 data root with `cpamp upgrade run`", err)
 	}
 	return found, nil
 }
@@ -1343,7 +1343,7 @@ func markerDescribesTarget(marker copyinmarker.Marker, paths targetPaths, digest
 func refuseTargetDatabase(paths targetPaths) error {
 	for _, suffix := range []string{"", "-wal", "-shm", "-journal"} {
 		if _, err := os.Lstat(paths.Database + suffix); err == nil {
-			return unresumable("the v2 data root already holds a database or sidecar without this copy-in's committed row; preserve the marker and move the foreign database and sidecars aside before running `cpa-manager-plus upgrade run`", nil)
+			return unresumable("the v2 data root already holds a database or sidecar without this copy-in's committed row; preserve the marker and move the foreign database and sidecars aside before running `cpamp upgrade run`", nil)
 		} else if !os.IsNotExist(err) {
 			return err
 		}
@@ -1442,7 +1442,7 @@ func validateStagedDatabase(paths targetPaths, databasePath string, closed bool)
 
 func requirePublishedCopyIn(paths targetPaths) error {
 	if err := copyinmarker.RequirePublishedDatabase(paths.Database); err != nil {
-		return unresumable("the published copy-in target is not a regular, sidecar-free database; preserve the target and marker, move foreign database members aside, then run `cpa-manager-plus upgrade run`", err)
+		return unresumable("the published copy-in target is not a regular, sidecar-free database; preserve the target and marker, move foreign database members aside, then run `cpamp upgrade run`", err)
 	}
 	return nil
 }

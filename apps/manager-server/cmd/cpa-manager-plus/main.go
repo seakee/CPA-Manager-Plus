@@ -78,11 +78,11 @@ func main() {
 			return
 		case "initialize":
 			if len(os.Args) == 3 && (os.Args[2] == "--help" || os.Args[2] == "-h") {
-				fmt.Fprintln(os.Stdout, "Usage: cpa-manager-plus initialize\nAdmit the real Fresh Manager store and print one short-lived Bootstrap fragment handoff to this host caller, then exit. Existing Fresh operations resume without resetting Admin. Stop the writable service before reissue/resume; the initial read-only listener may remain running. No service-log credential delivery. Unknown/legacy sources remain blocked.")
+				fmt.Fprintln(os.Stdout, "Usage: cpamp initialize\nAdmit the real Fresh Manager store and print one short-lived Bootstrap fragment handoff to this host caller, then exit. Existing Fresh operations resume without resetting Admin. Stop the writable service before reissue/resume; the initial read-only listener may remain running. No service-log credential delivery. Unknown/legacy sources remain blocked.")
 				return
 			}
 			if len(os.Args) != 2 {
-				log.Fatal("Usage: cpa-manager-plus initialize")
+				log.Fatal("Usage: cpamp initialize")
 			}
 			if err := runFreshInitialize(context.Background(), os.Stdout); err != nil {
 				log.Print(freshInitializeErrorMessage(err))
@@ -198,13 +198,18 @@ func main() {
 }
 
 func startupPreflightTimeout() (time.Duration, error) {
-	value := strings.TrimSpace(os.Getenv("CPA_MANAGER_PREFLIGHT_TIMEOUT"))
+	envKey := "CPAMP_PREFLIGHT_TIMEOUT"
+	value := strings.TrimSpace(os.Getenv(envKey))
+	if value == "" {
+		envKey = "CPA_MANAGER_PREFLIGHT_TIMEOUT"
+		value = strings.TrimSpace(os.Getenv(envKey))
+	}
 	if value == "" {
 		return 2 * time.Minute, nil
 	}
 	timeout, err := time.ParseDuration(value)
 	if err != nil || timeout <= 0 {
-		return 0, errors.New("CPA_MANAGER_PREFLIGHT_TIMEOUT must be a positive duration, for example 2m or 5m")
+		return 0, fmt.Errorf("%s must be a positive duration, for example 2m or 5m", envKey)
 	}
 	return timeout, nil
 }
@@ -273,7 +278,7 @@ func runServerWithOptions(options legacypreflight.Options) {
 	}
 	defer func() { _ = server.Close() }()
 	serverResult := make(chan error, 1)
-	log.Printf("cpa-manager-plus listening on %s", listener.Addr())
+	log.Printf("cpamp listening on %s", listener.Addr())
 	go serveHTTPServer(server, listener, stop, serverResult)
 	// A Fresh store can only have been admitted by the bounded host command.
 	// Retain that ownership through this service incarnation and bypass every
@@ -408,12 +413,12 @@ func runServerWithOptions(options legacypreflight.Options) {
 	if err != nil {
 		log.Fatalf("bootstrap manager server: %v", err)
 	}
-	log.Printf("CPA Manager Plus administrator authority loaded")
+	log.Printf("CPAMP administrator authority loaded")
 	if bootstrapResult.DataKeyCreated {
-		log.Printf("CPA Manager Plus data key created at %s", cfg.DataKeyPath)
+		log.Printf("CPAMP data key created at %s", cfg.DataKeyPath)
 	}
 	if bootstrapResult.MigratedLegacy {
-		log.Printf("CPA Manager Plus legacy data migrated")
+		log.Printf("CPAMP legacy data migrated")
 	}
 
 	manager := collector.NewManager(cfg, db)
@@ -526,7 +531,7 @@ func runServerWithOptions(options legacypreflight.Options) {
 		bgWG.Add(1)
 		go func() {
 			defer bgWG.Done()
-			log.Printf("cpa-manager-plus pprof listening on %s", pprofServer.Addr)
+			log.Printf("cpamp pprof listening on %s", pprofServer.Addr)
 			if err := pprofServer.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 				log.Printf("pprof server: %v", err)
 			}

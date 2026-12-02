@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Opt-in host bind storage helper for CPA Manager Plus v2:
+# Opt-in host bind storage helper for CPAMP v2:
 #   prepare  Prepare and verify a POSIX host directory for docker-compose.bind.yml
 #   migrate  Copy existing Docker named volumes into a prepared host bind directory
 #            using tar --numeric-owner while keeping original volumes untouched.
@@ -19,7 +19,7 @@ Usage:
 prepare options:
   --data-dir PATH          host directory to bind at /data (required)
   --create                 create --data-dir if it does not exist
-  --image REF              target v2 image for cpamp-launcher probe (default: seakee/cpa-manager-plus:latest)
+  --image REF              target v2 image for cpamp-launcher probe (default: seakee/cpamp:latest)
   --target-image REF       alias for --image
   --pull                   pull target image before running storage-check
   --allow-existing         verify an existing non-empty directory instead of requiring empty
@@ -32,7 +32,7 @@ migrate options:
   --container NAME_OR_ID   source v2 Docker container (auto-detects /data and /runtime volumes)
   --data-volume NAME       explicit source named volume for /data
   --runtime-volume NAME    optional explicit source named volume for /runtime
-  --target-image REF       target v2 image with storage-check (default: seakee/cpa-manager-plus:latest)
+  --target-image REF       target v2 image with storage-check (default: seakee/cpamp:latest)
   --image REF              alias for --target-image
   --pull                   pull --target-image before running pre-stop checks
   --env-file PATH          write CPAMP_DATA_DIR, CPAMP_STORAGE_ID, and CPAMP_IMAGE to an env file
@@ -201,7 +201,7 @@ validate_env_file_path() {
       fail "Refusing to overwrite existing file at --env-file: $resolved"
     fi
     IFS= read -r first_line < "$resolved" || true
-    [[ "$first_line" == '# Managed by CPA Manager Plus'* ]] ||
+    [[ "$first_line" == '# Managed by CPAMP'* || "$first_line" == '# Managed by CPA Manager Plus'* ]] ||
       fail "Refusing to overwrite unmanaged existing file at --env-file: $resolved"
   fi
   resolved_env_file="$resolved"
@@ -216,7 +216,7 @@ write_compose_env_file() {
   (
     umask 022
     set -o noclobber
-    printf '# Managed by CPA Manager Plus (v2-host-bind-storage)\n'
+    printf '# Managed by CPAMP (v2-host-bind-storage)\n'
     printf 'CPAMP_DATA_DIR=%s\n' "$(dotenv_quote data_dir "$data_dir")"
     printf 'CPAMP_STORAGE_ID=%s\n' "$(dotenv_quote storage_id "$storage_id")"
     printf 'CPAMP_IMAGE=%s\n' "$(dotenv_quote target_image "$target_img")"
@@ -261,7 +261,7 @@ cmd_prepare() {
   if [ -n "$target_image" ] && [ -n "$image" ] && [ "$target_image" != "$image" ]; then
     fail "Conflicting --target-image ($target_image) and --image ($image)"
   fi
-  image="${target_image:-${image:-seakee/cpa-manager-plus:latest}}"
+  image="${target_image:-${image:-seakee/cpamp:latest}}"
   [ -n "$data_dir" ] || fail '--data-dir is required'
   if [ -n "$storage_id" ]; then
     valid_storage_id "$storage_id" || fail "Invalid --storage-id: $storage_id"
@@ -379,7 +379,7 @@ cmd_migrate() {
   if [ -n "$target_image" ] && [ -n "$image" ] && [ "$target_image" != "$image" ]; then
     fail "Conflicting --target-image ($target_image) and --image ($image)"
   fi
-  target_image="${target_image:-${image:-seakee/cpa-manager-plus:latest}}"
+  target_image="${target_image:-${image:-seakee/cpamp:latest}}"
 
   [ -n "$target_data_dir" ] || fail '--target-data-dir is required'
   [ -z "$container_arg" ] || object_name container "$container_arg"
@@ -398,13 +398,13 @@ cmd_migrate() {
 
   if [ -z "$container_arg" ] && [ -z "$data_volume" ]; then
     local discovered='' count=0 candidate=''
-    discovered="$(docker ps -aq --filter label=com.docker.compose.service=cpa-manager-plus)" || fail 'Failed to query Docker containers'
+    discovered="$(docker ps -aq --filter label=com.docker.compose.service=cpamp)" || fail 'Failed to query Docker containers'
     while IFS= read -r candidate; do
       [ -n "$candidate" ] || continue
       container_arg="$candidate"
       count=$((count + 1))
     done <<< "$discovered"
-    [ "$count" = 1 ] || fail 'Specify --container or --data-volume explicitly (no unique Compose cpa-manager-plus container found)'
+    [ "$count" = 1 ] || fail 'Specify --container or --data-volume explicitly (no unique Compose cpamp container found)'
   fi
 
   if [ -n "$container_arg" ]; then

@@ -51,8 +51,8 @@ const values = name => args.flatMap((v, i) => v === name ? [args[i + 1]] : []);
 const container = name => Object.values(s.containers).filter(Boolean).find(c => c.id === name || c.name === name);
 
 const allowedEnvValueReads = new Set([
-  'USAGE_DATA_DIR', 'USAGE_DB_PATH', 'CPA_MANAGER_DATA_KEY_PATH',
-  'CPA_MANAGER_CONFIG', 'CPA_MANAGER_DATA_KEY_FILE', 'CPAMP_PUBLIC_ORIGIN',
+  'USAGE_DATA_DIR', 'USAGE_DB_PATH', 'CPAMP_DATA_KEY_PATH', 'CPA_MANAGER_DATA_KEY_PATH',
+  'CPAMP_CONFIG', 'CPA_MANAGER_CONFIG', 'CPAMP_DATA_KEY_FILE', 'CPA_MANAGER_DATA_KEY_FILE', 'CPAMP_PUBLIC_ORIGIN',
   'CPAMP_UPGRADE_WORKER_SOCKET', 'CPAMP_UPGRADE_SOURCE_ROOT',
   'CPAMP_UPGRADE_CPA_ROOT', 'CPAMP_UPGRADE_CPA_AUTH_ROOT',
   'CPAMP_UPGRADE_CPA_VERSION', 'CPAMP_LEGACY_ROOT', 'CPAMP_RUNTIME_DATA_DIR',
@@ -61,9 +61,9 @@ const allowedEnvValueReads = new Set([
   'CPA_CONFIG_PATH', 'CPAMP_RUNTIME_TOKEN_FILE', 'HOST', 'PORT', 'TZ',
 ]);
 const forbiddenSecretEnvReads = new Set([
-  'CPA_MANAGEMENT_KEY', 'CPA_MANAGER_ADMIN_KEY', 'CPA_MANAGER_DATA_KEY',
+  'CPA_MANAGEMENT_KEY', 'CPAMP_ADMIN_KEY', 'CPA_MANAGER_ADMIN_KEY', 'CPAMP_DATA_KEY', 'CPA_MANAGER_DATA_KEY',
 ]);
-const allowedEnvPresenceChecks = new Set(['CPA_MANAGER_DATA_KEY', 'CPAMP_LEGACY_ROOT', 'CPA_MANAGEMENT_KEY']);
+const allowedEnvPresenceChecks = new Set(['CPAMP_DATA_KEY', 'CPA_MANAGER_DATA_KEY', 'CPAMP_LEGACY_ROOT', 'CPA_MANAGEMENT_KEY']);
 const isAllowedInheritedEnvKey = key => (
   !forbiddenSecretEnvReads.has(key) &&
   Array.isArray(s.allowedInheritedEnvKeys) &&
@@ -389,7 +389,7 @@ if (args[0] === 'run') {
     }
     out(JSON.stringify({ ok: true, dataDir: '/data', storageId: currentID, storageIdInitialized: initialized }));
   }
-  if (entry !== '/usr/local/bin/cpa-manager-plus') throw new Error('Unexpected entrypoint');
+  if (entry !== '/usr/local/bin/cpamp') throw new Error('Unexpected entrypoint');
   const srcMount = mounts.find(m => m.dst === '/upgrade/source');
   const dataMount = mounts.find(m => m.dst === '/data');
   const backupMount = mounts.find(m => m.dst === '/upgrade/backup');
@@ -621,7 +621,7 @@ if (args[0] === 'exec') {
     }
     save(); exit(1);
   }
-  if (cmd[0] === '/usr/local/bin/cpa-manager-plus' && cmd[1] === 'upgrade' && cmd[2] === 'status') {
+  if (cmd[0] === '/usr/local/bin/cpamp' && cmd[1] === 'upgrade' && cmd[2] === 'status') {
     if (cmd[cmd.indexOf('--db-path') + 1] !== '/data/usage.sqlite') throw new Error('Unexpected status --db-path');
     if (s.statusTransientFailures && s.statusTransientFailures > 0) {
       s.statusTransientFailures -= 1;
@@ -643,7 +643,7 @@ if (args[0] === 'exec') {
     }
     out('stage: ' + s.operationStage + '\ndomains done: source_copy');
   }
-  if (cmd[0] === '/usr/local/bin/cpa-manager-plus' && cmd[1] === 'access' && cmd[2] === 'show') {
+  if (cmd[0] === '/usr/local/bin/cpamp' && cmd[1] === 'access' && cmd[2] === 'show') {
     if (cmd[cmd.indexOf('--db-path') + 1] !== '/data/usage.sqlite') throw new Error('Unexpected access show --db-path');
     if (s.accessShowFails) refuse('Cannot read access configuration');
     if (s.committedExternalCpaUrl) {
@@ -712,7 +712,7 @@ if (args[0] === 'compose') {
   const overrideFile = composeFiles.find(cf => cf.endsWith('compose.handoff.override.yml'));
   const overrideText = overrideFile ? fs.readFileSync(overrideFile, 'utf8') : '';
   const parseOverrideLabels = () => {
-    const res = { 'com.docker.compose.project': projectName, 'com.docker.compose.service': 'cpa-manager-plus' };
+    const res = { 'com.docker.compose.project': projectName, 'com.docker.compose.service': 'cpamp' };
     const opMatch = overrideText.match(/dev\.cpamp\.upgrade\.operation:\s*'([^']*)'/);
     if (opMatch) res['dev.cpamp.upgrade.operation'] = opMatch[1].replace(/''/g, "'").replace(/\$\$/g, '$');
     return res;
@@ -734,7 +734,7 @@ if (args[0] === 'compose') {
       CPAMP_PUBLIC_ORIGIN: effectiveVar('CPAMP_PUBLIC_ORIGIN'),
       CPAMP_RUNTIME_TOKEN_FILE: '/data/runtime-secret/token',
       USAGE_DB_PATH: '/data/usage.sqlite',
-      CPA_MANAGER_DATA_KEY_PATH: '/data/data.key',
+      CPAMP_DATA_KEY_PATH: '/data/data.key',
       CPA_CONFIG_PATH: '/data/cpa/config.yaml',
       HOST: '127.0.0.1',
       PORT: '18318',
@@ -777,7 +777,7 @@ if (args[0] === 'compose') {
       refuse('Incomplete compose env file');
     }
     if (s.injectForeignServiceInConfig) {
-      out('services:\n  cpa-manager-plus:\n    image: ' + yamlQuote(effImg) + '\n  sidecar:\n    image: alpine:3.21');
+      out('services:\n  cpamp:\n    image: ' + yamlQuote(effImg) + '\n  sidecar:\n    image: alpine:3.21');
     }
     const labels = parseOverrideLabels();
     const envs = parseOverrideEnv();
@@ -789,7 +789,7 @@ if (args[0] === 'compose') {
     const lines = [
       'name: ' + projectName,
       'services:',
-      '  cpa-manager-plus:',
+      '  cpamp:',
       ...(hasBuildBlock ? ['    build:', '      context: ' + yamlQuote(require('node:path').dirname(composeFiles[0]))] : []),
       ...quotedSiblingLines,
       '    environment:',
@@ -833,8 +833,8 @@ if (args[0] === 'compose') {
     out(lines.join('\n'));
   }
   if (sub[0] === 'up' && (sub.includes('--no-start') || sub.includes('-d'))) {
-    if (!sub.includes('--no-deps') || !sub.includes('--no-build') || sub.at(-1) !== 'cpa-manager-plus') {
-      throw new Error('Expected scoped compose up --no-deps --no-build ... cpa-manager-plus, got: ' + JSON.stringify(sub));
+    if (!sub.includes('--no-deps') || !sub.includes('--no-build') || sub.at(-1) !== 'cpamp') {
+      throw new Error('Expected scoped compose up --no-deps --no-build ... cpamp, got: ' + JSON.stringify(sub));
     }
     if (s.failComposeCreateOnce) { s.failComposeCreateOnce = false; refuse('Synthetic compose create interruption'); }
     if (sub.includes('-d') && s.failComposeUpOnce) { s.failComposeUpOnce = false; refuse('Synthetic compose up interruption'); }
@@ -853,7 +853,7 @@ if (args[0] === 'compose') {
       : undefined;
     s.containers.composeTarget = {
       id: cid,
-      name: projectName + '-cpa-manager-plus-1',
+      name: projectName + '-cpamp-1',
       image: effImg,
       imageRef: effImg,
       running: !sub.includes('--no-start'),
@@ -869,10 +869,10 @@ if (args[0] === 'compose') {
       ...(rawEnvEntries ? { rawEnvEntries } : {}),
       ports: parseOverridePorts(),
     };
-    out('Container ' + projectName + '-cpa-manager-plus-1 Created');
+    out('Container ' + projectName + '-cpamp-1 Created');
   }
   if (sub[0] === 'start') throw new Error('Start must address the verified full ID');
-  if (sub[0] === 'ps' && (sub[1] === '-q' || sub[1] === '-aq') && sub[2] === 'cpa-manager-plus') {
+  if (sub[0] === 'ps' && (sub[1] === '-q' || sub[1] === '-aq') && sub[2] === 'cpamp') {
     if (s.failAfterUnrecordedComposeCreate) {
       s.failAfterUnrecordedComposeCreate = false;
       refuse('Synthetic interruption after compose create before recording container ID');
@@ -3030,7 +3030,7 @@ test('--target-data-dir writes manifest_version=2, runs single-bind-data topolog
 
   const custom = join(fx.root, 'custom.yml');
   for (const field of ['entrypoint: [other]', 'command: [other]', 'user: nobody', 'privileged: true', 'cap_add: [ALL]', 'cap_drop: [ALL]', 'devices: [/dev/null]', 'security_opt: [no-new-privileges]', 'ipc: host', 'pid: host']) {
-    writeFileSync(custom, 'services:\n  cpa-manager-plus:\n    ' + field + '\n');
+    writeFileSync(custom, 'services:\n  cpamp:\n    ' + field + '\n');
     const result = fx.invoke(['--handoff-compose', '--compose-file', custom, '--confirm']);
     assert.notEqual(result.status, 0, field);
     assert.match(result.stderr, /override|privileged/);
@@ -3038,7 +3038,7 @@ test('--target-data-dir writes manifest_version=2, runs single-bind-data topolog
   }
   // P2 #2: Quoted sibling keys ("command":, 'entrypoint':) right after build: are NOT stripped by strip_compose_service_build_block and trigger rejection.
   for (const quotedLine of ['    "command": ["sh", "-c", "override"]', "    'entrypoint': ['/bin/sh']", '    "unknown_prop": true']) {
-    writeFileSync(custom, 'services:\n  cpa-manager-plus:\n    build:\n      context: .\n' + quotedLine + '\n');
+    writeFileSync(custom, 'services:\n  cpamp:\n    build:\n      context: .\n' + quotedLine + '\n');
     const quotedRes = fx.invoke(['--handoff-compose', '--compose-file', custom, '--confirm']);
     assert.notEqual(quotedRes.status, 0, quotedLine);
     assert.match(quotedRes.stderr, /override|Unexpected Compose service field|differs from the baseline bind contract/);
@@ -3046,7 +3046,7 @@ test('--target-data-dir writes manifest_version=2, runs single-bind-data topolog
   }
   // P1: Passing --compose-file pointing to state_dir/compose.baseline.bind.yml (or tampered/symlinked baseline) fails closed without modifying operator file.
   const reservedBaseline = join(fx.stateDir, 'compose.baseline.bind.yml');
-  const operatorComposeContent = '# operator custom file — must never be overwritten\nservices:\n  cpa-manager-plus:\n    image: custom:tag\n';
+  const operatorComposeContent = '# operator custom file — must never be overwritten\nservices:\n  cpamp:\n    image: custom:tag\n';
   writeFileSync(reservedBaseline, operatorComposeContent, { mode: 0o600 });
   const collideRes = fx.invoke(['--handoff-compose', '--compose-file', reservedBaseline, '--confirm']);
   assert.notEqual(collideRes.status, 0);
@@ -3067,7 +3067,7 @@ test('--target-data-dir writes manifest_version=2, runs single-bind-data topolog
   rmSync(reservedBaseline);
   // P1-2: Foreign service, /runtime mount, or mismatched port in rendered compose config fails closed BEFORE stopping target container.
   for (const [faultKey, expectedPattern] of [
-    ['injectForeignServiceInConfig', /must define only the cpa-manager-plus service/],
+    ['injectForeignServiceInConfig', /must define only the cpamp service/],
     ['injectRuntimeMountInConfig', /Compose volume #2 must be type=bind|must define exactly 1 bind mount/],
     ['injectBadPortInConfig', /published port/],
   ]) {
@@ -3113,7 +3113,7 @@ test('--target-data-dir writes manifest_version=2, runs single-bind-data topolog
   assert.equal(upCall.seenEnv.CUSTOM_PROXY, 'http://proxy.internal:8080');
 
   const envFileContent = readFileSync(mHanded.handoff_env_file, 'utf8');
-  assert.match(envFileContent, /^# Managed by CPA Manager Plus /);
+  assert.match(envFileContent, /^# Managed by CPAMP /);
   const expectedEscapedDir = mHanded.target_data_dir.replace(/([\\"$])/g, '\\$1');
   assert.ok(envFileContent.includes(`CPAMP_DATA_DIR="${expectedEscapedDir}"`));
   assert.ok(envFileContent.includes(`CPAMP_STORAGE_ID="${mHanded.target_storage_id}"`));
@@ -3156,7 +3156,7 @@ test('--target-data-dir writes manifest_version=2, runs single-bind-data topolog
     });
     assert.equal(realCfg.status, 0, realCfg.stderr);
     const parsedReal = JSON.parse(realCfg.stdout);
-    const realSvc = parsedReal.services['cpa-manager-plus'];
+    const realSvc = parsedReal.services['cpamp'];
     assert.equal(realSvc.volumes.length, 1);
     assert.equal(realSvc.volumes[0].type, 'bind');
     assert.equal(realSvc.volumes[0].source.replace(/\$\$/g, '$'), mHanded.target_data_dir);
@@ -3552,7 +3552,7 @@ test('Real docker compose config validates isolated --compose-file copies, runti
         encoding: 'utf8',
         input: [
           'services:',
-          '  cpa-manager-plus:',
+          '  cpamp:',
           '    build:',
           '      context: /isolated/dir',
           '      dockerfile: Dockerfile',
@@ -3568,7 +3568,7 @@ test('Real docker compose config validates isolated --compose-file copies, runti
       stripProbe.stdout,
       [
         'services:',
-        '  cpa-manager-plus:',
+        '  cpamp:',
         '    "command": ["sh", "-c", "override"]',
         "    'entrypoint': ['/bin/sh']",
         '    image: example:latest',

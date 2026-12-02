@@ -5,12 +5,12 @@
   <img src="logo.svg" alt="CPAMP" width="480">
 </picture>
 
-# CPA Manager Plus
+# CPAMP
 
-[![Release](https://img.shields.io/github/v/release/seakee/CPA-Manager-Plus?style=flat-square)](https://github.com/seakee/CPA-Manager-Plus/releases/latest)
-[![License](https://img.shields.io/github/license/seakee/CPA-Manager-Plus?style=flat-square&color=blue)](https://github.com/seakee/CPA-Manager-Plus/blob/main/LICENSE)
-[![Docker Pulls](https://img.shields.io/docker/pulls/seakee/cpa-manager-plus?style=flat-square)](https://hub.docker.com/r/seakee/cpa-manager-plus)
-[![Stars](https://img.shields.io/github/stars/seakee/CPA-Manager-Plus?style=flat-square&label=stars)](https://github.com/seakee/CPA-Manager-Plus/stargazers)
+[![Release](https://img.shields.io/github/v/release/cpamp-hq/cpamp?style=flat-square)](https://github.com/cpamp-hq/cpamp/releases/latest)
+[![License](https://img.shields.io/github/license/cpamp-hq/cpamp?style=flat-square&color=blue)](https://github.com/cpamp-hq/cpamp/blob/main/LICENSE)
+[![Docker Pulls](https://img.shields.io/docker/pulls/seakee/cpamp?style=flat-square)](https://hub.docker.com/r/seakee/cpamp)
+[![Stars](https://img.shields.io/github/stars/cpamp-hq/cpamp?style=flat-square&label=stars)](https://github.com/cpamp-hq/cpamp/stargazers)
 
 A self-hosted CPA / CLIProxyAPI management panel and AI gateway observability dashboard for requests, usage, cost, quota, failures, and account health.
 
@@ -125,7 +125,7 @@ See [Choosing A CPA Panel](https://cpamp-docs.seakee.dev/next/en/guide/choosing-
 
 ### Production Operations
 
-- Run CPAMP Full Mode as one Docker container or a native Linux, macOS, or Windows package for amd64/arm64; the full stack can run alongside CPA.
+- Run CPAMP Full Mode as one Docker container or via the native Linux package for v2 Beta. See the 1.x docs for its native platform support.
 - Keep request history, Manager configuration, automation state, and model prices in local files with no account registration or telemetry SDK.
 - Back up SQLite files together with `data.key` to preserve encrypted CPA Management Keys.
 - If you harden the runtime with a read-only root filesystem or a non-root user, give SQLite a writable temporary directory and a writable database file; see [Read-Only Root Filesystem](https://cpamp-docs.seakee.dev/next/en/deployment/docker.html).
@@ -136,12 +136,12 @@ CPAMP manages and observes CPA / CLIProxyAPI. Managed ingress routes prefixed in
 
 ## Quick Start
 
-### Installer
+### Installer (1.x Stable)
 
-For a guided full-stack or CPAMP-only deployment:
+For a guided 1.x full-stack or CPAMP-only deployment:
 
 ```bash
-curl -fsSLO https://raw.githubusercontent.com/seakee/CPA-Manager-Plus/main/bin/install-cpamp.sh
+curl -fsSLO https://raw.githubusercontent.com/cpamp-hq/cpamp/main/bin/install-cpamp.sh
 bash install-cpamp.sh
 ```
 
@@ -151,53 +151,24 @@ Preview without deploying:
 CPAMP_DRY_RUN=1 bash install-cpamp.sh
 ```
 
-See [One-Click Installer](https://cpamp-docs.seakee.dev/next/en/deployment/installer.html) for upgrade, repair, and admin-key recovery behavior.
+See the [1.x installer guide](https://cpamp-docs.seakee.dev/en/deployment/installer.html) for upgrade, repair, and admin-key recovery. The installer still uses the 1.x image and service names.
 
-### CPA + CPAMP Together
+### Docker (v2 Beta)
 
-```yaml
-services:
-  cli-proxy-api:
-    image: eceasy/cli-proxy-api:latest
-    restart: unless-stopped
-    ports:
-      - '8317:8317'
-    volumes:
-      - cpa-data:/app/data
-
-  cpa-manager-plus:
-    image: seakee/cpa-manager-plus:latest
-    restart: unless-stopped
-    ports:
-      - '18317:18317'
-    volumes:
-      - cpa-manager-plus-data:/data
-
-volumes:
-  cpa-data:
-  cpa-manager-plus-data:
-```
-
-```bash
-docker compose up -d
-```
-
-Open the 1.x Stable panel at `http://<host>:18317/management.html`, retrieve the CPAMP Admin Key from the Manager Server log, then enter the CPA URL and CPA Management Key during setup. The `:latest` tag is 1.x Stable. On v2 Beta, use the installation wizard's management entry and final client addresses: management and inference default to different random prefixes, not a fixed `/console`. `/management.html` returns 404.
-
-### CPAMP Only
-
-If CPA is already running:
+Set `CPAMP_VERSION` to a published v2 Beta Docker tag without the leading `v`, and set `CPAMP_PUBLIC_ORIGIN` to the externally reachable HTTP(S) origin (including the port if needed). The `-full` image bundles CPA; use the tag without `-full` to connect an existing CPA v8 instance. The images are also available from `ghcr.io/cpamp-hq/cpamp`.
 
 ```bash
 docker run -d \
-  --name cpa-manager-plus \
+  --name cpamp \
   --restart unless-stopped \
   -p 18317:18317 \
-  -v cpa-manager-plus-data:/data \
-  seakee/cpa-manager-plus:latest
+  -v cpamp-data:/data \
+  -e CPAMP_PUBLIC_ORIGIN="$CPAMP_PUBLIC_ORIGIN" \
+  seakee/cpamp:"${CPAMP_VERSION}-full"
+docker exec -u 10002:10002 cpamp cpamp initialize
 ```
 
-Recommended CPA version: `v7.1.39+`. The HTTP usage queue needs `v6.10.8+`.
+Open the short-lived Handoff link printed by `cpamp initialize`. Use the management and client addresses from the wizard: management and inference receive separate prefixes, and `/management.html` is not a Full Web entry point. See the [v2 Docker guide](https://cpamp-docs.seakee.dev/next/en/deployment/docker.html) for Compose and external CPA setup.
 
 ## Documentation
 
@@ -222,7 +193,7 @@ Recommended CPA version: `v7.1.39+`. The HTTP usage queue needs `v6.10.8+`.
 - CPA Management Keys are encrypted before SQLite persistence; backups require the SQLite files and `data.key`.
 - Normal APIs and JSONL exports expose redacted failure summaries, never raw failure bodies or stored raw JSON.
 - CPAMP is intended for traffic and credentials you are authorized to operate.
-- Suspect a security vulnerability? [Report it privately](https://github.com/seakee/CPA-Manager-Plus/security/advisories/new) and follow the [Security Policy](SECURITY.md); do not disclose unpatched exploit details in public Issues.
+- Suspect a security vulnerability? [Report it privately](https://github.com/cpamp-hq/cpamp/security/advisories/new) and follow the [Security Policy](SECURITY.md); do not disclose unpatched exploit details in public Issues.
 
 ## Development
 
@@ -277,4 +248,4 @@ docker compose -f docker-compose.manager.yml up --build
 
 ## License
 
-[MIT](https://github.com/seakee/CPA-Manager-Plus/blob/main/LICENSE) — Copyright 2026 Seakee.
+[MIT](https://github.com/cpamp-hq/cpamp/blob/main/LICENSE) — Copyright 2026 Seakee.

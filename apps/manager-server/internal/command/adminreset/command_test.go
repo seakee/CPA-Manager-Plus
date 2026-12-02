@@ -94,7 +94,7 @@ func TestRunRejectsUnrelatedSQLiteDBWithoutMigratingIt(t *testing.T) {
 	var stderr bytes.Buffer
 
 	err = Run(context.Background(), []string{"--db-path", dbPath}, &stdout, &stderr)
-	if err == nil || !strings.Contains(err.Error(), "does not look like a CPA Manager Plus") {
+	if err == nil || !strings.Contains(err.Error(), "does not look like a CPAMP") {
 		t.Fatalf("err = %v", err)
 	}
 	requireNoManagerTables(t, dbPath)

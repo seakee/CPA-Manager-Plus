@@ -1,6 +1,8 @@
-# Migration from CPA-Manager to CPA Manager Plus
+# Migration from CPA-Manager to CPAMP
 
-This guide is for users migrating from the old `seakee/cpa-manager` / CPA-Manager project to `seakee/cpa-manager-plus`. The goal is to preserve historical usage events, model prices, API key aliases, and saved CPA connection settings.
+This guide covers the 1.x bridge from legacy `seakee/cpa-manager` (CPA-Manager) to `seakee/cpa-manager-plus` (CPAMP 1.x), followed by the supported upgrade to CPAMP v2. The goal is to preserve historical usage events, model prices, API key aliases, and saved CPA connection settings. Do not mount the old database directly as a v2 installation.
+
+The commands through **Lost Admin Key Recovery** describe the 1.x bridge and intentionally use the original image, service, key environment variables, and data paths. If you already run CPAMP 1.x, skip those steps and follow the [1.x → v2 migration guide](https://cpamp-docs.seakee.dev/next/en/migration/from-cpa-manager.html) for a qualified source. The v2 destination uses `cpamp` and the `seakee/cpamp` or `ghcr.io/cpamp-hq/cpamp` image.
 
 ## What Changed
 
@@ -131,11 +133,11 @@ Backups must include both SQLite files and `data.key`. Do not upload `data.key` 
 
 ## Lost Admin Key Recovery
 
-Admin-key reset instructions are maintained separately. Stop Manager Server, back up `/data`, and follow [Reset the Manager Server Admin Key](reset-admin-key.md).
+Stop the 1.x Manager and back up `/data` before resetting a lost key. Use the [1.x reset guide](https://cpamp-docs.seakee.dev/en/operations/reset-admin-key.html) with the source binary; the [v2 reset guide](reset-admin-key.md) is for the new deployment.
 
 ## Managed CPA Import
 
-`cpa-manager-plus upgrade cpa-import` stages, binds and connects the v2 destination for a stopped 1.x stack's managed CPA state, and copies the state the source can prove into it. The copy runs under the compiled adoption authority this build carries: the accepted `CPA8-STAGE-r1` staging transition and the accepted `CPA8-ADOPT-RESOURCE-r1` destination replay chain, both pinned to the same CPA v8 artifact. Provider credential files (`cpa-auth-files`), the gateway routing configuration (`cpa-config-routing`) and the provider runtime state (`provider-state-api-keys`) are written into the destination and read back. A build whose compiled record does not prove both consumers refuses with `upgrade_cpa_import_unproven` before the destination is staged, so an unproven build writes nothing.
+`cpamp upgrade cpa-import` stages, binds and connects the v2 destination for a stopped 1.x stack's managed CPA state, and copies the state the source can prove into it. The copy runs under the compiled adoption authority this build carries: the accepted `CPA8-STAGE-r1` staging transition and the accepted `CPA8-ADOPT-RESOURCE-r1` destination replay chain, both pinned to the same CPA v8 artifact. Provider credential files (`cpa-auth-files`), the gateway routing configuration (`cpa-config-routing`) and the provider runtime state (`provider-state-api-keys`) are written into the destination and read back. A build whose compiled record does not prove both consumers refuses with `upgrade_cpa_import_unproven` before the destination is staged, so an unproven build writes nothing.
 
 The rules that matter when you plan the move:
 

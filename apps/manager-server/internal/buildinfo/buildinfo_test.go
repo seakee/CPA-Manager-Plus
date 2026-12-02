@@ -41,7 +41,7 @@ func TestStartupLine(t *testing.T) {
 		Version = "v2.0.0-beta.1"
 		SourceCommit = "72ea1eb9f452e9d9b02d161d33f5736d4cba4d88"
 		BuildDate = "2026-11-23T08:00:00Z"
-		want := "CPA Manager Plus Version: v2.0.0-beta.1, Commit: 72ea1eb9, BuiltAt: 2026-11-23T08:00:00Z"
+		want := "CPAMP Version: v2.0.0-beta.1, Commit: 72ea1eb9, BuiltAt: 2026-11-23T08:00:00Z"
 		if got := StartupLine(); got != want {
 			t.Fatalf("StartupLine() = %q, want %q", got, want)
 		}
@@ -51,7 +51,7 @@ func TestStartupLine(t *testing.T) {
 		Version = ""
 		SourceCommit = ""
 		BuildDate = ""
-		want := "CPA Manager Plus Version: dev, Commit: unknown, BuiltAt: unknown"
+		want := "CPAMP Version: dev, Commit: unknown, BuiltAt: unknown"
 		if got := StartupLine(); got != want {
 			t.Fatalf("StartupLine() = %q, want %q", got, want)
 		}
@@ -63,7 +63,7 @@ func TestStartupLine(t *testing.T) {
 		BuildDate = "2026-11-26T00:00:00Z"
 		t.Setenv("CPAMP_BASE_VERSION", "v2.0.0-beta.1")
 		t.Setenv("CPAMP_RUNNING_SLOT", "v2.0.0-beta.2")
-		want := "CPA Manager Plus Version: v2.0.0-beta.2, Commit: 72ea1eb9, BuiltAt: 2026-11-26T00:00:00Z, BaseVersion: v2.0.0-beta.1, ActiveSlot: v2.0.0-beta.2"
+		want := "CPAMP Version: v2.0.0-beta.2, Commit: 72ea1eb9, BuiltAt: 2026-11-26T00:00:00Z, BaseVersion: v2.0.0-beta.1, ActiveSlot: v2.0.0-beta.2"
 		if got := StartupLine(); got != want {
 			t.Fatalf("StartupLine() = %q, want %q", got, want)
 		}
@@ -75,7 +75,7 @@ func TestStartupLine(t *testing.T) {
 		BuildDate = "2026-11-26T00:00:00Z"
 		t.Setenv("CPAMP_BASE_VERSION", "v2.0.0-beta.1")
 		t.Setenv("CPAMP_RUNNING_SLOT", "")
-		want := "CPA Manager Plus Version: v2.0.0-beta.1, Commit: 72ea1eb9, BuiltAt: 2026-11-26T00:00:00Z"
+		want := "CPAMP Version: v2.0.0-beta.1, Commit: 72ea1eb9, BuiltAt: 2026-11-26T00:00:00Z"
 		if got := StartupLine(); got != want {
 			t.Fatalf("StartupLine() = %q, want %q", got, want)
 		}

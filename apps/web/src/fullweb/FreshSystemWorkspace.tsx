@@ -1127,7 +1127,7 @@ export function FreshSystemWorkspace({
             <li>{c('backup')}</li>
             <li>{c('stop')}</li>
             <li>
-              {c('reset')} <code>cpa-manager-plus reset-admin-key</code>
+              {c('reset')} <code>cpamp reset-admin-key</code>
             </li>
             <li>{c('restart')}</li>
           </ol>

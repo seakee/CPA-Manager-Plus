@@ -10,6 +10,9 @@ import {
   type UsageImportStorage,
 } from './usageImportSession';
 
+const STORAGE_KEY = 'cpamp:usage-import-sessions:v1';
+const LEGACY_STORAGE_KEY = 'cpa-manager-plus:usage-import-sessions:v1';
+
 class MemoryStorage implements UsageImportStorage {
   readonly values = new Map<string, string>();
 
@@ -114,6 +117,61 @@ describe('usage import session orchestration', () => {
     expect(result).toMatchObject({ added: 2, total: 2 });
     expect(progress.map((item) => item.phase)).toContain('processing');
     expect(progress[progress.length - 1]).toMatchObject({ phase: 'completed', percent: 100 });
+    expect(storage.values.size).toBe(0);
+  });
+
+  it('resumes a legacy session and migrates the session record on the next save', async () => {
+    const { client } = createClient();
+    const storage = new MemoryStorage();
+    const base = 'http://manager.local';
+    const file = new File(['0123456789'], 'history.jsonl', { lastModified: 123 });
+    const fingerprint = JSON.stringify([base, file.name, file.size, file.lastModified]);
+    const session = { sessionId: 'session-1', resumeKey: '0123456789abcdef0123456789abcdef' };
+    storage.setItem(LEGACY_STORAGE_KEY, JSON.stringify({ [fingerprint]: session }));
+    const controller = new AbortController();
+
+    await expect(
+      uploadUsageImportFile({
+        base,
+        file,
+        client,
+        storage,
+        signal: controller.signal,
+        onProgress: (progress) => {
+          if (progress.sessionId) controller.abort();
+        },
+      })
+    ).rejects.toBeInstanceOf(UsageImportPausedError);
+
+    expect(client.getUsageImportSession).toHaveBeenCalledWith(
+      base,
+      session.sessionId,
+      undefined,
+      controller.signal
+    );
+    expect(client.createUsageImportSession).not.toHaveBeenCalled();
+    expect(JSON.parse(storage.getItem(STORAGE_KEY) ?? 'null')).toEqual({ [fingerprint]: session });
+    expect(storage.getItem(LEGACY_STORAGE_KEY)).toBeNull();
+  });
+
+  it('does not resume a legacy record when the CPAMP key exists', async () => {
+    const { client } = createClient();
+    const storage = new MemoryStorage();
+    const base = 'http://manager.local';
+    const file = new File(['0123456789'], 'history.jsonl', { lastModified: 123 });
+    const fingerprint = JSON.stringify([base, file.name, file.size, file.lastModified]);
+    storage.setItem(LEGACY_STORAGE_KEY, JSON.stringify({ [fingerprint]: 'stale-session' }));
+    storage.setItem(STORAGE_KEY, '{}');
+
+    await uploadUsageImportFile({ base, file, client, storage, pollIntervalMs: 0 });
+
+    expect(client.createUsageImportSession).toHaveBeenCalledTimes(1);
+    expect(client.getUsageImportSession).not.toHaveBeenCalledWith(
+      base,
+      'stale-session',
+      undefined,
+      undefined
+    );
     expect(storage.values.size).toBe(0);
   });
 
@@ -333,7 +391,7 @@ describe('usage import session orchestration', () => {
     const storage = new MemoryStorage();
     const file = new File(['0123456789'], 'history.jsonl', { lastModified: 963 });
     storage.setItem(
-      'cpa-manager-plus:usage-import-sessions:v1',
+      STORAGE_KEY,
       JSON.stringify({
         '["http://manager.local","history.jsonl",10,963]': {
           sessionId: 'session-1',
@@ -421,7 +479,7 @@ describe('usage import session orchestration', () => {
       );
 
     storage.setItem(
-      'cpa-manager-plus:usage-import-sessions:v1',
+      LEGACY_STORAGE_KEY,
       JSON.stringify({
         '["http://manager.local","history.jsonl",10,111]': 'session-1',
       })

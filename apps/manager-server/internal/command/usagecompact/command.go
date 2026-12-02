@@ -40,9 +40,9 @@ func runWithCompactorAndInterval(
 	}
 	flags := flag.NewFlagSet("compact-usage", flag.ContinueOnError)
 	flags.SetOutput(stderr)
-	dbPath := flags.String("db-path", "", "path to the existing CPA Manager Plus usage.sqlite database")
+	dbPath := flags.String("db-path", "", "path to the existing CPAMP usage.sqlite database")
 	flags.Usage = func() {
-		_, _ = fmt.Fprintln(stderr, "Usage: cpa-manager-plus compact-usage [--db-path PATH]")
+		_, _ = fmt.Fprintln(stderr, "Usage: cpamp compact-usage [--db-path PATH]")
 		_, _ = fmt.Fprintln(stderr, "Stop Manager Server before running this offline command.")
 		flags.PrintDefaults()
 	}

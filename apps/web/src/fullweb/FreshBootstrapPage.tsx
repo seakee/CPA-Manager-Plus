@@ -468,7 +468,7 @@ export function FreshBootstrapPage({ handoff, transport }: FreshBootstrapPagePro
                         <div className="alert-title">{discoveryText('ownershipUpgradeTitle')}</div>
                         <div className="alert-desc">{discoveryText('ownershipUpgradeDesc')}</div>
                         <div className="code-block" data-testid="legacy-upgrade-preflight-command">
-                          {`docker run --rm --entrypoint cpa-manager-plus -v <1x_volume>:/legacy:ro -v <v2_volume>:/data seakee/cpa-manager-plus:${__APP_VERSION__} upgrade preflight --legacy /legacy --source-version v1.14.10 --target-dir /data --json`}
+                          {`docker run --rm --entrypoint cpamp -v <1x_volume>:/legacy:ro -v <v2_volume>:/data seakee/cpamp:${__APP_VERSION__} upgrade preflight --legacy /legacy --source-version v1.14.10 --target-dir /data --json`}
                         </div>
                       </div>
                     </div>
@@ -478,7 +478,7 @@ export function FreshBootstrapPage({ handoff, transport }: FreshBootstrapPagePro
                         <div className="alert-desc">{discoveryText('ownershipChownDesc')}</div>
                         <div className="code-block" data-testid="legacy-ownership-command">
                           {`docker stop <v2_container>
-docker run --rm -u 0:0 --entrypoint sh -v <1x_volume>:/data seakee/cpa-manager-plus:${__APP_VERSION__} -c 'chown -h 10002:10002 /data/usage.sqlite* /data/data.key'
+docker run --rm -u 0:0 --entrypoint sh -v <1x_volume>:/data seakee/cpamp:${__APP_VERSION__} -c 'chown -h 10002:10002 /data/usage.sqlite* /data/data.key'
 docker start <v2_container>`}
                         </div>
                       </div>
@@ -490,7 +490,7 @@ docker start <v2_container>`}
                       <div className="alert-title">{bootstrapText('preflightTitle')}</div>
                       <div className="alert-desc">{bootstrapText('preflightDesc')}</div>
                       <div className="code-block" data-testid="host-preflight-command">
-                        cpa-manager-plus legacy-preflight --db /path/to/usage.sqlite --summary
+                        cpamp legacy-preflight --db /path/to/usage.sqlite --summary
                       </div>
                     </div>
                   </div>
@@ -508,7 +508,7 @@ docker start <v2_container>`}
                       </div>
                     </div>
                     <div className="code-block" data-testid="cli-handoff-command">
-                      cpa-manager-plus initialize
+                      cpamp initialize
                     </div>
                   </>
                 ) : discoveryNote?.flow === 'fresh' ? (
@@ -525,7 +525,7 @@ docker start <v2_container>`}
                       </div>
                     </div>
                     <div className="code-block" data-testid="cli-handoff-command">
-                      cpa-manager-plus initialize
+                      cpamp initialize
                     </div>
                   </>
                 ) : (
@@ -651,7 +651,7 @@ docker start <v2_container>`}
                   </div>
                 )}
 
-                <div className="code-block">cpa-manager-plus initialize</div>
+                <div className="code-block">cpamp initialize</div>
               </div>
               {handoff && (initErrorKind === 'transport' || initErrorKind === 'unavailable') && (
                 <div className="wizard-card-footer">

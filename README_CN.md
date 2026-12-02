@@ -5,10 +5,10 @@
   <img src="logo.svg" alt="CPAMP" width="480">
 </picture>
 
-[![Release](https://img.shields.io/github/v/release/seakee/CPA-Manager-Plus?style=flat-square)](https://github.com/seakee/CPA-Manager-Plus/releases/latest)
-[![License](https://img.shields.io/github/license/seakee/CPA-Manager-Plus?style=flat-square&color=blue)](https://github.com/seakee/CPA-Manager-Plus/blob/main/LICENSE)
-[![Docker Pulls](https://img.shields.io/docker/pulls/seakee/cpa-manager-plus?style=flat-square)](https://hub.docker.com/r/seakee/cpa-manager-plus)
-[![Stars](https://img.shields.io/github/stars/seakee/CPA-Manager-Plus?style=flat-square&label=stars)](https://github.com/seakee/CPA-Manager-Plus/stargazers)
+[![Release](https://img.shields.io/github/v/release/cpamp-hq/cpamp?style=flat-square)](https://github.com/cpamp-hq/cpamp/releases/latest)
+[![License](https://img.shields.io/github/license/cpamp-hq/cpamp?style=flat-square&color=blue)](https://github.com/cpamp-hq/cpamp/blob/main/LICENSE)
+[![Docker Pulls](https://img.shields.io/docker/pulls/seakee/cpamp?style=flat-square)](https://hub.docker.com/r/seakee/cpamp)
+[![Stars](https://img.shields.io/github/stars/cpamp-hq/cpamp?style=flat-square&label=stars)](https://github.com/cpamp-hq/cpamp/stargazers)
 
 面向 CPA / CLIProxyAPI 的自托管管理面板与 AI Gateway 可观测性仪表盘，覆盖请求、用量、成本、配额、失败诊断和账号健康。
 
@@ -123,7 +123,7 @@ CPA / CLIProxyAPI 可以在 `:8317` 直接托管官方 Management Center，也�
 
 ### 生产运维
 
-- 使用单 Docker 容器，或 Linux、macOS、Windows 的 amd64/arm64 原生包运行；完整栈可以与 CPA 一起部署。
+- CPAMP 完整模式可通过单个 Docker 容器运行，v2 Beta 也提供原生 Linux 安装包。1.x 支持的原生平台请见 1.x 文档。
 - 请求历史、Manager 配置、账号自动化和模型价格都保存在本地文件，不需要注册账号，也不包含遥测 SDK。
 - 备份 SQLite 时同时保存 `data.key`，才能恢复加密后的 CPA Management Key。
 - 如果用只读根文件系统或非 root 用户加固运行环境，需要给 SQLite 提供可写的临时目录和可写的数据库文件；参见[只读根文件系统](https://cpamp-docs.seakee.dev/next/deployment/docker.html)。
@@ -134,12 +134,12 @@ CPAMP 管理和观测 CPA / CLIProxyAPI。Managed Ingress 将带前缀的推理�
 
 ## 快速开始
 
-### 安装脚本
+### 安装脚本（1.x Stable）
 
-按向导执行完整安装或仅安装 CPAMP：
+按向导部署 1.x 完整栈或仅部署 CPAMP：
 
 ```bash
-curl -fsSLO https://raw.githubusercontent.com/seakee/CPA-Manager-Plus/main/bin/install-cpamp.sh
+curl -fsSLO https://raw.githubusercontent.com/cpamp-hq/cpamp/main/bin/install-cpamp.sh
 bash install-cpamp.sh
 ```
 
@@ -149,53 +149,24 @@ bash install-cpamp.sh
 CPAMP_DRY_RUN=1 bash install-cpamp.sh
 ```
 
-升级、修复和管理员密钥恢复行为见 [一键安装脚本](https://cpamp-docs.seakee.dev/next/deployment/installer.html)。
+升级、修复和管理员密钥恢复说明见 [1.x 安装脚本指南](https://cpamp-docs.seakee.dev/deployment/installer.html)。该脚本仍使用 1.x 镜像和服务名。
 
-### CPA + CPAMP 一起部署
+### Docker（v2 Beta）
 
-```yaml
-services:
-  cli-proxy-api:
-    image: eceasy/cli-proxy-api:latest
-    restart: unless-stopped
-    ports:
-      - '8317:8317'
-    volumes:
-      - cpa-data:/app/data
-
-  cpa-manager-plus:
-    image: seakee/cpa-manager-plus:latest
-    restart: unless-stopped
-    ports:
-      - '18317:18317'
-    volumes:
-      - cpa-manager-plus-data:/data
-
-volumes:
-  cpa-data:
-  cpa-manager-plus-data:
-```
-
-```bash
-docker compose up -d
-```
-
-打开 1.x Stable 面板 `http://<host>:18317/management.html`，从 Manager Server 日志取得 CPAMP 管理员密钥，然后在 setup 填写 CPA 地址和 CPA Management Key。`:latest` 标签是 1.x Stable。v2 Beta 请使用安装向导给出的管理入口及最终客户端地址：管理与推理默认使用不同的随机前缀，不再固定为 `/console`；`/management.html` 返回 404。
-
-### 仅部署 CPAMP
-
-CPA 已经在运行时：
+将 `CPAMP_VERSION` 设为已发布的 v2 Beta Docker 标签（去掉开头的 `v`），并将 `CPAMP_PUBLIC_ORIGIN` 设为外部可访问的 HTTP(S) 源地址（必要时带端口）。`-full` 镜像内置 CPA；不带 `-full` 的镜像可连接已有的 CPA v8 实例。也可以从 `ghcr.io/cpamp-hq/cpamp` 获取镜像。
 
 ```bash
 docker run -d \
-  --name cpa-manager-plus \
+  --name cpamp \
   --restart unless-stopped \
   -p 18317:18317 \
-  -v cpa-manager-plus-data:/data \
-  seakee/cpa-manager-plus:latest
+  -v cpamp-data:/data \
+  -e CPAMP_PUBLIC_ORIGIN="$CPAMP_PUBLIC_ORIGIN" \
+  seakee/cpamp:"${CPAMP_VERSION}-full"
+docker exec -u 10002:10002 cpamp cpamp initialize
 ```
 
-推荐 CPA 版本：`v7.1.39+`，HTTP usage queue 至少需要 `v6.10.8+`。
+打开 `cpamp initialize` 输出的短时有效 Handoff 链接，并使用向导给出的管理入口和客户端地址。管理和推理使用不同前缀，`/management.html` 不是 Full Web 的入口。Compose 部署和连接已有 CPA 实例的说明见 [v2 Docker 指南](https://cpamp-docs.seakee.dev/next/deployment/docker.html)。
 
 ## 文档
 
@@ -220,7 +191,7 @@ docker run -d \
 - CPA Management Key 入库前会加密；备份需要同时保存 SQLite 文件和 `data.key`。
 - 普通 API 和 JSONL 导出只暴露脱敏失败摘要，不返回原始失败体或保存的原始 JSON。
 - CPAMP 只应用于你有权管理的流量和凭证。
-- 发现疑似安全漏洞？请通过 [GitHub 私密报告](https://github.com/seakee/CPA-Manager-Plus/security/advisories/new) 提交，并参阅[安全政策](SECURITY.md)；不要在公开 Issue 中披露未修复漏洞的利用细节。
+- 发现疑似安全漏洞？请通过 [GitHub 私密报告](https://github.com/cpamp-hq/cpamp/security/advisories/new) 提交，并参阅[安全政策](SECURITY.md)；不要在公开 Issue 中披露未修复漏洞的利用细节。
 
 ## 开发
 
@@ -277,4 +248,4 @@ docker compose -f docker-compose.manager.yml up --build
 
 ## 许可证
 
-[MIT](https://github.com/seakee/CPA-Manager-Plus/blob/main/LICENSE) — Copyright 2026 Seakee。
+[MIT](https://github.com/cpamp-hq/cpamp/blob/main/LICENSE) — Copyright 2026 Seakee。

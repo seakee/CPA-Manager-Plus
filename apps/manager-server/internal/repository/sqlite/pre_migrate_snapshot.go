@@ -278,7 +278,7 @@ func nonEmptySidecarExists(path string) bool {
 }
 
 func resolveSnapshotDataKeyPath(absDBPath string) string {
-	if explicit := strings.TrimSpace(os.Getenv("CPA_MANAGER_DATA_KEY_PATH")); explicit != "" {
+	if explicit := config.EnvDataKeyPath(); explicit != "" {
 		return explicit
 	}
 	if cfg, err := config.LoadWithoutCreatingDefault(); err == nil {

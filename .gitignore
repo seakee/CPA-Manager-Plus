@@ -44,6 +44,10 @@ TODO.md
 
 /bin/tmp/
 /bin/cpa-manager
+/bin/cpamp
+/bin/cpamp-ingress
+/bin/cpamp-runtime-supervisor
+/bin/cpamp-launcher
 /data/usage.sqlite*
 /run/*.pid
 /run/*.log

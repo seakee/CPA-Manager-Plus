@@ -150,7 +150,7 @@ function stageSlotRoot({ layout = 'docker', version = 'v2.0.0-beta.2', platform 
 
   writeMember('bin/cpamp-launcher', '#!/bin/sh\necho launcher\n', 0o755);
   writeMember('bin/cpamp-runtime-supervisor', '#!/bin/sh\necho supervisor\n', 0o755);
-  writeMember('bin/cpa-manager-plus', '#!/bin/sh\necho manager\n', 0o755);
+  writeMember('bin/cpamp', '#!/bin/sh\necho manager\n', 0o755);
   writeMember('bin/cpamp-ingress', '#!/bin/sh\necho ingress\n', 0o755);
   // Extra CPA binary in full image root must NOT be packaged into control-plane slot.
   writeMember('bin/cli-proxy-api', '#!/bin/sh\necho cpa\n', 0o755);
@@ -568,18 +568,18 @@ describe('cpamp-slot-sign and package-cpamp-slot', () => {
       compose: { filename: 'docker-compose.v2-embedded.yml', sha256: v2Sha('compose'), size: 120 },
       images: {
         slim: {
-          repository: 'seakee/cpa-manager-plus',
+          repository: 'seakee/cpamp',
           tag: '2.0.0-beta.2',
           manifest_digest: v2Sha('slim'),
-          image_ref: `seakee/cpa-manager-plus:2.0.0-beta.2@${v2Sha('slim')}`,
+          image_ref: `seakee/cpamp:2.0.0-beta.2@${v2Sha('slim')}`,
           image_config_digest: v2Sha('slim-cfg'),
           release_provenance_sha256: v2Sha('slim-prov'),
         },
         full: {
-          repository: 'seakee/cpa-manager-plus',
+          repository: 'seakee/cpamp',
           tag: '2.0.0-beta.2-full',
           manifest_digest: v2Sha('full'),
-          image_ref: `seakee/cpa-manager-plus:2.0.0-beta.2-full@${v2Sha('full')}`,
+          image_ref: `seakee/cpamp:2.0.0-beta.2-full@${v2Sha('full')}`,
           image_config_digest: v2Sha('full-cfg'),
           release_provenance_sha256: v2Sha('full-prov'),
         },
@@ -924,7 +924,7 @@ describe('cpamp-slot-sign and package-cpamp-slot', () => {
       return p;
     };
 
-    // 1. 1-byte modification inside bin/cpa-manager-plus without re-signing fails closed
+    // 1. 1-byte modification inside bin/cpamp without re-signing fails closed
     const rawTar = Buffer.from(gunzipSync(readFileSync(pkg.archivePath)));
     let offset = 0;
     let flipped = false;
@@ -934,7 +934,7 @@ describe('cpamp-slot-sign and package-cpamp-slot', () => {
       const name = hdr.subarray(0, 100).toString('utf8').replace(/\0.*$/, '');
       const size = Number.parseInt(hdr.subarray(124, 136).toString('utf8').replace(/\0.*$/, '').trim() || '0', 8);
       const dataStart = offset + 512;
-      if (name === 'bin/cpa-manager-plus') {
+      if (name === 'bin/cpamp') {
         rawTar[dataStart] ^= 0x01;
         flipped = true;
         break;
@@ -948,7 +948,7 @@ describe('cpamp-slot-sign and package-cpamp-slot', () => {
 
     // 2. Size mismatch on manifested member fails closed
     const sizeMutated = baseRecords.map((r) =>
-      r.name === 'bin/cpa-manager-plus' ? { ...r, body: Buffer.concat([r.body, Buffer.from('x')]) } : r
+      r.name === 'bin/cpamp' ? { ...r, body: Buffer.concat([r.body, Buffer.from('x')]) } : r
     );
     expect(() =>
       extractSlotMetadataFromArchive(writeArchive('size', packUstarRecords(sizeMutated)), 'v2.0.0-beta.2', verifyOpts)
@@ -956,7 +956,7 @@ describe('cpamp-slot-sign and package-cpamp-slot', () => {
 
     // 3. Mode mismatch on manifested member fails closed
     const modeMutated = baseRecords.map((r) =>
-      r.name === 'bin/cpa-manager-plus' ? { ...r, mode: 0o644 } : r
+      r.name === 'bin/cpamp' ? { ...r, mode: 0o644 } : r
     );
     expect(() =>
       extractSlotMetadataFromArchive(writeArchive('mode', packUstarRecords(modeMutated)), 'v2.0.0-beta.2', verifyOpts)
@@ -980,7 +980,7 @@ describe('cpamp-slot-sign and package-cpamp-slot', () => {
     // 6. Duplicate path fails closed
     const duplicateFile = [
       ...baseRecords,
-      baseRecords.find((r) => r.name === 'bin/cpa-manager-plus'),
+      baseRecords.find((r) => r.name === 'bin/cpamp'),
     ];
     expect(() =>
       extractSlotMetadataFromArchive(writeArchive('dup', packUstarRecords(duplicateFile)), 'v2.0.0-beta.2', verifyOpts)
@@ -1014,7 +1014,7 @@ describe('cpamp-slot-sign and package-cpamp-slot', () => {
     }
 
     const dotSlashRenamed = baseRecords.map((r) =>
-      r.name === 'bin/cpa-manager-plus' ? { ...r, name: './bin/cpa-manager-plus' } : r
+      r.name === 'bin/cpamp' ? { ...r, name: './bin/cpamp' } : r
     );
     expect(() =>
       extractSlotMetadataFromArchive(
@@ -1156,7 +1156,7 @@ describe('cpamp-slot-sign and package-cpamp-slot', () => {
     };
 
     const baseTar = gunzipSync(readFileSync(pkg.archivePath));
-    const targetOffset = findEntryHeaderOffset(baseTar, 'bin/cpa-manager-plus');
+    const targetOffset = findEntryHeaderOffset(baseTar, 'bin/cpamp');
     expect(targetOffset).toBeGreaterThanOrEqual(0);
 
     // 1. Altering 1 octal digit in checksum field (offset 148..154) without touching payload or manifest(.sig) fails closed

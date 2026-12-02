@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-repo="seakee/CPA-Manager-Plus"
+repo="cpamp-hq/cpamp"
 default_cpamp_image="seakee/cpa-manager-plus:latest"
 default_cpa_image="eceasy/cli-proxy-api:latest"
 default_install_dir="${HOME:-.}/cpa-manager-plus"
@@ -2798,7 +2798,7 @@ remote-management:
   allow-remote: true
   disable-control-panel: false
   disable-auto-update-panel: true
-  panel-github-repository: "https://github.com/seakee/CPA-Manager-Plus"
+  panel-github-repository: "https://github.com/cpamp-hq/cpamp"
 
 usage-statistics-enabled: true
 redis-usage-queue-retention-seconds: 60

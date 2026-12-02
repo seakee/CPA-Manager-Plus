@@ -109,7 +109,7 @@ describe('FreshSystemWorkspace component', () => {
     expect(recoveryModal).toBeDefined();
 
     // Close modal
-    expect(JSON.stringify(renderer.toJSON())).toContain('cpa-manager-plus reset-admin-key');
+    expect(JSON.stringify(renderer.toJSON())).toContain('cpamp reset-admin-key');
     // The v2 docs live in cpamp-hq/docs: the guide follows the UI language.
     expect(recoveryModal.findByType('a').props.href).toMatch(
       /^https:\/\/cpamp-docs\.seakee\.dev\/next\/(?:en\/)?operations\/reset-admin-key\.html$/
@@ -177,7 +177,7 @@ describe('FreshSystemWorkspace component', () => {
         renderer.root.findByProps({ 'data-testid': 'view-offline-recovery-btn' }).props.onClick()
       );
       expect(JSON.stringify(renderer.toJSON())).not.toMatch(/系统配置|管理员|恢复说明/);
-      expect(JSON.stringify(renderer.toJSON())).toContain('cpa-manager-plus reset-admin-key');
+      expect(JSON.stringify(renderer.toJSON())).toContain('cpamp reset-admin-key');
     }
   );
 

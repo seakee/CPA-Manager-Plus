@@ -106,7 +106,7 @@ export const CONTRACT = 'cpamp.panel-lite-cpa-v8.v2';
 export const LAYOUTS = ['legacy', 'v8'];
 export const STATIC_PATH_MODES = ['config-sibling-static', 'explicit-management-static-path'];
 export const PANEL_SOURCES = ['stub', 'mounted'];
-export const DEFAULT_REPOSITORY = 'seakee/CPA-Manager-Plus';
+export const DEFAULT_REPOSITORY = 'cpamp-hq/cpamp';
 
 export const CONTAINER_PREFIX = 'cpampd-lite-';
 const OWNED_NAME = /^cpampd-lite-[0-9a-f]{8}-[a-z0-9-]{1,40}$/;

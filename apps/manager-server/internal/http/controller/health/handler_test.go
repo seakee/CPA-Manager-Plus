@@ -20,7 +20,7 @@ func TestHealthPreservesDefaultTwoFieldContractAndDisclosesSlotState(t *testing.
 		middleware.SetProcessTrialHoldGate(nil)
 	})
 
-	h := &health.Handler{ServiceID: "cpa-manager-plus"}
+	h := &health.Handler{ServiceID: "cpamp"}
 
 	t.Run("standalone default preserves exact two-field health contract", func(t *testing.T) {
 		t.Setenv("CPAMP_BASE_VERSION", "")
@@ -37,7 +37,7 @@ func TestHealthPreservesDefaultTwoFieldContractAndDisclosesSlotState(t *testing.
 		if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
 			t.Fatal(err)
 		}
-		if len(body) != 2 || body["ok"] != true || body["service"] != "cpa-manager-plus" {
+		if len(body) != 2 || body["ok"] != true || body["service"] != "cpamp" {
 			t.Fatalf("unexpected bare health body: %s", rec.Body.String())
 		}
 	})
@@ -68,7 +68,7 @@ func TestHealthPreservesDefaultTwoFieldContractAndDisclosesSlotState(t *testing.
 		if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
 			t.Fatal(err)
 		}
-		if body["ok"] != true || body["service"] != "cpa-manager-plus" ||
+		if body["ok"] != true || body["service"] != "cpamp" ||
 			body["running_version"] != "v2.0.0-beta.1" ||
 			body["base_image_version"] != "v2.0.0-beta.1" {
 			t.Fatalf("unexpected base-image health body: %s", rec.Body.String())

@@ -304,7 +304,7 @@ func stripLauncherOnlyEnvVars(env map[string]string) {
 	delete(env, "CPAMP_INGRESS_PUBLIC_URL")
 }
 
-// BuildManagerChildEnv builds the environment for cpa-manager-plus by passing
+// BuildManagerChildEnv builds the environment for cpamp by passing
 // through the container environment (which carries image ENV defaults and user
 // overrides), stripping launcher/Supervisor-only secrets, and forcing the
 // single-container loopback addresses and token file paths.

@@ -26,7 +26,7 @@ import {
   useUsageServiceStore,
 } from '@/stores';
 import {
-  LEGACY_USAGE_SERVICE_LAST_CPA_BASE_KEY,
+  readLastUsageServiceCpaBase,
   USAGE_SERVICE_LAST_CPA_BASE_KEY,
   usageServiceApi,
 } from '@/services/api/usageService';
@@ -250,10 +250,7 @@ export function LoginPage({ consoleAuth }: { consoleAuth?: ConsoleLoginAdapter }
           return;
         }
 
-        const lastCPAForUsageService =
-          localStorage.getItem(USAGE_SERVICE_LAST_CPA_BASE_KEY) ||
-          localStorage.getItem(LEGACY_USAGE_SERVICE_LAST_CPA_BASE_KEY) ||
-          '';
+        const lastCPAForUsageService = readLastUsageServiceCpaBase(localStorage);
         const defaultCPAConnectionBase = resolveDefaultCPAConnectionBase({
           hostedByUsageService: detectedUsageService,
           currentBase: detectedBase,
@@ -568,13 +565,13 @@ export function LoginPage({ consoleAuth }: { consoleAuth?: ConsoleLoginAdapter }
                 <img
                   src={CPAMP_HORIZONTAL_LOGO_PNG_URL}
                   srcSet={CPAMP_HORIZONTAL_LOGO_PNG_SRC_SET}
-                  alt="CPA Manager Plus"
+                  alt="CPAMP"
                   className={[styles.brandLogo, styles.brandLogoLight].join(' ')}
                 />
                 <img
                   src={CPAMP_HORIZONTAL_LOGO_ON_DARK_PNG_URL}
                   srcSet={CPAMP_HORIZONTAL_LOGO_ON_DARK_PNG_SRC_SET}
-                  alt="CPA Manager Plus"
+                  alt="CPAMP"
                   className={[styles.brandLogo, styles.brandLogoDark].join(' ')}
                 />
               </div>

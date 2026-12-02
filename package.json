@@ -1,5 +1,5 @@
 {
-  "name": "cpa-manager-plus",
+  "name": "cpamp",
   "private": true,
   "version": "0.0.0",
   "type": "module",
@@ -11,7 +11,7 @@
   ],
   "overrides": {
     "@typescript-eslint/typescript-estree": {
-      "minimatch": "11.0.1"
+      "minimatch": "11.0.10"
     },
     "follow-redirects": "1.16.2"
   },

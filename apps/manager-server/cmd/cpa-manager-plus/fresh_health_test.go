@@ -29,7 +29,7 @@ func assertFreshHealth(t *testing.T, handler http.Handler, want int) {
 		t.Fatalf("health contract: %s %v", w.Body.String(), w.Header())
 	}
 	if want == http.StatusOK {
-		if len(body) != 2 || body["service"] != "cpa-manager-plus" {
+		if len(body) != 2 || body["service"] != "cpamp" {
 			t.Fatalf("Manager health contract: %s", w.Body.String())
 		}
 	} else if len(body) != 1 {

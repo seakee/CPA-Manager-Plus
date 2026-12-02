@@ -51,7 +51,7 @@ closed. No external/source lifecycle ownership is implied by Management access.
 
 ## Real-store admission and host handoff
 
-`cpa-manager-plus initialize` is an offline host command. It acquires the existing
+`cpamp initialize` is an offline host command. It acquires the existing
 process fence, admits the actual Manager database, prints a relative `/ui` URL
 with its fragment to host stdout, and exits. It creates no daemon. A running
 read-only missing-store listener can pick up that admission after the command

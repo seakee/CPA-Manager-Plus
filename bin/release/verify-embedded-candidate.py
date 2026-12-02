@@ -24,7 +24,7 @@ from pathlib import Path, PurePosixPath
 ROLES = ("slim", "full")
 SHA = re.compile(r"^sha256:[0-9a-f]{64}$")
 BUILD_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
-SOURCE = "https://github.com/seakee/CPA-Manager-Plus"
+SOURCE = "https://github.com/cpamp-hq/cpamp"
 CANDIDATE_VERSION = "2.0.0-r1candidate"
 evidence_spec = importlib.util.spec_from_file_location("image_evidence", Path(__file__).with_name("image-evidence.py"))
 image_evidence = importlib.util.module_from_spec(evidence_spec)
@@ -39,7 +39,7 @@ API_CONTRACT = "/usr/local/share/cpamp/release/public-api-transport-contract.jso
 API_CONTRACT_QUALIFICATION = "SOURCE_TRANSPORT_CONTRACT_ONLY_NOT_COMPLETE_WEB_API_COMPATIBILITY"
 COMMON_WANTED = (
     "/usr/local/bin/cpamp-launcher",
-    "/usr/local/bin/cpa-manager-plus",
+    "/usr/local/bin/cpamp",
     "/usr/local/bin/cpamp-ingress",
     "/usr/local/bin/cpamp-runtime-supervisor",
     "/usr/local/share/cpamp/runtime/cpa-artifact.json",
@@ -76,7 +76,7 @@ GO_MODULES = {
 }
 GO_BINARIES = {
     "launcher": "/usr/local/bin/cpamp-launcher",
-    "manager": "/usr/local/bin/cpa-manager-plus",
+    "manager": "/usr/local/bin/cpamp",
     "ingress": "/usr/local/bin/cpamp-ingress",
     "runtime-supervisor": "/usr/local/bin/cpamp-runtime-supervisor",
 }
@@ -547,9 +547,9 @@ def parse_compose_service_images(compose_text):
                 value = value[1:-1]
             require(services[current] is None, "duplicate image key in " + current)
             services[current] = value
-    expected_services = {"cpa-manager-plus"}
+    expected_services = {"cpamp"}
     require(set(services) == expected_services and all(services.values()),
-            "rendered compose must define image reference for cpa-manager-plus")
+            "rendered compose must define image reference for cpamp")
     return services
 
 
@@ -785,8 +785,8 @@ def verify_rendered_pairing(evidence, compose_path, pairing_path, archive_paths=
         expected_ref = f"{repo}:{expected_tag}@{manifest_digest}"
         require(entry.get("image_ref") == expected_ref, "pairing image_ref mismatch: " + role)
         if role == "full":
-            require(service_images["cpa-manager-plus"] == expected_ref,
-                    "rendered compose image mismatch for cpa-manager-plus")
+            require(service_images["cpamp"] == expected_ref,
+                    "rendered compose image mismatch for cpamp")
     if archive_paths is None:
         archive_paths = {role: compose_path.parent / f"{role}.oci.tar" for role in ROLES}
     require(type(archive_paths) is dict and set(archive_paths) == set(ROLES),

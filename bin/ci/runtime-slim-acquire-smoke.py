@@ -150,8 +150,8 @@ def claim_fresh_session(dc, origin, secret_values):
         "-T",
         "--user",
         "10002:10002",
-        "cpa-manager-plus",
-        "/usr/local/bin/cpa-manager-plus",
+        "cpamp",
+        "/usr/local/bin/cpamp",
         "initialize",
     )
     handoff = decode_handoff(init_out)
@@ -180,7 +180,7 @@ def inspect_cpa_process(dc):
         "-T",
         "--user",
         "10001:10001",
-        "cpa-manager-plus",
+        "cpamp",
         "sh",
         "-eu",
         "-c",
@@ -237,7 +237,7 @@ def main(argv):
             json.dumps(
                 {
                     "services": {
-                        "cpa-manager-plus": {
+                        "cpamp": {
                             "image": image_meta["Id"],
                             "platform": "linux/" + arch,
                             "environment": {
@@ -279,12 +279,12 @@ def main(argv):
     full_override = None
     try:
         slim_dc("up", "-d", "--no-build", "--pull", "never")
-        slim_cid = slim_dc("ps", "-q", "cpa-manager-plus").strip()
-        assert slim_cid, "slim cpa-manager-plus container ID is empty"
-        slim_origin = "http://" + slim_dc("port", "cpa-manager-plus", "18317").strip().splitlines()[-1]
+        slim_cid = slim_dc("ps", "-q", "cpamp").strip()
+        assert slim_cid, "slim cpamp container ID is empty"
+        slim_origin = "http://" + slim_dc("port", "cpamp", "18317").strip().splitlines()[-1]
 
         image_manifest = json.loads(
-            slim_dc("exec", "-T", "cpa-manager-plus", "cat", "/usr/local/share/cpamp/runtime/cpa-artifact.json")
+            slim_dc("exec", "-T", "cpamp", "cat", "/usr/local/share/cpamp/runtime/cpa-artifact.json")
         )
         assert image_manifest.get("version") == VERSION and image_manifest.get("artifactId") == expected_artifact_id, image_manifest
         evidence["imageManifest"] = image_manifest
@@ -339,7 +339,7 @@ def main(argv):
         slim_dc(
             "exec",
             "-T",
-            "cpa-manager-plus",
+            "cpamp",
             "sh",
             "-eu",
             "-c",
@@ -391,7 +391,7 @@ def main(argv):
         slim_dc(
             "exec",
             "-T",
-            "cpa-manager-plus",
+            "cpamp",
             "sh",
             "-eu",
             "-c",
@@ -676,7 +676,7 @@ def main(argv):
         # step submits no runtime operation at all: a restart must not need one.
         committed_generation = (rt_status.get("gateway") or {}).get("generation")
         run(["docker", "restart", slim_cid])
-        slim_origin = "http://" + slim_dc("port", "cpa-manager-plus", "18317").strip().splitlines()[-1]
+        slim_origin = "http://" + slim_dc("port", "cpamp", "18317").strip().splitlines()[-1]
 
         def fetch_restarted_artifact():
             c, body = public_http(
@@ -742,7 +742,7 @@ def main(argv):
         assert stop_code == 200 and isinstance(stop_op, dict) and stop_op.get("state") == "succeeded", (stop_code, stop_op)
         await_gateway_status("offline", "Gateway offline after the runtime page stop", timeout=90)
         run(["docker", "restart", slim_cid])
-        slim_origin = "http://" + slim_dc("port", "cpa-manager-plus", "18317").strip().splitlines()[-1]
+        slim_origin = "http://" + slim_dc("port", "cpamp", "18317").strip().splitlines()[-1]
         stopped_after_restart = await_gateway_status(
             "offline",
             "Gateway still offline after restarting an explicitly stopped runtime",
@@ -771,7 +771,7 @@ def main(argv):
         assert start_code == 200 and isinstance(start_op, dict) and start_op.get("state") == "succeeded", (start_code, start_op)
         await_gateway_status("ready", "Gateway ready after the runtime page start", timeout=120)
         run(["docker", "restart", slim_cid])
-        slim_origin = "http://" + slim_dc("port", "cpa-manager-plus", "18317").strip().splitlines()[-1]
+        slim_origin = "http://" + slim_dc("port", "cpamp", "18317").strip().splitlines()[-1]
         started_status = await_gateway_status(
             "ready",
             "Gateway ready after restarting a runtime the user started",
@@ -793,9 +793,9 @@ def main(argv):
         slim_dc("stop")
         slim_dc("rm", "-f")
         slim_dc("up", "-d", "--no-build", "--pull", "never")
-        slim_cid = slim_dc("ps", "-q", "cpa-manager-plus").strip()
-        assert slim_cid, "recreated cpa-manager-plus container ID is empty"
-        slim_origin = "http://" + slim_dc("port", "cpa-manager-plus", "18317").strip().splitlines()[-1]
+        slim_cid = slim_dc("ps", "-q", "cpamp").strip()
+        assert slim_cid, "recreated cpamp container ID is empty"
+        slim_origin = "http://" + slim_dc("port", "cpamp", "18317").strip().splitlines()[-1]
         recreated_status = await_gateway_status(
             "ready",
             "Gateway ready after the Compose container was recreated on the same volume",
@@ -817,7 +817,7 @@ def main(argv):
         full_port = pick_smoke_port()
         full_dc, full_override = make_dc(full_project, full_meta, full_port, "full")
         full_dc("up", "-d", "--no-build", "--pull", "never")
-        full_origin = "http://" + full_dc("port", "cpa-manager-plus", "18317").strip().splitlines()[-1]
+        full_origin = "http://" + full_dc("port", "cpamp", "18317").strip().splitlines()[-1]
         _, full_session_token, _ = claim_fresh_session(full_dc, full_origin, secret_values)
 
         code, full_artifact = public_http(
@@ -860,7 +860,7 @@ def main(argv):
         full_dc(
             "exec",
             "-T",
-            "cpa-manager-plus",
+            "cpamp",
             "sh",
             "-eu",
             "-c",

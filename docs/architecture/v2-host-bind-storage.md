@@ -42,7 +42,7 @@ Unsupported mounts and diagnostic boundaries:
 ```bash
 # 1. Prepare and verify an empty POSIX host directory (writes CPAMP_DATA_DIR, CPAMP_STORAGE_ID, CPAMP_IMAGE)
 bash bin/cpamp-docker-storage.sh prepare \
-  --image ghcr.io/seakee/cpa-manager-plus:2.x.y \
+  --image ghcr.io/cpamp-hq/cpamp:2.x.y \
   --pull \
   --data-dir /srv/cpamp/data \
   --create \
@@ -58,7 +58,7 @@ To verify an existing directory offline at any time without altering data:
 docker run --rm --network none --user 0:0 \
   --mount type=bind,src=/srv/cpamp/data,dst=/data \
   --entrypoint /usr/local/bin/cpamp-launcher \
-  seakee/cpa-manager-plus:latest \
+  seakee/cpamp:latest \
   storage-check --data-dir /data --expect-storage-id "$CPAMP_STORAGE_ID" --json
 ```
 
@@ -76,12 +76,12 @@ docker run --rm --network none --user 0:0 \
    - Launches `$operation` with `/data` bound to `<target-data-dir>`, `/upgrade/backup` mounted `:ro`, no `/runtime` volume, and `CPAMP_STORAGE_ID` pinned.
 3. **Checkpointed Compose handoff** (`handoff-prepared -> handoff-stopped -> handed-off`):
    - Once reconciliation and routing activation are complete in the Upgrade UI, hand off from the temporary upgrade container to `docker-compose.bind.yml`.
-   - Handoff writes lossless dotenv + Compose override files (`host.docker.internal:host-gateway`, original networks, concrete IP/port bindings, `TZ`, and approved `--inherit-env` references without plaintext secrets), strips ambient `COMPOSE_*`/`CPAMP_*` overrides (`DOCKER_*`/`COMPOSE_*` are forbidden in `--inherit-env`), pre-validates project ownership and rendered `docker compose config` before stopping `$operation`, creates `cpa-manager-plus` with `--no-deps --no-start`, verifies container identity before `start`, confirms console readiness and external CPA reachability, and persists `handed-off` before idempotently removing the retired temporary container:
+   - Handoff writes lossless dotenv + Compose override files (`host.docker.internal:host-gateway`, original networks, concrete IP/port bindings, `TZ`, and approved `--inherit-env` references without plaintext secrets), strips ambient `COMPOSE_*`/`CPAMP_*` overrides (`DOCKER_*`/`COMPOSE_*` are forbidden in `--inherit-env`), pre-validates project ownership and rendered `docker compose config` before stopping `$operation`, creates `cpamp` with `--no-deps --no-start`, verifies container identity before `start`, confirms console readiness and external CPA reachability, and persists `handed-off` before idempotently removing the retired temporary container:
 ```bash
 # Step A: Run 1.x -> v2 upgrade targeting an empty host directory
 mkdir -p /srv/cpamp/data
 bash bin/upgrade-cpamp-v2.sh \
-  --image ghcr.io/seakee/cpa-manager-plus:2.x.y \
+  --image ghcr.io/cpamp-hq/cpamp:2.x.y \
   --target-data-dir /srv/cpamp/data \
   --state-dir /srv/cpamp/upgrade-state
 
@@ -102,10 +102,11 @@ After a normal Compose recreate, rollback accepts a replacement only after verif
 If you already run v2 with named volumes (`docker-compose.yml` `cpamp-data`, or split `/data` + `/runtime` volumes), migrate non-destructively with `bin/cpamp-docker-storage.sh migrate`. Pass `--target-image` (with `--pull` if not yet local) pointing to a v2 release that includes `cpamp-launcher storage-check`—even when migrating from an older v2 container whose `.Image` predates `storage-check`:
 
 ```bash
-# Auto-discovers /data (and optional /runtime) volumes from --container, probes with --target-image:
+# Set SOURCE_CONTAINER to the existing v2 container name or ID before running.
+# The helper discovers /data and any /runtime volumes from that container.
 bash bin/cpamp-docker-storage.sh migrate \
-  --container cpa-manager-plus-cpa-manager-plus-1 \
-  --target-image ghcr.io/seakee/cpa-manager-plus:2.x.y \
+  --container "$SOURCE_CONTAINER" \
+  --target-image ghcr.io/cpamp-hq/cpamp:2.x.y \
   --pull \
   --target-data-dir /srv/cpamp/data \
   --create \

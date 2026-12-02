@@ -713,7 +713,7 @@ probe_daemon_bind_sources() {
     *) fail "Invalid mount probe mode: $probe_mode" ;;
   esac
   build_target_mounts
-  local probe_args=(create --network none --label "dev.cpamp.upgrade.mount-probe=$operation" "${target_mount_args[@]}" --entrypoint /usr/local/bin/cpa-manager-plus "$image_id" upgrade --help)
+  local probe_args=(create --network none --label "dev.cpamp.upgrade.mount-probe=$operation" "${target_mount_args[@]}" --entrypoint /usr/local/bin/cpamp "$image_id" upgrade --help)
   probe_id="$(docker "${probe_args[@]}")"
   [[ "$probe_id" =~ ^[a-f0-9]{64}$ ]] || fail 'Mount normalization probe did not return a valid container ID'
   active_probe_id="$probe_id"
@@ -1894,8 +1894,11 @@ target_identity() {
   [ -z "$target_env_data_dir" ] || [ "$target_env_data_dir" = /data ] || fail 'Target USAGE_DATA_DIR env was modified'
   target_db_path="$(env_value "$ref" USAGE_DB_PATH)"
   [ -z "$target_db_path" ] || [ "$target_db_path" = /data/usage.sqlite ] || fail 'Target USAGE_DB_PATH env was modified'
-  target_key_path="$(env_value "$ref" CPA_MANAGER_DATA_KEY_PATH)"
-  [ -z "$target_key_path" ] || [ "$target_key_path" = /data/data.key ] || fail 'Target CPA_MANAGER_DATA_KEY_PATH env was modified'
+  target_key_path="$(env_value "$ref" CPAMP_DATA_KEY_PATH)"
+  [ -z "$target_key_path" ] || [ "$target_key_path" = /data/data.key ] || fail 'Target CPAMP_DATA_KEY_PATH env was modified'
+  local target_legacy_key_path
+  target_legacy_key_path="$(env_value "$ref" CPA_MANAGER_DATA_KEY_PATH)"
+  [ -z "$target_legacy_key_path" ] || [ "$target_legacy_key_path" = /data/data.key ] || fail 'Target CPA_MANAGER_DATA_KEY_PATH env was modified'
   target_runtime_dir="$(env_value "$ref" CPAMP_RUNTIME_DATA_DIR)"
   if [ "$target_topology" = single-bind-data ]; then
     [ -z "$target_runtime_dir" ] || fail 'Single-bind-data target CPAMP_RUNTIME_DATA_DIR env must not be overridden'
@@ -1903,6 +1906,7 @@ target_identity() {
   else
     [ -z "$target_runtime_dir" ] || [ "$target_runtime_dir" = /runtime ] || fail 'Target CPAMP_RUNTIME_DATA_DIR env was modified'
   fi
+  [ -z "$(env_value "$ref" CPAMP_CONFIG)" ] || fail 'Target CPAMP_CONFIG env was modified'
   [ -z "$(env_value "$ref" CPA_MANAGER_CONFIG)" ] || fail 'Target CPA_MANAGER_CONFIG env was modified'
   local target_cpa_upstream
   target_cpa_upstream="$(env_value "$ref" CPA_UPSTREAM_URL)"
@@ -2080,8 +2084,8 @@ validate_handoff_env_file_path() {
   if [ -e "$resolved" ]; then
     [ -f "$resolved" ] || fail "Compose env file path is not a regular file: $resolved"
     IFS= read -r first_line < "$resolved" || true
-    if [ "$first_line" != "# Managed by CPA Manager Plus ($operation)" ]; then
-      if [ "$allow_existing_managed" != 1 ] || [[ "$first_line" != '# Managed by CPA Manager Plus ('* ]]; then
+    if [ "$first_line" != "# Managed by CPAMP ($operation)" ] && [ "$first_line" != "# Managed by CPA Manager Plus ($operation)" ]; then
+      if [ "$allow_existing_managed" != 1 ] || { [[ "$first_line" != '# Managed by CPAMP ('* ]] && [[ "$first_line" != '# Managed by CPA Manager Plus ('* ]]; }; then
         fail "Refusing to overwrite existing file at --handoff-env-file: $resolved (use a new path or resume existing handoff)"
       fi
     fi
@@ -2107,7 +2111,7 @@ emit_canonical_bind_compose_template() {
 # Then start with:
 #   CPAMP_DATA_DIR=/path/to/cpamp-data docker compose -f docker-compose.bind.yml up -d
 services:
-  cpa-manager-plus:
+  cpamp:
     build:
       context: .
       dockerfile: Dockerfile
@@ -2119,7 +2123,7 @@ services:
         VERSION: '${VERSION:-dev}'
         SOURCE_COMMIT: '${SOURCE_COMMIT:-}'
         BUILD_DATE: '${BUILD_DATE:-}'
-    image: '${CPAMP_IMAGE:-seakee/cpa-manager-plus:latest}'
+    image: '${CPAMP_IMAGE:-seakee/cpamp:latest}'
     restart: unless-stopped
     stop_grace_period: 150s
     ports:
@@ -2263,7 +2267,7 @@ strip_compose_service_build_block() {
         if (services_child_indent < 0 || indent < services_child_indent) {
           services_child_indent = indent
         }
-        if (indent == services_child_indent && colon > 0 && key == "cpa-manager-plus" && after_colon ~ /^[ \t]*(#.*)?$/) {
+        if (indent == services_child_indent && colon > 0 && key == "cpamp" && after_colon ~ /^[ \t]*(#.*)?$/) {
           in_cpa = 1; svc_indent = indent; prop_indent = -1
         }
         print
@@ -2341,7 +2345,7 @@ write_handoff_env_and_override() {
     set -C
     umask 077
     {
-      printf '# Managed by CPA Manager Plus (%s)\n' "$operation"
+      printf '# Managed by CPAMP (%s)\n' "$operation"
       printf 'CPAMP_DATA_DIR=%s\n' "$(dotenv_quote target_data_dir "$target_data_dir")"
       printf 'CPAMP_STORAGE_ID=%s\n' "$(dotenv_quote target_storage_id "$target_storage_id")"
       printf 'CPAMP_IMAGE=%s\n' "$(dotenv_quote image_id "$image_id")"
@@ -2360,7 +2364,7 @@ write_handoff_env_and_override() {
     set -C
     umask 077
     {
-      printf 'services:\n  cpa-manager-plus:\n'
+      printf 'services:\n  cpamp:\n'
       printf '    labels:\n'
       printf "      dev.cpamp.upgrade.operation: %s\n" "$(yaml_single_quote operation "$operation")"
       printf '    extra_hosts:\n'
@@ -2435,7 +2439,7 @@ validate_handoff_compose_project_and_config() {
     full_cid="$(inspect "$cid" '{{.Id}}')" || fail "Failed to inspect Compose project container $cid"
     cid_op="$(label "$full_cid" dev.cpamp.upgrade.operation)"
     cid_svc="$(label "$full_cid" com.docker.compose.service)"
-    if [ "$cid_op" != "$operation" ] || [ "$cid_svc" != cpa-manager-plus ]; then
+    if [ "$cid_op" != "$operation" ] || [ "$cid_svc" != cpamp ]; then
       fail "Compose project $handoff_project already contains foreign container $full_cid; pass a dedicated --compose-project"
     fi
     if [ -n "$handoff_container_id" ] && [ "$full_cid" != "$handoff_container_id" ]; then
@@ -2547,7 +2551,7 @@ validate_handoff_compose_project_and_config() {
       sec = ""
       next
     }
-    top == "services" && svc == "cpa-manager-plus" && /^    ([A-Za-z0-9._-]+|\047[^\047]+\047|"[^"]+"):/ {
+    top == "services" && svc == "cpamp" && /^    ([A-Za-z0-9._-]+|\047[^\047]+\047|"[^"]+"):/ {
       flush_vol(); flush_port()
       line = substr($0, 5)
       idx = index(line, ":")
@@ -2560,7 +2564,7 @@ validate_handoff_compose_project_and_config() {
       else if (sec !~ /^(build|healthcheck|restart|stop_grace_period|volumes|ports|environment|extra_hosts|networks|labels)$/) { err = "Unexpected Compose service field: " sec; exit 1 }
       next
     }
-    top == "services" && svc == "cpa-manager-plus" && sec == "labels" && /^      [^[:space:]]/ {
+    top == "services" && svc == "cpamp" && sec == "labels" && /^      [^[:space:]]/ {
       line = trim($0)
       if (sub(/^- /, "", line)) {
         idx = index(line, "=")
@@ -2571,7 +2575,7 @@ validate_handoff_compose_project_and_config() {
       }
       next
     }
-    top == "services" && svc == "cpa-manager-plus" && sec == "extra_hosts" && /^      [^[:space:]]/ {
+    top == "services" && svc == "cpamp" && sec == "extra_hosts" && /^      [^[:space:]]/ {
       eh_count++
       line = trim($0)
       if (sub(/^- /, "", line)) {
@@ -2583,7 +2587,7 @@ validate_handoff_compose_project_and_config() {
       }
       next
     }
-    top == "services" && svc == "cpa-manager-plus" && sec == "environment" && /^      [^[:space:]]/ {
+    top == "services" && svc == "cpamp" && sec == "environment" && /^      [^[:space:]]/ {
       line = trim($0)
       if (sub(/^- /, "", line)) {
         idx = index(line, "=")
@@ -2594,7 +2598,7 @@ validate_handoff_compose_project_and_config() {
       }
       next
     }
-    top == "services" && svc == "cpa-manager-plus" && sec == "networks" && /^      [^[:space:]]/ {
+    top == "services" && svc == "cpamp" && sec == "networks" && /^      [^[:space:]]/ {
       line = trim($0)
       if (sub(/^- /, "", line)) {
         n = unquote_yaml(line)
@@ -2605,7 +2609,7 @@ validate_handoff_compose_project_and_config() {
       if (n != "" && !(n in seen_nets)) { seen_nets[n] = 1; net_count++ }
       next
     }
-    top == "services" && svc == "cpa-manager-plus" && sec == "volumes" && /^      - / {
+    top == "services" && svc == "cpamp" && sec == "volumes" && /^      - / {
       flush_vol()
       in_vol_item = 1
       line = substr($0, 9)
@@ -2619,7 +2623,7 @@ validate_handoff_compose_project_and_config() {
       }
       next
     }
-    top == "services" && svc == "cpa-manager-plus" && sec == "volumes" && in_vol_item && /^        [A-Za-z0-9_]+:/ {
+    top == "services" && svc == "cpamp" && sec == "volumes" && in_vol_item && /^        [A-Za-z0-9_]+:/ {
       line = trim($0); idx = index(line, ":")
       k = substr(line, 1, idx - 1); v = unquote_yaml(substr(line, idx + 1))
       if (k == "type") v_type = v
@@ -2628,12 +2632,12 @@ validate_handoff_compose_project_and_config() {
       else if (k == "read_only") v_ro = v
       next
     }
-    top == "services" && svc == "cpa-manager-plus" && sec == "volumes" && in_vol_item && /^          create_host_path:/ {
+    top == "services" && svc == "cpamp" && sec == "volumes" && in_vol_item && /^          create_host_path:/ {
       line = trim($0); idx = index(line, ":")
       v_chp = unquote_yaml(substr(line, idx + 1))
       next
     }
-    top == "services" && svc == "cpa-manager-plus" && sec == "ports" && /^      - / {
+    top == "services" && svc == "cpamp" && sec == "ports" && /^      - / {
       flush_port()
       in_port_item = 1
       line = trim(substr($0, 9))
@@ -2664,7 +2668,7 @@ validate_handoff_compose_project_and_config() {
       }
       next
     }
-    top == "services" && svc == "cpa-manager-plus" && sec == "ports" && in_port_item && /^        [A-Za-z0-9_]+:/ {
+    top == "services" && svc == "cpamp" && sec == "ports" && in_port_item && /^        [A-Za-z0-9_]+:/ {
       line = trim($0); idx = index(line, ":")
       k = substr(line, 1, idx - 1); v = unquote_yaml(substr(line, idx + 1))
       if (k == "target") p_target = v
@@ -2676,7 +2680,7 @@ validate_handoff_compose_project_and_config() {
     END {
       flush_vol(); flush_port()
       if (err != "") { print err; exit 1 }
-      if (svc_count != 1 || last_svc != "cpa-manager-plus") { print "Compose configuration must define only the cpa-manager-plus service"; exit 1 }
+      if (svc_count != 1 || last_svc != "cpamp") { print "Compose configuration must define only the cpamp service"; exit 1 }
       if (got_image != want_image) { print "Compose rendered image (" got_image ") differs from pinned image (" want_image ")"; exit 1 }
       if (got_priv != "" && tolower(got_priv) != "false") { print "Compose service must not enable privileged mode"; exit 1 }
       if (got_netmode == "host" || got_netmode == "none") { print "Compose service must not use host or none network_mode"; exit 1 }
@@ -2709,12 +2713,13 @@ validate_handoff_compose_project_and_config() {
       } else if ("TZ" in env_has) {
         print "Compose environment unexpectedly defines TZ"; exit 1
       }
-      if (("CPAMP_RUNTIME_DATA_DIR" in env_has) || ("CPAMP_LEGACY_ROOT" in env_has) || ("HTTP_ADDR" in env_has) || ("PANEL_PATH" in env_has) || ("CPA_MANAGEMENT_KEY" in env_has) || ("CPA_MANAGEMENT_KEY_FILE" in env_has) || ("CPA_MANAGER_CONFIG" in env_has)) {
+      if (("CPAMP_RUNTIME_DATA_DIR" in env_has) || ("CPAMP_LEGACY_ROOT" in env_has) || ("HTTP_ADDR" in env_has) || ("PANEL_PATH" in env_has) || ("CPA_MANAGEMENT_KEY" in env_has) || ("CPA_MANAGEMENT_KEY_FILE" in env_has) || ("CPAMP_CONFIG" in env_has) || ("CPA_MANAGER_CONFIG" in env_has)) {
         print "Compose environment defines forbidden legacy or multi-volume override variable"
         exit 1
       }
       if (("USAGE_DATA_DIR" in env_has) && envs["USAGE_DATA_DIR"] != "/data") { print "Compose environment USAGE_DATA_DIR override is forbidden"; exit 1 }
       if (("USAGE_DB_PATH" in env_has) && envs["USAGE_DB_PATH"] != "/data/usage.sqlite") { print "Compose environment USAGE_DB_PATH override is forbidden"; exit 1 }
+      if (("CPAMP_DATA_KEY_PATH" in env_has) && envs["CPAMP_DATA_KEY_PATH"] != "/data/data.key") { print "Compose environment CPAMP_DATA_KEY_PATH override is forbidden"; exit 1 }
       if (("CPA_MANAGER_DATA_KEY_PATH" in env_has) && envs["CPA_MANAGER_DATA_KEY_PATH"] != "/data/data.key") { print "Compose environment CPA_MANAGER_DATA_KEY_PATH override is forbidden"; exit 1 }
       if (("CPA_CONFIG_PATH" in env_has) && envs["CPA_CONFIG_PATH"] != "/data/cpa/config.yaml") { print "Compose environment CPA_CONFIG_PATH override is forbidden"; exit 1 }
       if (("CPAMP_RUNTIME_TOKEN_FILE" in env_has) && envs["CPAMP_RUNTIME_TOKEN_FILE"] != "/data/runtime-secret/token") { print "Compose environment CPAMP_RUNTIME_TOKEN_FILE override is forbidden"; exit 1 }
@@ -2730,7 +2735,7 @@ validate_handoff_compose_project_and_config() {
         }
       }
       for (ek in env_has) {
-        if (ek ~ /^(CPAMP_PUBLIC_ORIGIN|CPAMP_DRAIN_TIMEOUT|CPAMP_STORAGE_ID|USAGE_COLLECTOR_MODE|USAGE_RESP_QUEUE|USAGE_RESP_POP_SIDE|USAGE_BATCH_SIZE|USAGE_POLL_INTERVAL_MS|USAGE_QUERY_LIMIT|USAGE_CORS_ORIGINS|CPAMP_RUNTIME_TOKEN_FILE|USAGE_DATA_DIR|USAGE_DB_PATH|CPA_MANAGER_DATA_KEY_PATH|CPA_CONFIG_PATH|HOST|PORT)$/) continue
+        if (ek ~ /^(CPAMP_PUBLIC_ORIGIN|CPAMP_DRAIN_TIMEOUT|CPAMP_STORAGE_ID|USAGE_COLLECTOR_MODE|USAGE_RESP_QUEUE|USAGE_RESP_POP_SIDE|USAGE_BATCH_SIZE|USAGE_POLL_INTERVAL_MS|USAGE_QUERY_LIMIT|USAGE_CORS_ORIGINS|CPAMP_RUNTIME_TOKEN_FILE|USAGE_DATA_DIR|USAGE_DB_PATH|CPAMP_DATA_KEY_PATH|CPA_MANAGER_DATA_KEY_PATH|CPA_CONFIG_PATH|HOST|PORT)$/) continue
         if (ek == "TZ" && want_tz != "") continue
         if (ek in allowed_inh) continue
         print "Compose environment defines unexpected variable: " ek
@@ -2762,8 +2767,8 @@ verify_compose_container_identity() {
     fail 'Compose container lacks matching dev.cpamp.upgrade.operation label'
   [ "$(label "$ref" com.docker.compose.project)" = "$handoff_project" ] ||
     fail 'Compose container project label differs from recorded handoff project'
-  [ "$(label "$ref" com.docker.compose.service)" = cpa-manager-plus ] ||
-    fail 'Compose container service label is not cpa-manager-plus'
+  [ "$(label "$ref" com.docker.compose.service)" = cpamp ] ||
+    fail 'Compose container service label is not cpamp'
   [ "$(inspect "$ref" '{{.Image}}')" = "$image_id" ] || fail 'Compose container image differs from upgraded v2 image'
   local process_fmt='{{json .Config.Entrypoint}}|{{json .Config.Cmd}}|{{json .Config.User}}' expected actual confinement netmode
   expected="$(docker image inspect --format "$process_fmt" "$image_id")" || fail 'Cannot inspect pinned image process configuration'
@@ -2822,7 +2827,7 @@ verify_compose_container_identity() {
     done
   fi
   local compose_env_check
-  for compose_env_check in CPAMP_RUNTIME_DATA_DIR HTTP_ADDR PANEL_PATH CPA_MANAGER_CONFIG CPA_MANAGEMENT_KEY_FILE; do
+  for compose_env_check in CPAMP_RUNTIME_DATA_DIR HTTP_ADDR PANEL_PATH CPAMP_CONFIG CPA_MANAGER_CONFIG CPA_MANAGEMENT_KEY_FILE; do
     env_scalar_value "Compose $compose_env_check" "$ref" "$compose_env_check"
     [ "$resolved_env_value" = '' ] || fail "Compose container defines forbidden environment override: $compose_env_check"
   done
@@ -2832,6 +2837,8 @@ verify_compose_container_identity() {
   [ -z "$resolved_env_value" ] || [ "$resolved_env_value" = /data ] || fail 'Compose container USAGE_DATA_DIR was modified'
   env_scalar_value 'Compose USAGE_DB_PATH' "$ref" USAGE_DB_PATH
   [ -z "$resolved_env_value" ] || [ "$resolved_env_value" = /data/usage.sqlite ] || fail 'Compose container USAGE_DB_PATH was modified'
+  env_scalar_value 'Compose CPAMP_DATA_KEY_PATH' "$ref" CPAMP_DATA_KEY_PATH
+  [ -z "$resolved_env_value" ] || [ "$resolved_env_value" = /data/data.key ] || fail 'Compose container CPAMP_DATA_KEY_PATH was modified'
   env_scalar_value 'Compose CPA_MANAGER_DATA_KEY_PATH' "$ref" CPA_MANAGER_DATA_KEY_PATH
   [ -z "$resolved_env_value" ] || [ "$resolved_env_value" = /data/data.key ] || fail 'Compose container CPA_MANAGER_DATA_KEY_PATH was modified'
   env_scalar_value 'Compose CPA_CONFIG_PATH' "$ref" CPA_CONFIG_PATH
@@ -2869,7 +2876,7 @@ verify_compose_container_identity() {
     ckey="${cline#KEY:\"}"
     ckey="${ckey%\"}"
     case "$ckey" in
-      CPAMP_PUBLIC_ORIGIN|CPAMP_DRAIN_TIMEOUT|CPAMP_STORAGE_ID|USAGE_COLLECTOR_MODE|USAGE_RESP_QUEUE|USAGE_RESP_POP_SIDE|USAGE_BATCH_SIZE|USAGE_POLL_INTERVAL_MS|USAGE_QUERY_LIMIT|USAGE_CORS_ORIGINS|CPAMP_RUNTIME_TOKEN_FILE|USAGE_DATA_DIR|USAGE_DB_PATH|CPA_MANAGER_DATA_KEY_PATH|CPA_CONFIG_PATH|HOST|PORT)
+      CPAMP_PUBLIC_ORIGIN|CPAMP_DRAIN_TIMEOUT|CPAMP_STORAGE_ID|USAGE_COLLECTOR_MODE|USAGE_RESP_QUEUE|USAGE_RESP_POP_SIDE|USAGE_BATCH_SIZE|USAGE_POLL_INTERVAL_MS|USAGE_QUERY_LIMIT|USAGE_CORS_ORIGINS|CPAMP_RUNTIME_TOKEN_FILE|USAGE_DATA_DIR|USAGE_DB_PATH|CPAMP_DATA_KEY_PATH|CPA_MANAGER_DATA_KEY_PATH|CPA_CONFIG_PATH|HOST|PORT)
         continue ;;
       TZ)
         [ -n "$manager_tz" ] && continue ;;
@@ -2961,7 +2968,7 @@ parse_cpa_host_port() {
 }
 probe_external_cpa_from_container() {
   local container_ref="$1" access_out line url='' local_route=0 local_active=0
-  access_out="$(docker exec "$container_ref" /usr/local/bin/cpa-manager-plus access show --db-path /data/usage.sqlite)" || return 1
+  access_out="$(docker exec "$container_ref" /usr/local/bin/cpamp access show --db-path /data/usage.sqlite)" || return 1
   while IFS= read -r line; do
     case "$line" in
       'Configured External CPA base (direct): '*)
@@ -3010,7 +3017,7 @@ wait_for_target_readiness() {
       ready=1; ready_surface=bootstrap; break
     fi
     if docker exec "$probe_container" wget -qO /dev/null http://127.0.0.1:18317/health >/dev/null 2>&1; then
-      status_json="$(docker exec "$probe_container" /usr/local/bin/cpa-manager-plus upgrade status --json --db-path /data/usage.sqlite 2>/dev/null || true)"
+      status_json="$(docker exec "$probe_container" /usr/local/bin/cpamp upgrade status --json --db-path /data/usage.sqlite 2>/dev/null || true)"
       if [[ "$status_json" =~ $recorded_true_re ]] &&
          [[ "$status_json" =~ $stage_complete_re ]] &&
          [[ "$status_json" =~ $routing_committed_re ]]; then
@@ -3045,7 +3052,7 @@ verify_handoff_rollback_member() {
   [[ "$cid" =~ ^[a-f0-9]{64}$ ]] && [ "$cid" != "$manager_id" ] && [ "$cid" != "$cpa_id" ] && [ "$cid" != "$target_id" ] || fail 'Invalid replacement container ID'
   [ "$(label "$cid" dev.cpamp.upgrade.operation)" = "$operation" ] &&
     [ "$(label "$cid" com.docker.compose.project)" = "$handoff_project" ] &&
-    [ "$(label "$cid" com.docker.compose.service)" = cpa-manager-plus ] || fail 'Unexpected Compose rollback ownership'
+    [ "$(label "$cid" com.docker.compose.service)" = cpamp ] || fail 'Unexpected Compose rollback ownership'
   mount_spec="$(mount_at "$cid" /data)" || fail 'Cannot inspect Compose rollback mount'
   [ "$mount_spec" = "bind"$'\t'"${target_data_daemon_source:-$target_data_dir}"$'\ttrue' ] || fail 'Unexpected Compose rollback bind mount'
 }
@@ -3358,7 +3365,7 @@ if [ "$handoff_compose" = 1 ]; then
     target_identity
     [ "$(inspect "$target_id" '{{.State.Running}}')" = true ] ||
       fail 'Upgrade target container is not running; resume normal upgrade first before Compose handoff'
-    handoff_status_json="$(docker exec "$target_id" /usr/local/bin/cpa-manager-plus upgrade status --json --db-path /data/usage.sqlite 2>/dev/null || true)"
+    handoff_status_json="$(docker exec "$target_id" /usr/local/bin/cpamp upgrade status --json --db-path /data/usage.sqlite 2>/dev/null || true)"
     [[ "$handoff_status_json" =~ \"recorded\"[[:space:]]*:[[:space:]]*true ]] &&
       [[ "$handoff_status_json" =~ \"stage\"[[:space:]]*:[[:space:]]*\"complete\" ]] &&
       [[ "$handoff_status_json" =~ \"routingCommitted\"[[:space:]]*:[[:space:]]*true ]] ||
@@ -3415,9 +3422,9 @@ if [ "$handoff_compose" = 1 ]; then
       validate_handoff_compose_project_and_config
     fi
     if [ -z "$handoff_container_id" ]; then
-      run_handoff_compose_with_inherited_env "${compose_cmd[@]}" up --no-deps --no-build --no-start cpa-manager-plus >/dev/null
-      compose_cid="$(run_handoff_compose "${compose_cmd[@]}" ps -aq cpa-manager-plus)"
-      [[ "$compose_cid" =~ ^[a-f0-9]{64}$ ]] || fail "Docker Compose did not return a valid single container ID for cpa-manager-plus (got: ${compose_cid:-empty})"
+      run_handoff_compose_with_inherited_env "${compose_cmd[@]}" up --no-deps --no-build --no-start cpamp >/dev/null
+      compose_cid="$(run_handoff_compose "${compose_cmd[@]}" ps -aq cpamp)"
+      [[ "$compose_cid" =~ ^[a-f0-9]{64}$ ]] || fail "Docker Compose did not return a valid single container ID for cpamp (got: ${compose_cid:-empty})"
       verify_compose_container_identity "$compose_cid"
       handoff_container_id="$compose_cid"
       write_state
@@ -3582,10 +3589,10 @@ else
       run_storage_check_probe "$target_data_dir" expect-storage-id "$target_storage_id"
     fi
     ensure_volume "$backup_volume"
-    common=(--rm --network none --user 0:0 --mount "$(mount_arg "$source_type" "$source_source" /upgrade/source ,readonly)" --mount "type=bind,src=$target_data_dir,dst=/data" --mount "type=volume,src=$backup_volume,dst=/upgrade/backup" --env USAGE_DB_PATH=/data/usage.sqlite --env CPA_MANAGER_DATA_KEY_PATH=/data/data.key --entrypoint /usr/local/bin/cpa-manager-plus "$image_id")
+    common=(--rm --network none --user 0:0 --mount "$(mount_arg "$source_type" "$source_source" /upgrade/source ,readonly)" --mount "type=bind,src=$target_data_dir,dst=/data" --mount "type=volume,src=$backup_volume,dst=/upgrade/backup" --env USAGE_DB_PATH=/data/usage.sqlite --env CPAMP_DATA_KEY_PATH=/data/data.key --entrypoint /usr/local/bin/cpamp "$image_id")
   else
     ensure_volume "$target_volume"; ensure_volume "$backup_volume"; ensure_volume "$runtime_volume"
-    common=(--rm --network none --user 0:0 --mount "$(mount_arg "$source_type" "$source_source" /upgrade/source ,readonly)" --mount "type=volume,src=$target_volume,dst=/data" --mount "type=volume,src=$backup_volume,dst=/upgrade/backup" --env USAGE_DB_PATH=/data/usage.sqlite --env CPA_MANAGER_DATA_KEY_PATH=/data/data.key --entrypoint /usr/local/bin/cpa-manager-plus "$image_id")
+    common=(--rm --network none --user 0:0 --mount "$(mount_arg "$source_type" "$source_source" /upgrade/source ,readonly)" --mount "type=volume,src=$target_volume,dst=/data" --mount "type=volume,src=$backup_volume,dst=/upgrade/backup" --env USAGE_DB_PATH=/data/usage.sqlite --env CPAMP_DATA_KEY_PATH=/data/data.key --entrypoint /usr/local/bin/cpamp "$image_id")
   fi
   version_args=(); [ -z "$source_version" ] || version_args=(--source-version "$source_version")
   # No acknowledgement flags: any decision belongs to the authenticated UI.

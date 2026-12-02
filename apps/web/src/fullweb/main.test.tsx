@@ -133,7 +133,7 @@ it('renders unfinished-install Bootstrap guidance without consuming #handoff on 
   expect(mounted.root.findByProps({ 'data-testid': 'fresh-resume-instructions' })).toBeTruthy();
   expect(
     textOf(mounted.root.findByProps({ 'data-testid': 'cli-handoff-command' }))
-  ).toBe('cpa-manager-plus initialize');
+  ).toBe('cpamp initialize');
   expect(fetchMock).toHaveBeenCalledTimes(1);
   expect(fetchMock.mock.calls[0][0]).toBe('/.well-known/cpamp-bootstrap');
 

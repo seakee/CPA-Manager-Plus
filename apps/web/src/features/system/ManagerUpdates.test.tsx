@@ -45,7 +45,7 @@ const info = (tag: string) => {
       breaking: false,
       migration_required: false,
       minimum_direct_upgrade_version: null,
-      upgrade_guide_url: 'https://github.com/seakee/CPA-Manager-Plus/releases/tag/' + tag,
+      upgrade_guide_url: 'https://github.com/cpamp-hq/cpamp/releases/tag/' + tag,
     },
     distribution: {
       docker: {
@@ -53,35 +53,35 @@ const info = (tag: string) => {
         images: [
           {
             role: 'slim',
-            name: 'seakee/cpa-manager-plus',
+            name: 'seakee/cpamp',
             tag: versionTag,
             digest: slimDigest,
             platforms: ['linux/amd64'],
           },
           {
             role: 'full',
-            name: 'seakee/cpa-manager-plus',
+            name: 'seakee/cpamp',
             tag: versionTag + '-full',
             digest: fullDigest,
             platforms: ['linux/amd64'],
           },
           {
             role: 'slim',
-            name: 'ghcr.io/seakee/cpa-manager-plus',
+            name: 'ghcr.io/cpamp-hq/cpamp',
             tag: versionTag,
             digest: slimDigest,
             platforms: ['linux/amd64'],
           },
           {
             role: 'full',
-            name: 'ghcr.io/seakee/cpa-manager-plus',
+            name: 'ghcr.io/cpamp-hq/cpamp',
             tag: versionTag + '-full',
             digest: fullDigest,
             platforms: ['linux/amd64'],
           },
         ],
       },
-      native: { assets: ['cpa-manager-plus-native-v2_' + tag + '_linux_amd64.tar.gz'] },
+      native: { assets: ['cpamp-native-v2_' + tag + '_linux_amd64.tar.gz'] },
     },
     compatibility: { minimum_cpa_version: null },
   } as ReleaseInfo;

@@ -103,7 +103,7 @@ func parseArgs(args []string, stderr io.Writer) (options, error) {
 	fs.StringVar(&opts.DataKeyPath, "data-key-path", "", "data.key path")
 	fs.StringVar(&opts.SnapshotDir, "snapshot-dir", "", "private snapshot directory")
 	fs.Usage = func() {
-		_, _ = fmt.Fprintln(stderr, "Usage: cpa-manager-plus manager-data-snapshot <create|restore|delete> --snapshot-dir PATH [--db-path PATH --data-key-path PATH]")
+		_, _ = fmt.Fprintln(stderr, "Usage: cpamp manager-data-snapshot <create|restore|delete> --snapshot-dir PATH [--db-path PATH --data-key-path PATH]")
 		fs.PrintDefaults()
 	}
 	if err := fs.Parse(args[1:]); err != nil {

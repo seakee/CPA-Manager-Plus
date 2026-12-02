@@ -66,7 +66,7 @@ func TestStartupLogsBuildIdentity(t *testing.T) {
 	logs := process.logs.String()
 	banner := buildinfo.StartupLine()
 	bannerAt := strings.Index(logs, banner)
-	listenAt := strings.Index(logs, "cpa-manager-plus listening on ")
+	listenAt := strings.Index(logs, "cpamp listening on ")
 	if bannerAt < 0 {
 		t.Fatalf("startup logs missing build identity banner %q:\n%s", banner, logs)
 	}
@@ -76,22 +76,34 @@ func TestStartupLogsBuildIdentity(t *testing.T) {
 }
 
 func TestStartupPreflightTimeout(t *testing.T) {
-	for _, test := range []struct {
-		value   string
-		want    time.Duration
-		invalid bool
-	}{
-		{"", 2 * time.Minute, false}, {" 5m ", 5 * time.Minute, false}, {"500ms", 500 * time.Millisecond, false},
-		{"0", 0, true}, {"-1s", 0, true}, {"invalid", 0, true}, {"999999999h", 0, true},
-	} {
-		t.Run(test.value, func(t *testing.T) {
-			t.Setenv("CPA_MANAGER_PREFLIGHT_TIMEOUT", test.value)
-			got, err := startupPreflightTimeout()
-			if (err != nil) != test.invalid || got != test.want {
-				t.Fatalf("timeout=%s err=%v", got, err)
-			}
-		})
+	for _, envKey := range []string{"CPAMP_PREFLIGHT_TIMEOUT", "CPA_MANAGER_PREFLIGHT_TIMEOUT"} {
+		for _, test := range []struct {
+			value   string
+			want    time.Duration
+			invalid bool
+		}{
+			{"", 2 * time.Minute, false}, {" 5m ", 5 * time.Minute, false}, {"500ms", 500 * time.Millisecond, false},
+			{"0", 0, true}, {"-1s", 0, true}, {"invalid", 0, true}, {"999999999h", 0, true},
+		} {
+			t.Run(envKey+"/"+test.value, func(t *testing.T) {
+				t.Setenv("CPAMP_PREFLIGHT_TIMEOUT", "")
+				t.Setenv("CPA_MANAGER_PREFLIGHT_TIMEOUT", "")
+				t.Setenv(envKey, test.value)
+				got, err := startupPreflightTimeout()
+				if (err != nil) != test.invalid || got != test.want {
+					t.Fatalf("timeout=%s err=%v", got, err)
+				}
+			})
+		}
 	}
+	t.Run("CPAMP_PREFLIGHT_TIMEOUT_precedence", func(t *testing.T) {
+		t.Setenv("CPAMP_PREFLIGHT_TIMEOUT", "3m")
+		t.Setenv("CPA_MANAGER_PREFLIGHT_TIMEOUT", "1m")
+		got, err := startupPreflightTimeout()
+		if err != nil || got != 3*time.Minute {
+			t.Fatalf("timeout=%s err=%v, want 3m", got, err)
+		}
+	})
 }
 
 type recordingInspectionStopper struct {
@@ -380,7 +392,7 @@ func TestDerivedMigrationsStartAfterHTTPListenerIsBound(t *testing.T) {
 	}
 	source := string(content)
 	listenAt := strings.Index(source, `net.Listen("tcp", cfg.HTTPAddr)`)
-	listeningLogAt := strings.Index(source, `log.Printf("cpa-manager-plus listening on %s", listener.Addr())`)
+	listeningLogAt := strings.Index(source, `log.Printf("cpamp listening on %s", listener.Addr())`)
 	serveAt := strings.Index(source, "go serveHTTPServer(server, listener, stop, serverResult)")
 	if listenAt < 0 || listeningLogAt < listenAt || serveAt < listeningLogAt {
 		t.Fatalf("HTTP listener ordering not found: listen=%d log=%d serve=%d", listenAt, listeningLogAt, serveAt)
@@ -724,7 +736,7 @@ func startManagerServerProcessWithEnvironment(t testing.TB, environment []string
 			if !ok {
 				t.Fatalf("manager server helper exited before listening:\n%s", process.logs.String())
 			}
-			const marker = "cpa-manager-plus listening on "
+			const marker = "cpamp listening on "
 			if index := strings.Index(line, marker); index >= 0 {
 				process.addr = strings.TrimSpace(line[index+len(marker):])
 			}

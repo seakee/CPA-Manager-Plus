@@ -1,5 +1,5 @@
 services:
-  cpa-manager-plus:
+  cpamp:
     build:
       context: .
       dockerfile: Dockerfile
@@ -10,7 +10,7 @@ services:
         VERSION: '${VERSION:-dev}'
         SOURCE_COMMIT: '${SOURCE_COMMIT:-}'
         BUILD_DATE: '${BUILD_DATE:-}'
-    image: seakee/cpa-manager-plus:slim
+    image: seakee/cpamp:slim
     restart: unless-stopped
     stop_grace_period: 150s
     ports:
@@ -26,7 +26,7 @@ services:
       USAGE_QUERY_LIMIT: "50000"
       USAGE_CORS_ORIGINS: "*"
     volumes:
-      - cpa-manager-plus-data:/data
+      - cpamp-data:/data
     healthcheck:
       test: ["CMD", "wget", "-qO-", "http://127.0.0.1:18317/health"]
       interval: 10s
@@ -34,4 +34,4 @@ services:
       retries: 3
 
 volumes:
-  cpa-manager-plus-data:
+  cpamp-data:

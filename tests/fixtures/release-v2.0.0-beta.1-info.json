@@ -11,15 +11,15 @@
       "en": "First v2 Beta: single-image Embedded deployment (slim and full variants), a linux/amd64 Native package, and the management.html Lite panel. The v2 update channel is separate from 1.x."
     },
     "notes": {
-      "zh": "https://github.com/seakee/CPA-Manager-Plus/blob/v2.0.0-beta.1/docs/release-notes/v2.0.0-beta.1-zh.md",
-      "en": "https://github.com/seakee/CPA-Manager-Plus/blob/v2.0.0-beta.1/docs/release-notes/v2.0.0-beta.1-en.md"
+      "zh": "https://github.com/cpamp-hq/cpamp/blob/v2.0.0-beta.1/docs/release-notes/v2.0.0-beta.1-zh.md",
+      "en": "https://github.com/cpamp-hq/cpamp/blob/v2.0.0-beta.1/docs/release-notes/v2.0.0-beta.1-en.md"
     }
   },
   "update": {
     "breaking": true,
     "migration_required": true,
     "minimum_direct_upgrade_version": "v1.14.10",
-    "upgrade_guide_url": "https://github.com/seakee/CPA-Manager-Plus/releases/tag/v2.0.0-beta.1"
+    "upgrade_guide_url": "https://github.com/cpamp-hq/cpamp/releases/tag/v2.0.0-beta.1"
   },
   "distribution": {
     "docker": {
@@ -27,7 +27,7 @@
       "images": [
         {
           "role": "slim",
-          "name": "seakee/cpa-manager-plus",
+          "name": "seakee/cpamp",
           "tag": "2.0.0-beta.1",
           "digest": "sha256:be0dee922347da5e33bf9546bb86447a7afa9973e3bc77a965908a31e43a0258",
           "platforms": [
@@ -36,7 +36,7 @@
         },
         {
           "role": "full",
-          "name": "seakee/cpa-manager-plus",
+          "name": "seakee/cpamp",
           "tag": "2.0.0-beta.1-full",
           "digest": "sha256:9e334bf2941c959cf9220f2da126086673eff10fbab4da621a3477c138c967d1",
           "platforms": [
@@ -45,7 +45,7 @@
         },
         {
           "role": "slim",
-          "name": "ghcr.io/seakee/cpa-manager-plus",
+          "name": "ghcr.io/cpamp-hq/cpamp",
           "tag": "2.0.0-beta.1",
           "digest": "sha256:be0dee922347da5e33bf9546bb86447a7afa9973e3bc77a965908a31e43a0258",
           "platforms": [
@@ -54,7 +54,7 @@
         },
         {
           "role": "full",
-          "name": "ghcr.io/seakee/cpa-manager-plus",
+          "name": "ghcr.io/cpamp-hq/cpamp",
           "tag": "2.0.0-beta.1-full",
           "digest": "sha256:9e334bf2941c959cf9220f2da126086673eff10fbab4da621a3477c138c967d1",
           "platforms": [
@@ -65,12 +65,12 @@
     },
     "native": {
       "assets": [
-        "cpa-manager-plus-native-v2_v2.0.0-beta.1_linux_amd64.tar.gz"
+        "cpamp-native-v2_v2.0.0-beta.1_linux_amd64.tar.gz"
       ]
     },
     "compose": {
       "filename": "docker-compose.v2-embedded.yml",
-      "sha256": "sha256:e337d353b288d39baa431293af066e1b5d7226a4acc753aae6324a7423e24cac"
+      "sha256": "sha256:4b78850b35bae157ff686bda8b1fa66d090a69b017b425dc5904de99b9c73be2"
     }
   },
   "compatibility": {
@@ -94,6 +94,6 @@
     "source_commit": "23bd1b3536120263ad7fb4b003349f2cfed0e557",
     "fullweb_manifest_sha256": "sha256:ca7f395bf1abaa9591d4284e84c5c4902ab572c6419db8630cb526c6252bdca8",
     "api_contract_sha256": "sha256:7523f609030f5557943482242c24075190377a6633e59bc673e2a5c3f17d779d",
-    "compose_sha256": "sha256:e337d353b288d39baa431293af066e1b5d7226a4acc753aae6324a7423e24cac"
+    "compose_sha256": "sha256:4b78850b35bae157ff686bda8b1fa66d090a69b017b425dc5904de99b9c73be2"
   }
 }

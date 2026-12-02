@@ -6,9 +6,9 @@
 
 **请通过私密渠道报告疑似安全漏洞。** 请勿在公开 Issue、Discussion 或 Pull Request 中披露未修复漏洞的利用细节、攻击方法或敏感数据。
 
-**Private reporting / 私密报告入口：** [Report a vulnerability on GitHub](https://github.com/seakee/CPA-Manager-Plus/security/advisories/new)
+**Private reporting / 私密报告入口：** [Report a vulnerability on GitHub](https://github.com/cpamp-hq/cpamp/security/advisories/new)
 
-This channel is intended for possible vulnerabilities in CPA Manager Plus (CPAMP), including its web UI, Manager Server, installers, packaging, and its integration boundaries with CPA / CLIProxyAPI. For an issue exclusively in the upstream CPA implementation, report it to the upstream maintainers. If the ownership is unclear, you may report it privately here so it can be triaged without public disclosure.
+This channel is intended for possible vulnerabilities in CPAMP, including its web UI, Manager Server, installers, packaging, and its integration boundaries with CPA / CLIProxyAPI. For an issue exclusively in the upstream CPA implementation, report it to the upstream maintainers. If the ownership is unclear, you may report it privately here so it can be triaged without public disclosure.
 
 该入口适用于 CPAMP Web UI、Manager Server、安装器、打包及与 CPA / CLIProxyAPI 集成边界中的疑似安全漏洞。如果问题完全属于 CPA 上游实现，请联系上游维护者；若尚不确定归属，可以先私密提交给 CPAMP 维护者判断。
 
@@ -22,9 +22,9 @@ We accept private reports for the latest released CPAMP version and actively mai
 
 接受最新正式版 CPAMP，以及仍在维护的开发或预发布分支（包括开发阶段的 v2 Beta）的私密漏洞报告。旧版本也可报告以评估影响，但是否回移安全修复需逐案判断，不代表所有历史版本持续受到支持。
 
-Refer to [Releases](https://github.com/seakee/CPA-Manager-Plus/releases) for published versions and fixed releases. Do not assume a development branch or an unreleased patch is an available security update.
+Refer to [Releases](https://github.com/cpamp-hq/cpamp/releases) for published versions and fixed releases. Do not assume a development branch or an unreleased patch is an available security update.
 
-正式版本和已发布的安全修复请以 [Releases](https://github.com/seakee/CPA-Manager-Plus/releases) 为准；开发分支或尚未发布的修复不等于可用的安全更新。
+正式版本和已发布的安全修复请以 [Releases](https://github.com/cpamp-hq/cpamp/releases) 为准；开发分支或尚未发布的修复不等于可用的安全更新。
 
 ## What to Include / 建议提供的信息
 

@@ -1,4 +1,5 @@
-export const repository = 'https://github.com/seakee/CPA-Manager-Plus';
+export const repository = 'https://github.com/cpamp-hq/cpamp';
+export const legacyRepository = 'https://github.com/seakee/CPA-Manager-Plus';
 const pattern =
   /^v?(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?$/;
 export function parseVersion(tag) {
@@ -58,9 +59,9 @@ export const v2MinimumCPAVersion = 'v8.0.55';
 export const v2Platforms = ['linux/amd64'];
 export const v2SupportedModes = ['docker', 'native', 'panel-only'];
 export const v2UpdateIndexFilename = 'update-index-v2.json';
-export const v2ImageRepositoryName = 'cpa-manager-plus';
+export const v2ImageRepositoryName = 'cpamp';
 export const v2ImageRoles = Object.freeze(['slim', 'full']);
-export const v2ImageRegistries = ['seakee', 'ghcr.io/seakee'];
+export const v2ImageRegistries = ['seakee', 'ghcr.io/cpamp-hq'];
 export function v2DockerVersionTag(tag) {
   const v = parseVersion(tag);
   if (v.core[0] !== '2' || !/^v/.test(tag) || tag.includes('+'))
@@ -79,7 +80,7 @@ export function v2ReleaseInfoPath(tag) {
 }
 // #1129 deliberately renames the v2 Native package so it can never collide with
 // a 1.x schema-1 asset; the 1.x `cpa-manager-plus_v*` namespace is forbidden.
-export const v2NativeArchiveName = (tag) => `cpa-manager-plus-native-v2_${tag}_linux_amd64.tar.gz`;
+export const v2NativeArchiveName = (tag) => `cpamp-native-v2_${tag}_linux_amd64.tar.gz`;
 export const v2SlotArchiveName = (tag, arch = 'amd64') => {
   if (!['amd64', 'arm64'].includes(arch)) {
     throw new Error(`Unsupported v2 slot architecture: ${arch}`);
@@ -92,7 +93,7 @@ export const v2SlotRequiresAsset = (tag) =>
 const sha256Pattern = /^sha256:[0-9a-f]{64}$/;
 const sourceCommitPattern = /^[0-9a-f]{40}$/;
 const v2NativePattern =
-  /^cpa-manager-plus-native-v2_(.+)_(darwin|linux|windows)_(amd64|arm64)\.(?:tar\.gz|zip)$/;
+  /^cpamp-native-v2_(.+)_(darwin|linux|windows)_(amd64|arm64)\.(?:tar\.gz|zip)$/;
 const v2SlotPattern = /^cpamp-slot_(.+)_linux_(amd64|arm64)\.tar\.gz$/;
 const legacyNativePattern =
   /^cpa-manager-plus_v.+_(darwin|linux|windows)_(amd64|arm64)\.(?:tar\.gz|zip)$/;
@@ -232,8 +233,8 @@ export function assertV2UpgradeGuideUrl(raw) {
   const cleanPath = guide.pathname.replace(/\/+/g, '/').replace(/\/$/, '') || '/';
   if (guide.origin === 'https://github.com') {
     if (
-      !cleanPath.startsWith('/seakee/CPA-Manager-Plus/') ||
-      cleanPath.length <= '/seakee/CPA-Manager-Plus/'.length
+      !cleanPath.startsWith('/cpamp-hq/cpamp/') ||
+      cleanPath.length <= '/cpamp-hq/cpamp/'.length
     )
       throw new Error('Invalid v2 upgrade guide');
     return raw;
@@ -549,7 +550,7 @@ export function validateInfo(info, tag, options = {}) {
       !info.content.summary[lang].trim() ||
       Buffer.byteLength(info.content.summary[lang], 'utf8') > 4096 ||
       info.content?.notes?.[lang] !==
-        `${repository}/blob/${tag}/docs/release-notes/${tag}-${lang}.md`
+        `${legacyRepository}/blob/${tag}/docs/release-notes/${tag}-${lang}.md`
     )
       throw new Error('Invalid release content');
   }

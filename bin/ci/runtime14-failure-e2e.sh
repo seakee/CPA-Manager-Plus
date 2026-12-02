@@ -35,11 +35,11 @@ cleanup() {
   docker rm -f "${initializer_name}" >/dev/null 2>&1 || true
   for pid in "${stopped_cpa_pid}" "${stopped_supervisor_pid}" "${stopped_ingress_pid}" "${paused_manager_pid}"; do
     if [ -n "${pid}" ]; then
-      "${compose[@]}" exec -T cpa-manager-plus sh -ec 'kill -CONT "$1"' sh "${pid}" >/dev/null 2>&1
+      "${compose[@]}" exec -T cpamp sh -ec 'kill -CONT "$1"' sh "${pid}" >/dev/null 2>&1
     fi
   done
   if [ "${executable_moved}" = "true" ]; then
-    "${compose[@]}" exec -T cpa-manager-plus sh -ec '
+    "${compose[@]}" exec -T cpamp sh -ec '
       if [ -e "$2" ] && [ ! -e "$1" ]; then mv "$2" "$1"; fi
     ' sh "${cpa_executable}" "${cpa_restore_path}" >/dev/null 2>&1
   fi
@@ -118,12 +118,12 @@ json_uint_field() {
 }
 
 runtime_root() {
-  "${compose[@]}" exec -T cpa-manager-plus sh -ec 'if [ -d /data/runtime ]; then printf /data/runtime; else printf /runtime; fi'
+  "${compose[@]}" exec -T cpamp sh -ec 'if [ -d /data/runtime ]; then printf /data/runtime; else printf /runtime; fi'
 }
 
 runtime_get_from_manager() {
   local request_path="$1"
-  "${compose[@]}" exec -T --user 10002:10002 cpa-manager-plus sh -ec '
+  "${compose[@]}" exec -T --user 10002:10002 cpamp sh -ec '
     for c in /data/runtime-secret/token /run/cpamp/runtime-secret/token /data/.cpamp-runtime-secret/token /data/runtime/supervisor/token; do
       if [ -e "$c" ]; then token_file="$c"; break; fi
     done
@@ -137,7 +137,7 @@ runtime_get_from_manager() {
 
 runtime_get_local() {
   local request_path="$1"
-  "${compose[@]}" exec -T cpa-manager-plus sh -ec '
+  "${compose[@]}" exec -T cpamp sh -ec '
     for c in /data/runtime-secret/token /run/cpamp/runtime-secret/token /data/.cpamp-runtime-secret/token /data/runtime/supervisor/token; do
       if [ -e "$c" ]; then token_file="$c"; break; fi
     done
@@ -183,13 +183,13 @@ wait_runtime_observation() {
 
 service_pid() {
   local binary="$1"
-  "${compose[@]}" exec -T cpa-manager-plus sh -ec '
+  "${compose[@]}" exec -T cpamp sh -ec '
     pidof "$1" | awk "{print \$1}"
   ' sh "${binary}"
 }
 
 runtime_cpa_pid() {
-  "${compose[@]}" exec -T cpa-manager-plus sh -ec '
+  "${compose[@]}" exec -T cpamp sh -ec '
     for process_dir in /proc/[0-9]*; do
       if [ -r "${process_dir}/comm" ] && [ "$(cat "${process_dir}/comm")" = "cli-proxy-api" ]; then
         printf "%s" "${process_dir##*/}"
@@ -202,7 +202,7 @@ runtime_cpa_pid() {
 
 assert_cpa_pid_alive() {
   local expected_pid="$1"
-  "${compose[@]}" exec -T cpa-manager-plus sh -ec '
+  "${compose[@]}" exec -T cpamp sh -ec '
     test -r "/proc/${1}/comm"
     test "$(cat "/proc/${1}/comm")" = "cli-proxy-api"
   ' sh "${expected_pid}"
@@ -211,7 +211,7 @@ assert_cpa_pid_alive() {
 assert_service_pid_alive() {
   local expected_pid="$1"
   local description="$2"
-  "${compose[@]}" exec -T cpa-manager-plus sh -ec '
+  "${compose[@]}" exec -T cpamp sh -ec '
     test -d "/proc/${1}"
   ' sh "${expected_pid}" || fail "${description} is not running"
 }
@@ -284,11 +284,11 @@ copy_sqlite_snapshot() (
 )
 
 snapshot_runtime_journal() {
-  copy_sqlite_snapshot cpa-manager-plus "$(runtime_root)/supervisor/operations.sqlite" "$1"
+  copy_sqlite_snapshot cpamp "$(runtime_root)/supervisor/operations.sqlite" "$1"
 }
 
 snapshot_manager_database() {
-  copy_sqlite_snapshot cpa-manager-plus /data/usage.sqlite "$1"
+  copy_sqlite_snapshot cpamp /data/usage.sqlite "$1"
 }
 
 journal_count() {
@@ -431,15 +431,15 @@ fi
 assert_equal "$(printf '%s' "$baseline_status" | json_field activeGatewayArtifact.engine)" 'cpa' 'baseline artifact engine'
 assert_equal "$(printf '%s' "$baseline_status" | json_field activeGatewayArtifact.version)" '8.0.55' 'baseline trusted artifact version'
 assert_equal "$(printf '%s' "$baseline_status" | json_field cpaObservedVersion)" '8.0.55' 'baseline observed CPA version'
-manifest_json="$("${compose[@]}" exec -T cpa-manager-plus cat /usr/local/share/cpamp/runtime/cpa-artifact.json)"
+manifest_json="$("${compose[@]}" exec -T cpamp cat /usr/local/share/cpamp/runtime/cpa-artifact.json)"
 assert_equal "$(printf '%s' "${manifest_json}" | json_field version)" '8.0.55' 'pinned CPA manifest version'
 assert_equal "$(printf '%s' "${manifest_json}" | json_field artifactId)" "${baseline_artifact_id}" 'pinned CPA manifest artifact ID'
-runtime_binary_artifact_id="sha256:$("${compose[@]}" exec -T cpa-manager-plus sha256sum /usr/local/bin/cli-proxy-api | awk '{print $1}')"
+runtime_binary_artifact_id="sha256:$("${compose[@]}" exec -T cpamp sha256sum /usr/local/bin/cli-proxy-api | awk '{print $1}')"
 assert_equal "$baseline_artifact_id" "$runtime_binary_artifact_id" 'baseline exact executable artifact ID'
 baseline_cpa_pid="$(runtime_cpa_pid)"
 assert_cpa_pid_alive "${baseline_cpa_pid}"
 
-"${compose[@]}" exec -T cpa-manager-plus sh -ec '
+"${compose[@]}" exec -T cpamp sh -ec '
   test "$(tr "\000" "\n" </proc/1/cmdline | head -n1)" = "/usr/local/bin/cpamp-launcher"
   test -f /data/runtime/.cpamp-v8-bootstrap
   test "$(stat -c %u:%g:%a /data/runtime/.cpamp-v8-bootstrap)" = "0:0:444"
@@ -456,10 +456,10 @@ assert_manager_starts_are_reconcile_operations "${baseline_journal}"
 
 scenario 'B — Ingress hard failure is edge-only'
 ingress_pid_before="$(service_pid cpamp-ingress)"
-manager_pid_before="$(service_pid cpa-manager-plus)"
+manager_pid_before="$(service_pid cpamp)"
 supervisor_pid_before="$(service_pid cpamp-runtime-supervisor)"
 stopped_ingress_pid="${ingress_pid_before}"
-"${compose[@]}" exec -T cpa-manager-plus sh -ec 'kill -STOP "$1"' sh "${ingress_pid_before}"
+"${compose[@]}" exec -T cpamp sh -ec 'kill -STOP "$1"' sh "${ingress_pid_before}"
 assert_public_unavailable /health
 assert_service_pid_alive "${manager_pid_before}" 'Manager process during Ingress failure'
 assert_service_pid_alive "${supervisor_pid_before}" 'Runtime Supervisor process during Ingress failure'
@@ -467,7 +467,7 @@ assert_cpa_pid_alive "${baseline_cpa_pid}"
 scenario_b_status="$(wait_runtime_observation ready armed local 30)"
 assert_equal "$(printf '%s' "${scenario_b_status}" | json_field runtimeIdentity)" "${baseline_identity}" 'Ingress failure RuntimeIdentity'
 assert_equal "$(printf '%s' "${scenario_b_status}" | json_uint_field runtimeGeneration)" "${baseline_generation}" 'Ingress failure RuntimeGeneration'
-"${compose[@]}" exec -T cpa-manager-plus sh -ec 'kill -KILL "$1"' sh "${ingress_pid_before}"
+"${compose[@]}" exec -T cpamp sh -ec 'kill -KILL "$1"' sh "${ingress_pid_before}"
 stopped_ingress_pid=""
 wait_public_success /health 60
 wait_public_success /v1/models 60
@@ -478,20 +478,20 @@ assert_lifecycle_counts "${scenario_b_journal}" "${baseline_generation}" 1 0 0 '
 assert_equal "$(runtime_cpa_pid)" "${baseline_cpa_pid}" 'Ingress failure CPA PID'
 
 scenario 'C — Manager hard failure preserves Gateway traffic'
-manager_pid_before="$(service_pid cpa-manager-plus)"
+manager_pid_before="$(service_pid cpamp)"
 supervisor_pid_before="$(service_pid cpamp-runtime-supervisor)"
 paused_manager_pid="${manager_pid_before}"
-"${compose[@]}" exec -T cpa-manager-plus sh -ec 'kill -STOP "$1"' sh "${manager_pid_before}"
+"${compose[@]}" exec -T cpamp sh -ec 'kill -STOP "$1"' sh "${manager_pid_before}"
 wait_public_success /v1/models 30
 assert_service_pid_alive "${supervisor_pid_before}" 'Runtime Supervisor process during Manager failure'
 assert_cpa_pid_alive "${baseline_cpa_pid}"
 scenario_c_status="$(wait_runtime_observation ready armed local 30)"
 assert_equal "$(printf '%s' "${scenario_c_status}" | json_uint_field runtimeGeneration)" "${baseline_generation}" 'Manager failure RuntimeGeneration'
-"${compose[@]}" exec -T cpa-manager-plus sh -ec 'kill -KILL "$1"' sh "${manager_pid_before}"
+"${compose[@]}" exec -T cpamp sh -ec 'kill -KILL "$1"' sh "${manager_pid_before}"
 paused_manager_pid=""
 wait_public_success /health 90
 sleep 7
-assert_not_equal "$(service_pid cpa-manager-plus)" "${manager_pid_before}" 'Manager process incarnation'
+assert_not_equal "$(service_pid cpamp)" "${manager_pid_before}" 'Manager process incarnation'
 assert_equal "$(runtime_cpa_pid)" "${baseline_cpa_pid}" 'Manager failure CPA PID'
 scenario_c_journal="$(snapshot_runtime_journal scenario-c-journal)"
 assert_lifecycle_counts "${scenario_c_journal}" "${baseline_generation}" 1 0 0 'scenario C'
@@ -500,12 +500,12 @@ scenario 'D — Runtime hard failure creates a new generation'
 supervisor_pid_before="$(service_pid cpamp-runtime-supervisor)"
 stopped_supervisor_pid="${supervisor_pid_before}"
 stopped_cpa_pid="${baseline_cpa_pid}"
-"${compose[@]}" exec -T cpa-manager-plus sh -ec 'kill -STOP "$1" "$2"' sh "${supervisor_pid_before}" "${baseline_cpa_pid}"
+"${compose[@]}" exec -T cpamp sh -ec 'kill -STOP "$1" "$2"' sh "${supervisor_pid_before}" "${baseline_cpa_pid}"
 wait_public_success /health 30
 assert_public_unavailable /v1/models
-paused_manager_pid="$(service_pid cpa-manager-plus)"
-"${compose[@]}" exec -T cpa-manager-plus sh -ec 'kill -STOP "$1"' sh "${paused_manager_pid}"
-"${compose[@]}" exec -T cpa-manager-plus sh -ec 'kill -KILL "$1" "$2"' sh "${supervisor_pid_before}" "${baseline_cpa_pid}"
+paused_manager_pid="$(service_pid cpamp)"
+"${compose[@]}" exec -T cpamp sh -ec 'kill -STOP "$1"' sh "${paused_manager_pid}"
+"${compose[@]}" exec -T cpamp sh -ec 'kill -KILL "$1" "$2"' sh "${supervisor_pid_before}" "${baseline_cpa_pid}"
 stopped_supervisor_pid=""
 stopped_cpa_pid=""
 scenario_d_inactive="$(wait_runtime_observation offline inactive local 60)"
@@ -516,7 +516,7 @@ assert_equal "$(printf '%s' "$scenario_d_inactive" | json_field activeGatewayArt
 scenario_d_pre_journal="$(snapshot_runtime_journal scenario-d-before-reconcile)"
 assert_equal "$(journal_count "${scenario_d_pre_journal}" start "${baseline_generation}" 'runtime-reconcile/v2:' succeeded -)" '1' 'old-generation Start evidence after Runtime restart'
 assert_equal "$(journal_count "${scenario_d_pre_journal}" start "${scenario_d_generation}" 'runtime-reconcile/v2:' - -)" '0' 'new generation before Manager reconcile'
-"${compose[@]}" exec -T cpa-manager-plus sh -ec 'kill -CONT "$1"' sh "${paused_manager_pid}"
+"${compose[@]}" exec -T cpamp sh -ec 'kill -CONT "$1"' sh "${paused_manager_pid}"
 paused_manager_pid=""
 scenario_d_ready="$(wait_runtime_observation ready armed local 120)"
 assert_equal "$(printf '%s' "${scenario_d_ready}" | json_uint_field runtimeGeneration)" "${scenario_d_generation}" 'scenario D ready generation'
@@ -535,7 +535,7 @@ assert_equal "${scenario_d_updated_at}" "${baseline_updated_at}" 'scenario D des
 
 scenario 'E — private Manager-to-Runtime control-plane outage is observation-only'
 stopped_supervisor_pid="$(service_pid cpamp-runtime-supervisor)"
-"${compose[@]}" exec -T cpa-manager-plus sh -ec 'kill -STOP "$1"' sh "${stopped_supervisor_pid}"
+"${compose[@]}" exec -T cpamp sh -ec 'kill -STOP "$1"' sh "${stopped_supervisor_pid}"
 wait_public_success /health 30
 wait_public_success /v1/models 30
 if runtime_get manager /v1/runtime/status >/dev/null 2>&1; then
@@ -545,7 +545,7 @@ assert_equal "$(runtime_cpa_pid)" "${scenario_d_cpa_pid}" 'partition CPA PID'
 sleep 7
 scenario_e_partition_journal="$(snapshot_runtime_journal scenario-e-partition-journal)"
 assert_lifecycle_counts "${scenario_e_partition_journal}" "${scenario_d_generation}" 1 0 0 'scenario E partition'
-"${compose[@]}" exec -T cpa-manager-plus sh -ec 'kill -CONT "$1"' sh "${stopped_supervisor_pid}"
+"${compose[@]}" exec -T cpamp sh -ec 'kill -CONT "$1"' sh "${stopped_supervisor_pid}"
 stopped_supervisor_pid=""
 scenario_e_status="$(wait_runtime_observation ready armed local 30)"
 assert_equal "$(printf '%s' "${scenario_e_status}" | json_uint_field runtimeGeneration)" "${scenario_d_generation}" 'partition RuntimeGeneration'
@@ -558,7 +558,7 @@ assert_lifecycle_counts "${scenario_e_journal}" "${scenario_d_generation}" 1 0 0
 
 scenario 'F — readiness failure is not liveness failure'
 stopped_cpa_pid="${scenario_d_cpa_pid}"
-"${compose[@]}" exec -T cpa-manager-plus sh -ec 'kill -STOP "$1"' sh "${stopped_cpa_pid}"
+"${compose[@]}" exec -T cpamp sh -ec 'kill -STOP "$1"' sh "${stopped_cpa_pid}"
 scenario_f_starting="$(wait_runtime_observation starting armed local 30)"
 assert_equal "$(printf '%s' "${scenario_f_starting}" | json_uint_field runtimeGeneration)" "${scenario_d_generation}" 'SIGSTOP RuntimeGeneration'
 assert_cpa_pid_alive "${stopped_cpa_pid}"
@@ -566,7 +566,7 @@ wait_public_success /health 30
 sleep 7
 scenario_f_paused_journal="$(snapshot_runtime_journal scenario-f-paused-journal)"
 assert_lifecycle_counts "${scenario_f_paused_journal}" "${scenario_d_generation}" 1 0 0 'scenario F SIGSTOP'
-"${compose[@]}" exec -T cpa-manager-plus sh -ec 'kill -CONT "$1"' sh "${stopped_cpa_pid}"
+"${compose[@]}" exec -T cpamp sh -ec 'kill -CONT "$1"' sh "${stopped_cpa_pid}"
 stopped_cpa_pid=""
 scenario_f_ready="$(wait_runtime_observation ready armed local 60)"
 assert_equal "$(printf '%s' "${scenario_f_ready}" | json_uint_field runtimeGeneration)" "${scenario_d_generation}" 'SIGCONT RuntimeGeneration'
@@ -577,7 +577,7 @@ assert_lifecycle_counts "${scenario_f_journal}" "${scenario_d_generation}" 1 0 0
 
 scenario 'G — confirmed CPA exit is recovered only by Supervisor'
 scenario_g_old_pid="$(runtime_cpa_pid)"
-"${compose[@]}" exec -T cpa-manager-plus sh -ec 'kill -KILL "$1"' sh "${scenario_g_old_pid}"
+"${compose[@]}" exec -T cpamp sh -ec 'kill -KILL "$1"' sh "${scenario_g_old_pid}"
 scenario_g_ready="$(wait_runtime_observation ready armed local 120)"
 assert_equal "$(printf '%s' "${scenario_g_ready}" | json_uint_field runtimeGeneration)" "${scenario_d_generation}" 'automatic recovery RuntimeGeneration'
 assert_equal "$(printf '%s' "$scenario_g_ready" | json_field activeGatewayArtifact.artifactId)" "$baseline_artifact_id" 'same-binary automatic recovery artifact identity'
@@ -591,7 +591,7 @@ assert_equal "$(journal_count "${scenario_g_journal}" auto_recovery "${scenario_
 wait_public_success /v1/models 60
 
 scenario 'H — bounded exhaustion creates a manual-intervention fence'
-"${compose[@]}" exec -T cpa-manager-plus sh -ec 'kill -TERM $(pidof cpamp-runtime-supervisor)'
+"${compose[@]}" exec -T cpamp sh -ec 'kill -TERM $(pidof cpamp-runtime-supervisor)'
 sleep 2
 scenario_h_baseline="$(wait_runtime_observation ready armed local 120)"
 scenario_h_generation="$(printf '%s' "${scenario_h_baseline}" | json_uint_field runtimeGeneration)"
@@ -601,13 +601,13 @@ scenario_h_pid="$(runtime_cpa_pid)"
 scenario_h_baseline_journal="$(snapshot_runtime_journal scenario-h-baseline-journal)"
 assert_lifecycle_counts "${scenario_h_baseline_journal}" "${scenario_h_generation}" 1 1 0 'scenario H baseline'
 
-"${compose[@]}" exec -T cpa-manager-plus sh -ec '
+"${compose[@]}" exec -T cpamp sh -ec '
   test -x "$1"
   test ! -e "$2"
   mv "$1" "$2"
 ' sh "${cpa_executable}" "${cpa_restore_path}"
 executable_moved="true"
-"${compose[@]}" exec -T cpa-manager-plus sh -ec 'kill -KILL "$1"' sh "${scenario_h_pid}"
+"${compose[@]}" exec -T cpamp sh -ec 'kill -KILL "$1"' sh "${scenario_h_pid}"
 scenario_h_manual="$(wait_runtime_observation offline manual_intervention local 120)"
 assert_equal "$(printf '%s' "${scenario_h_manual}" | json_uint_field runtimeGeneration)" "${scenario_h_generation}" 'manual-intervention RuntimeGeneration'
 assert_equal "$(printf '%s' "${scenario_h_manual}" | json_field recovery.attemptsRemaining)" '0' 'manual-intervention recovery budget'
@@ -627,7 +627,7 @@ read -r scenario_h_desired scenario_h_revision scenario_h_updated_at < <(desired
 assert_equal "${scenario_h_desired}" 'running' 'scenario H desired lifecycle'
 assert_equal "${scenario_h_revision}" "${baseline_revision}" 'scenario H desired revision'
 
-"${compose[@]}" exec -T cpa-manager-plus sh -ec '
+"${compose[@]}" exec -T cpamp sh -ec '
   test -e "$2"
   test ! -e "$1"
   mv "$2" "$1"
@@ -645,9 +645,9 @@ assert_lifecycle_counts "${scenario_h_restored_journal}" "${scenario_h_generatio
 
 # Hold Manager so the new Supervisor incarnation can be observed before the
 # persisted desired=running state legitimately creates a generation-scoped Start.
-paused_manager_pid="$(service_pid cpa-manager-plus)"
-"${compose[@]}" exec -T cpa-manager-plus sh -ec 'kill -STOP "$1"' sh "${paused_manager_pid}"
-"${compose[@]}" exec -T cpa-manager-plus sh -ec 'kill -TERM $(pidof cpamp-runtime-supervisor)'
+paused_manager_pid="$(service_pid cpamp)"
+"${compose[@]}" exec -T cpamp sh -ec 'kill -STOP "$1"' sh "${paused_manager_pid}"
+"${compose[@]}" exec -T cpamp sh -ec 'kill -TERM $(pidof cpamp-runtime-supervisor)'
 sleep 1
 scenario_h_new_inactive="$(wait_runtime_observation offline inactive local 60)"
 scenario_h_final_generation="$(printf '%s' "${scenario_h_new_inactive}" | json_uint_field runtimeGeneration)"
@@ -655,7 +655,7 @@ assert_not_equal "${scenario_h_final_generation}" "${scenario_h_generation}" 'ma
 scenario_h_before_final_reconcile="$(snapshot_runtime_journal scenario-h-before-final-reconcile)"
 assert_equal "$(journal_count "${scenario_h_before_final_reconcile}" auto_recovery "${scenario_h_generation}" 'auto-recovery-' failed process_recovery_start_failed)" '3' 'failed recovery history after Supervisor restart'
 assert_equal "$(journal_count "${scenario_h_before_final_reconcile}" start "${scenario_h_final_generation}" 'runtime-reconcile/v2:' - -)" '0' 'final generation before Manager reconcile'
-"${compose[@]}" exec -T cpa-manager-plus sh -ec 'kill -CONT "$1"' sh "${paused_manager_pid}"
+"${compose[@]}" exec -T cpamp sh -ec 'kill -CONT "$1"' sh "${paused_manager_pid}"
 paused_manager_pid=""
 scenario_h_final_ready="$(wait_runtime_observation ready armed local 120)"
 assert_equal "$(printf '%s' "${scenario_h_final_ready}" | json_uint_field runtimeGeneration)" "${scenario_h_final_generation}" 'final ready generation'

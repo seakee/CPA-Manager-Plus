@@ -13,18 +13,18 @@ import (
 func requireRecoveredCopyIn(databasePath string) error {
 	marker, found, err := copyinmarker.Read(filepath.Dir(databasePath))
 	if err != nil {
-		return unresumable("the copy-in marker cannot be validated; preserve the target and verified bundle and recover with `cpa-manager-plus upgrade run` before any later upgrade step", err)
+		return unresumable("the copy-in marker cannot be validated; preserve the target and verified bundle and recover with `cpamp upgrade run` before any later upgrade step", err)
 	}
 	if found {
 		if !copyinmarker.SameTarget(marker.TargetDatabase, databasePath) {
-			return unresumable("the copy-in marker names a different database; preserve the target and marker and recover with `cpa-manager-plus upgrade run`", nil)
+			return unresumable("the copy-in marker names a different database; preserve the target and marker and recover with `cpamp upgrade run`", nil)
 		}
 		if marker.Phase == copyinmarker.PhaseCommitting {
 			if err := copyinmarker.RequirePublishedDatabase(databasePath); err != nil {
-				return unresumable("the committing copy-in target is not a sidecar-free regular database; preserve the target and marker and recover with `cpa-manager-plus upgrade run`", err)
+				return unresumable("the committing copy-in target is not a sidecar-free regular database; preserve the target and marker and recover with `cpamp upgrade run`", err)
 			}
 		}
-		return unresumable("copy-in recovery is unfinished; preserve the target and marker and run `cpa-manager-plus upgrade run` before any later upgrade step", nil)
+		return unresumable("copy-in recovery is unfinished; preserve the target and marker and run `cpamp upgrade run` before any later upgrade step", nil)
 	}
 	return requireCandidateSidecars(databasePath)
 }

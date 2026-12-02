@@ -17,8 +17,8 @@ import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it } from 'vitest';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const unixControlScript = path.join(repoRoot, 'bin/native/cpa-manager-plusctl.sh');
-const windowsControlScript = path.join(repoRoot, 'bin/native/cpa-manager-plusctl.ps1');
+const unixControlScript = path.join(repoRoot, 'bin/native/cpampctl.sh');
+const windowsControlScript = path.join(repoRoot, 'bin/native/cpampctl.ps1');
 const tempDirs = [];
 
 const findExecutable = (candidates) => candidates.find((candidate) => existsSync(candidate));
@@ -113,8 +113,8 @@ describe('native control scripts', () => {
     mkdirSync(packageDir, { recursive: true });
     mkdirSync(callerDir, { recursive: true });
 
-    const controlScript = path.join(packageDir, 'cpa-manager-plusctl');
-    const fakeBinary = path.join(packageDir, 'cpa-manager-plus');
+    const controlScript = path.join(packageDir, 'cpampctl');
+    const fakeBinary = path.join(packageDir, 'cpamp');
     const cwdFile = path.join(tempDir, 'cwd.txt');
     const dataEnvFile = path.join(tempDir, 'data-env.txt');
     copyFileSync(unixControlScript, controlScript);
@@ -124,8 +124,8 @@ describe('native control scripts', () => {
       [
         '#!/usr/bin/env bash',
         'set -euo pipefail',
-        'pwd >"${CPA_MANAGER_PLUS_TEST_CWD_FILE}"',
-        'printf "%s\\n" "${USAGE_DATA_DIR:-}" >"${CPA_MANAGER_PLUS_TEST_DATA_FILE}"',
+        'pwd >"${CPAMP_TEST_CWD_FILE}"',
+        'printf "%s\\n" "${USAGE_DATA_DIR:-}" >"${CPAMP_TEST_DATA_FILE}"',
         'sleep 30',
         '',
       ].join('\n'),
@@ -134,8 +134,8 @@ describe('native control scripts', () => {
 
     const env = {
       ...process.env,
-      CPA_MANAGER_PLUS_TEST_CWD_FILE: cwdFile,
-      CPA_MANAGER_PLUS_TEST_DATA_FILE: dataEnvFile,
+      CPAMP_TEST_CWD_FILE: cwdFile,
+      CPAMP_TEST_DATA_FILE: dataEnvFile,
       USAGE_DATA_DIR: './data',
     };
 
@@ -168,11 +168,11 @@ describe('native control scripts', () => {
     const logFile = path.join(tempDir, 'custom-logs', 'nested', 'manager.log');
     const env = {
       ...process.env,
-      CPA_MANAGER_PLUS_BIN: sleepBinary,
-      CPA_MANAGER_PLUS_RUN_DIR: path.join(tempDir, 'default-run'),
-      CPA_MANAGER_PLUS_LOG_DIR: path.join(tempDir, 'default-logs'),
-      CPA_MANAGER_PLUS_PID_FILE: pidFile,
-      CPA_MANAGER_PLUS_LOG_FILE: logFile,
+      CPAMP_BIN: sleepBinary,
+      CPAMP_RUN_DIR: path.join(tempDir, 'default-run'),
+      CPAMP_LOG_DIR: path.join(tempDir, 'default-logs'),
+      CPAMP_PID_FILE: pidFile,
+      CPAMP_LOG_FILE: logFile,
     };
 
     try {
@@ -219,13 +219,13 @@ describe('native control scripts', () => {
     chmodSync(runDir, 0o755);
     chmodSync(logDir, 0o755);
 
-    const pidFile = path.join(runDir, 'cpa-manager-plus.pid');
-    const logFile = path.join(logDir, 'cpa-manager-plus.log');
+    const pidFile = path.join(runDir, 'cpamp.pid');
+    const logFile = path.join(logDir, 'cpamp.log');
     const env = {
       ...process.env,
-      CPA_MANAGER_PLUS_BIN: sleepBinary,
-      CPA_MANAGER_PLUS_RUN_DIR: runDir,
-      CPA_MANAGER_PLUS_LOG_DIR: logDir,
+      CPAMP_BIN: sleepBinary,
+      CPAMP_RUN_DIR: runDir,
+      CPAMP_LOG_DIR: logDir,
     };
 
     try {
@@ -261,9 +261,9 @@ describe('native control scripts', () => {
     const unsafeParentResult = spawnSync('bash', [unixControlScript, 'start', '30'], {
       env: {
         ...process.env,
-        CPA_MANAGER_PLUS_BIN: sleepBinary,
-        CPA_MANAGER_PLUS_RUN_DIR: path.join(tempDir, 'run'),
-        CPA_MANAGER_PLUS_LOG_FILE: path.join(unsafeDir, 'manager.log'),
+        CPAMP_BIN: sleepBinary,
+        CPAMP_RUN_DIR: path.join(tempDir, 'run'),
+        CPAMP_LOG_FILE: path.join(unsafeDir, 'manager.log'),
       },
       encoding: 'utf8',
     });
@@ -279,9 +279,9 @@ describe('native control scripts', () => {
     const symlinkResult = spawnSync('bash', [unixControlScript, 'start', '30'], {
       env: {
         ...process.env,
-        CPA_MANAGER_PLUS_BIN: sleepBinary,
-        CPA_MANAGER_PLUS_RUN_DIR: path.join(tempDir, 'run-2'),
-        CPA_MANAGER_PLUS_LOG_FILE: symlinkedLog,
+        CPAMP_BIN: sleepBinary,
+        CPAMP_RUN_DIR: path.join(tempDir, 'run-2'),
+        CPAMP_LOG_FILE: symlinkedLog,
       },
       encoding: 'utf8',
     });
@@ -305,7 +305,7 @@ describe('native control scripts', () => {
       const result = spawnSync('bash', [unixControlScript, 'logs', invalidLineCount], {
         env: {
           ...process.env,
-          CPA_MANAGER_PLUS_LOG_FILE: logFile,
+          CPAMP_LOG_FILE: logFile,
         },
         encoding: 'utf8',
       });
@@ -338,9 +338,9 @@ describe('native control scripts', () => {
 
     const env = {
       ...process.env,
-      CPA_MANAGER_PLUS_BIN: sleepBinary,
-      CPA_MANAGER_PLUS_PID_FILE: pidFile,
-      CPA_MANAGER_PLUS_LOG_FILE: logFile,
+      CPAMP_BIN: sleepBinary,
+      CPAMP_PID_FILE: pidFile,
+      CPAMP_LOG_FILE: logFile,
     };
 
     try {
@@ -379,13 +379,13 @@ describe('native control scripts', () => {
     const logFile = path.join(tempDir, 'logs', 'manager.log');
     const realEnv = {
       ...process.env,
-      CPA_MANAGER_PLUS_BIN: sleepBinary,
-      CPA_MANAGER_PLUS_PID_FILE: pidFile,
-      CPA_MANAGER_PLUS_LOG_FILE: logFile,
+      CPAMP_BIN: sleepBinary,
+      CPAMP_PID_FILE: pidFile,
+      CPAMP_LOG_FILE: logFile,
     };
     const linkedEnv = {
       ...realEnv,
-      CPA_MANAGER_PLUS_PID_FILE: linkPidFile,
+      CPAMP_PID_FILE: linkPidFile,
     };
 
     try {
@@ -426,8 +426,8 @@ describe('native control scripts', () => {
 
     const env = {
       ...process.env,
-      CPA_MANAGER_PLUS_PID_FILE: pidFile,
-      CPA_MANAGER_PLUS_LOG_FILE: path.join(tempDir, 'logs', 'manager.log'),
+      CPAMP_PID_FILE: pidFile,
+      CPAMP_LOG_FILE: path.join(tempDir, 'logs', 'manager.log'),
     };
 
     for (const command of ['status', 'stop']) {
@@ -473,10 +473,10 @@ describe('native control scripts', () => {
 
     const env = {
       ...process.env,
-      CPA_MANAGER_PLUS_BIN: process.execPath,
-      CPA_MANAGER_PLUS_PID_FILE: pidFile,
-      CPA_MANAGER_PLUS_LOG_FILE: logFile,
-      CPA_MANAGER_PLUS_ERR_LOG_FILE: errLogFile,
+      CPAMP_BIN: process.execPath,
+      CPAMP_PID_FILE: pidFile,
+      CPAMP_LOG_FILE: logFile,
+      CPAMP_ERR_LOG_FILE: errLogFile,
     };
 
     try {
@@ -564,10 +564,10 @@ describe('native control scripts', () => {
       {
         env: {
           ...process.env,
-          CPA_MANAGER_PLUS_BIN: process.execPath,
-          CPA_MANAGER_PLUS_RUN_DIR: path.join(tempDir, 'safe-run'),
-          CPA_MANAGER_PLUS_LOG_DIR: path.join(tempDir, 'safe-logs'),
-          CPA_MANAGER_PLUS_PID_FILE: path.join(unsafeDir, 'manager.pid'),
+          CPAMP_BIN: process.execPath,
+          CPAMP_RUN_DIR: path.join(tempDir, 'safe-run'),
+          CPAMP_LOG_DIR: path.join(tempDir, 'safe-logs'),
+          CPAMP_PID_FILE: path.join(unsafeDir, 'manager.pid'),
         },
         encoding: 'utf8',
       },
@@ -595,7 +595,7 @@ describe('native control scripts', () => {
 
     const env = {
       ...process.env,
-      CPA_MANAGER_PLUS_PID_FILE: pidReparsePath,
+      CPAMP_PID_FILE: pidReparsePath,
     };
 
     for (const command of ['status', 'stop']) {
@@ -641,7 +641,7 @@ describe('native control scripts', () => {
 
     const env = {
       ...process.env,
-      CPA_MANAGER_PLUS_PID_FILE: pidFile,
+      CPAMP_PID_FILE: pidFile,
     };
 
     for (const command of ['status', 'stop']) {
@@ -657,5 +657,39 @@ describe('native control scripts', () => {
       expect(result.status).not.toBe(0);
       expect(result.stderr).toContain('unsafe runtime directory');
     }
+  });
+
+  it('starts a legacy 1.x cpa-manager-plus archive layout via cpa-manager-plusctl without env overrides', () => {
+    if (process.platform === 'win32') {
+      return;
+    }
+
+    const tempDir = mkdtempSync(path.join(os.tmpdir(), 'cpamp-native-v1-compat-'));
+    tempDirs.push(tempDir);
+
+    const legacyBin = path.join(tempDir, 'cpa-manager-plus');
+    writeFileSync(legacyBin, '#!/usr/bin/env bash\nsleep 30\n');
+    chmodSync(legacyBin, 0o755);
+
+    const legacyCtl = path.join(tempDir, 'cpa-manager-plusctl');
+    copyFileSync(unixControlScript, legacyCtl);
+    chmodSync(legacyCtl, 0o755);
+
+    const cleanEnv = { PATH: process.env.PATH, HOME: process.env.HOME };
+    try {
+      const startOut = runUnixControl(legacyCtl, cleanEnv, ['start']);
+      expect(startOut).toContain('cpa-manager-plus started');
+      expect(existsSync(path.join(tempDir, 'run', 'cpa-manager-plus.pid'))).toBe(true);
+      const statusOut = runUnixControl(legacyCtl, cleanEnv, ['status']);
+      expect(statusOut).toContain('cpa-manager-plus is running');
+    } finally {
+      runUnixControl(legacyCtl, cleanEnv, ['stop']);
+    }
+  });
+
+  it('does not bake a default CPAMP_DATA_KEY_PATH into static cpamp.service so legacy CPA_MANAGER_DATA_KEY_PATH in cpamp.env is not masked', () => {
+    const staticUnit = readFileSync(path.join(repoRoot, 'bin/native/cpamp.service'), 'utf8');
+    expect(staticUnit).not.toMatch(/^Environment="CPAMP_DATA_KEY_PATH=/m);
+    expect(staticUnit).toMatch(/^EnvironmentFile=-\/opt\/cpamp\/cpamp\.env$/m);
   });
 });

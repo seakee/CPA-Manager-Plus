@@ -3,7 +3,7 @@ import { createRoot } from 'react-dom/client';
 import '@/styles/global.scss';
 import App from './App.tsx';
 
-document.title = 'CPA Manager Plus';
+document.title = 'CPAMP';
 document.documentElement.setAttribute('translate', 'no');
 document.documentElement.classList.add('notranslate');
 

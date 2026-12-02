@@ -58,7 +58,7 @@ func TestParseDeploymentVariant(t *testing.T) {
 func TestDetectDeploymentVariantFromPaths(t *testing.T) {
 	tmp := t.TempDir()
 	dockerProv := filepath.Join(tmp, "docker", "provenance.json")
-	nativeBin := filepath.Join(tmp, "native", "bin", "cpa-manager-plus")
+	nativeBin := filepath.Join(tmp, "native", "bin", "cpamp")
 	nativeProv := filepath.Join(tmp, "native", "share", "cpamp", "provenance.json")
 
 	if err := os.MkdirAll(filepath.Dir(dockerProv), 0o755); err != nil {
@@ -102,7 +102,7 @@ func TestDetectDeploymentVariantFromPaths(t *testing.T) {
 	}
 
 	// Docker provenance path is used when executable-relative provenance is absent.
-	containerBin := filepath.Join(tmp, "app", "cpa-manager-plus")
+	containerBin := filepath.Join(tmp, "usr", "local", "bin", "cpamp")
 	if err := os.MkdirAll(filepath.Dir(containerBin), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -196,11 +196,11 @@ func TestDetectDeploymentVariantBaseInstallRootPrecedence(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Running slot binary lives under <slots>/v2.0.0-beta.2/bin/cpa-manager-plus;
+	// Running slot binary lives under <slots>/v2.0.0-beta.2/bin/cpamp;
 	// even if a conflicting file existed next to the slot or at dockerProvenancePath,
 	// CPAMP_BASE_INSTALL_ROOT must win first.
 	slotRoot := filepath.Join(tmp, "slots", "v2.0.0-beta.2")
-	slotBin := filepath.Join(slotRoot, "bin", "cpa-manager-plus")
+	slotBin := filepath.Join(slotRoot, "bin", "cpamp")
 	slotProv := filepath.Join(slotRoot, "share", "cpamp", "provenance.json")
 	if err := os.MkdirAll(filepath.Dir(slotBin), 0o755); err != nil {
 		t.Fatal(err)
@@ -238,7 +238,7 @@ func TestDetectDeploymentVariantBaseInstallRootPrecedence(t *testing.T) {
 	if err := os.WriteFile(nativeProv, []byte(`{"schemaVersion":1,"role":"native"}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	cleanSlotBin := filepath.Join(tmp, "slots", "v2.0.0-beta.3", "bin", "cpa-manager-plus")
+	cleanSlotBin := filepath.Join(tmp, "slots", "v2.0.0-beta.3", "bin", "cpamp")
 	if err := os.MkdirAll(filepath.Dir(cleanSlotBin), 0o755); err != nil {
 		t.Fatal(err)
 	}

@@ -43,7 +43,7 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/src11-download"
           gh release download qualification-src11-0e106589baef-20261014 \
-            --repo seakee/CPA-Manager-Plus \
+            --repo cpamp-hq/cpamp \
             --pattern src-11-0e106589baef-sealed-evidence.tar.gz \
             --dir "$RUNNER_TEMP/src11-download"
       - name: Reuse sealed materializer and adversarial coverage

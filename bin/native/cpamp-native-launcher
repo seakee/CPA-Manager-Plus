@@ -2,7 +2,7 @@
 set -euo pipefail
 umask 077
 
-app_name="cpa-manager-plus"
+app_name="cpamp"
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 resolve_path() {
@@ -28,46 +28,46 @@ resolve_path() {
   ) || printf '%s\n' "${path}"
 }
 
-if [ -n "${CPA_MANAGER_PLUS_HOME:-}" ]; then
-  home_dir="$(resolve_path "${CPA_MANAGER_PLUS_HOME}")"
+if [ -n "${CPAMP_HOME:-}" ]; then
+  home_dir="$(resolve_path "${CPAMP_HOME}")"
 elif [ "$(basename "${script_dir}")" = "bin" ] && {
-  [ -e "${script_dir}/cpa-manager-plus" ] ||
-    [ -e "${script_dir}/../cpa-manager-plusctl" ] ||
-    [ -e "${script_dir}/../cpa-manager-plus.service" ]
+  [ -e "${script_dir}/cpamp" ] ||
+    [ -e "${script_dir}/../cpampctl" ] ||
+    [ -e "${script_dir}/../cpamp.service" ]
 }; then
   home_dir="$(cd "${script_dir}/.." && pwd -P)"
 else
   home_dir="${script_dir}"
 fi
 
-bin_dir="${CPA_MANAGER_PLUS_BIN_DIR:-"${home_dir}/bin"}"
+bin_dir="${CPAMP_BIN_DIR:-"${home_dir}/bin"}"
 default_data_dir="${home_dir}/data"
 default_run_dir="${home_dir}/run"
 default_log_dir="${home_dir}/logs"
 
-data_dir="${USAGE_DATA_DIR:-"${CPA_MANAGER_PLUS_DATA_DIR:-"${default_data_dir}"}"}"
-run_dir="${CPA_MANAGER_PLUS_RUN_DIR:-"${default_run_dir}"}"
-log_dir="${CPA_MANAGER_PLUS_LOG_DIR:-"${default_log_dir}"}"
-pid_file="${CPA_MANAGER_PLUS_PID_FILE:-"${run_dir}/${app_name}.pid"}"
-log_file="${CPA_MANAGER_PLUS_LOG_FILE:-"${log_dir}/${app_name}.log"}"
+data_dir="${USAGE_DATA_DIR:-"${CPAMP_DATA_DIR:-"${default_data_dir}"}"}"
+run_dir="${CPAMP_RUN_DIR:-"${default_run_dir}"}"
+log_dir="${CPAMP_LOG_DIR:-"${default_log_dir}"}"
+pid_file="${CPAMP_PID_FILE:-"${run_dir}/${app_name}.pid"}"
+log_file="${CPAMP_LOG_FILE:-"${log_dir}/${app_name}.log"}"
 
 manage_data_dir="false"
 manage_run_dir="false"
 manage_log_dir="false"
 
-if [ -z "${USAGE_DATA_DIR:-}" ] && [ -z "${CPA_MANAGER_PLUS_DATA_DIR:-}" ]; then
+if [ -z "${USAGE_DATA_DIR:-}" ] && [ -z "${CPAMP_DATA_DIR:-}" ]; then
   manage_data_dir="true"
 fi
-if [ -z "${CPA_MANAGER_PLUS_RUN_DIR:-}" ]; then
+if [ -z "${CPAMP_RUN_DIR:-}" ]; then
   manage_run_dir="true"
 fi
-if [ -z "${CPA_MANAGER_PLUS_LOG_DIR:-}" ]; then
+if [ -z "${CPAMP_LOG_DIR:-}" ]; then
   manage_log_dir="true"
 fi
 
-runtime_bin="${CPA_MANAGER_PLUS_RUNTIME_SUPERVISOR_BIN:-"${bin_dir}/cpa-manager-plus-runtime-supervisor"}"
-manager_bin="${CPA_MANAGER_PLUS_MANAGER_BIN:-"${CPA_MANAGER_PLUS_BIN:-"${bin_dir}/cpa-manager-plus"}"}"
-ingress_bin="${CPA_MANAGER_PLUS_INGRESS_BIN:-"${bin_dir}/cpa-manager-plus-ingress"}"
+runtime_bin="${CPAMP_RUNTIME_SUPERVISOR_BIN:-"${bin_dir}/cpamp-runtime-supervisor"}"
+manager_bin="${CPAMP_MANAGER_BIN:-"${CPAMP_BIN:-"${bin_dir}/cpamp"}"}"
+ingress_bin="${CPAMP_INGRESS_BIN:-"${bin_dir}/cpamp-ingress"}"
 cpa_bin="${CPAMP_CPA_EXECUTABLE:-"${bin_dir}/cli-proxy-api"}"
 
 startup_timeout_sec="${CPAMP_STARTUP_TIMEOUT_SEC:-30}"
@@ -91,14 +91,14 @@ usage() {
   cat <<EOF
 Usage: $(basename "$0") [--engine=auto|go|bash] [run|--help]
 
-Starts and supervises the v2 3-process CPA Manager Plus native stack:
-  1. Runtime Supervisor (cpa-manager-plus-runtime-supervisor)
-  2. Manager Server     (cpa-manager-plus)
-  3. Ingress            (cpa-manager-plus-ingress)
+Starts and supervises the v2 3-process CPAMP native stack:
+  1. Runtime Supervisor (cpamp-runtime-supervisor)
+  2. Manager Server     (cpamp)
+  3. Ingress            (cpamp-ingress)
 
-Directory layout under CPA_MANAGER_PLUS_HOME (default: ${home_dir}):
-  bin/   cpa-manager-plus, cpa-manager-plus-ingress,
-         cpa-manager-plus-runtime-supervisor, cli-proxy-api
+Directory layout under CPAMP_HOME (default: ${home_dir}):
+  bin/   cpamp, cpamp-ingress,
+         cpamp-runtime-supervisor, cpamp-launcher, cpamp-native-launcher, cli-proxy-api
   data/  Manager SQLite + data.key and Runtime Supervisor state
   run/   0600 runtime-token and process PID records
   logs/  Service logs
@@ -107,7 +107,7 @@ Privilege model (matches the Compose runtime):
   Launcher, Runtime Supervisor, Manager and Ingress run as root under
   systemd. Only the third-party CPA child is dropped to a dedicated
   functional identity through CPAMP_RUNTIME_CPA_UID / CPAMP_RUNTIME_CPA_GID
-  (the cpamp-cpa account created by cpa-manager-plusctl install, or
+  (the cpamp-cpa account created by cpampctl install, or
   10001:10001 when no such account exists). Private Supervisor state and the
   0600 runtime token stay root-owned; data/runtime/gateway belongs to the CPA
   identity so the child can write its own auth, logs, plugins and config.
@@ -1778,7 +1778,7 @@ for port_entry in \
 done
 
 # Persist the resolved CPA address next to the other 0600 runtime records so
-# `cpa-manager-plusctl` targets exactly the listener this launcher configured,
+# `cpampctl` targets exactly the listener this launcher configured,
 # even when the caller's shell does not repeat the override and even though the
 # default 8317 is only one of five accepted inputs.
 cpa_address_file="${run_dir}/cpa.address"
@@ -1799,7 +1799,7 @@ ingress_control_url="${CPAMP_INGRESS_CONTROL_URL:-http://${ingress_control_addr}
 public_origin="${CPAMP_PUBLIC_ORIGIN:-}"
 
 db_path="${USAGE_DB_PATH:-"${data_dir}/usage.sqlite"}"
-data_key_path="${CPA_MANAGER_DATA_KEY_PATH:-"${data_dir}/data.key"}"
+data_key_path="${CPAMP_DATA_KEY_PATH:-"${CPA_MANAGER_DATA_KEY_PATH:-"${data_dir}/data.key"}"}"
 
 cpa_manifest="${CPAMP_CPA_ARTIFACT_MANIFEST:-}"
 if [ -z "${cpa_manifest}" ] && [ -f "${home_dir}/share/cpamp/runtime/cpa-artifact.json" ]; then
@@ -2127,7 +2127,7 @@ spawn_manager_server() {
     export HTTP_ADDR="${manager_addr}"
     export USAGE_DATA_DIR="${data_dir}"
     export USAGE_DB_PATH="${db_path}"
-    export CPA_MANAGER_DATA_KEY_PATH="${data_key_path}"
+    export CPAMP_DATA_KEY_PATH="${data_key_path}"
     export CPA_UPSTREAM_URL="${cpa_upstream_url}"
     export CPAMP_RUNTIME_URL="${runtime_url}"
     export CPAMP_RUNTIME_TOKEN_FILE="${token_file}"

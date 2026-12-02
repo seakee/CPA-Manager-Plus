@@ -44,7 +44,7 @@ retry() {
 
 runtime_get() {
   local request_path="$1"
-  "${compose[@]}" exec -T cpa-manager-plus sh -ec '
+  "${compose[@]}" exec -T cpamp sh -ec '
     token_file="${CPAMP_RUNTIME_TOKEN_FILE:-}"
     if [ -z "${token_file}" ] || [ ! -e "${token_file}" ]; then
       for candidate in /data/runtime-secret/token /run/cpamp/runtime-secret/token /data/.cpamp-runtime-secret/token /data/runtime/supervisor/token; do
@@ -98,7 +98,7 @@ wait_runtime_state() {
 }
 
 runtime_cpa_pid() {
-  "${compose[@]}" exec -T cpa-manager-plus sh -ec '
+  "${compose[@]}" exec -T cpamp sh -ec '
     for process_dir in /proc/[0-9]*; do
       if [ -r "${process_dir}/comm" ] && [ "$(cat "${process_dir}/comm")" = "cli-proxy-api" ]; then
         printf "%s" "${process_dir##*/}"
@@ -188,17 +188,17 @@ fi
 # Phase4-01 ordinary Fresh startup is deliberately read-only. Prove the
 # Manager listener exposes fixed discovery without manufacturing readiness or
 # product state before an explicit initializer is selected.
-"${compose[@]}" up -d cpa-manager-plus
-retry 60 "${compose[@]}" exec -T cpa-manager-plus sh -ec '
+"${compose[@]}" up -d cpamp
+retry 60 "${compose[@]}" exec -T cpamp sh -ec '
   body="$(wget -qO- http://127.0.0.1:18317/.well-known/cpamp-bootstrap)"
   printf "%s" "$body" | grep -q "\"status\":\"fresh_claim_required\""
   printf "%s" "$body" | grep -q "\"mode\":\"fresh\""
 '
-if "${compose[@]}" exec -T cpa-manager-plus wget -qO- http://127.0.0.1:18317/health >/dev/null 2>&1; then
+if "${compose[@]}" exec -T cpamp wget -qO- http://127.0.0.1:18317/health >/dev/null 2>&1; then
   echo "Ordinary Fresh startup became ready before explicit initialization" >&2
   exit 1
 fi
-"${compose[@]}" exec -T cpa-manager-plus sh -ec '
+"${compose[@]}" exec -T cpamp sh -ec '
   test ! -e /data/usage.sqlite
   test ! -e /data/data.key
   test ! -e /data/usage.sqlite.manager.lock
@@ -206,7 +206,7 @@ fi
 # Verify the documented in-place initializer command form as uid/gid 10002:10002
 # without any post-hoc ownership repair, then verify Manager bootstrap admits the
 # store and denies CPA/Ingress read access to /data/usage.sqlite and /data/data.key.
-doc_handoff="$("${compose[@]}" exec -T -u 10002:10002 cpa-manager-plus cpa-manager-plus initialize)"
+doc_handoff="$("${compose[@]}" exec -T -u 10002:10002 cpamp cpamp initialize)"
 case "${doc_handoff}" in
   "/.well-known/cpamp-bootstrap/ui#handoff="*) ;;
   *)
@@ -214,15 +214,15 @@ case "${doc_handoff}" in
     exit 1
     ;;
 esac
-retry 30 "${compose[@]}" exec -T cpa-manager-plus sh -ec '
+retry 30 "${compose[@]}" exec -T cpamp sh -ec '
   wget -qO- http://127.0.0.1:18317/health >/dev/null
   body="$(wget -qO- http://127.0.0.1:18317/.well-known/cpamp-bootstrap)"
   printf "%s" "$body" | grep -q "\"status\":\"fresh_claim_required\""
   printf "%s" "$body" | grep -q "\"mode\":\"fresh\""
 '
-"${compose[@]}" exec -T -u 10001:10001 cpa-manager-plus sh -ec '! test -r /data/usage.sqlite && ! test -r /data/data.key'
-"${compose[@]}" exec -T -u 10003:10003 cpa-manager-plus sh -ec '! test -r /data/usage.sqlite && ! test -r /data/data.key'
-"${compose[@]}" stop cpa-manager-plus >/dev/null
+"${compose[@]}" exec -T -u 10001:10001 cpamp sh -ec '! test -r /data/usage.sqlite && ! test -r /data/data.key'
+"${compose[@]}" exec -T -u 10003:10003 cpamp sh -ec '! test -r /data/usage.sqlite && ! test -r /data/data.key'
+"${compose[@]}" stop cpamp >/dev/null
 "${compose[@]}" down --volumes --remove-orphans >/dev/null
 # Verify the one-shot Fresh admission/handoff contract, then seed the disposable
 # Manager compatibility-reconciler volume while /data/runtime stays empty for
@@ -254,19 +254,19 @@ if [ "$(printf '%s' "$ready_status" | json_field activeGatewayArtifact.engine)" 
   echo "Runtime status did not expose the trusted bundled CPA v8.0.55 artifact" >&2
   exit 1
 fi
-manifest_json="$("${compose[@]}" exec -T cpa-manager-plus cat /usr/local/share/cpamp/runtime/cpa-artifact.json)"
+manifest_json="$("${compose[@]}" exec -T cpamp cat /usr/local/share/cpamp/runtime/cpa-artifact.json)"
 if [ "$(printf '%s' "$manifest_json" | json_field version)" != "8.0.55" ] ||
   [ "$(printf '%s' "$manifest_json" | json_field artifactId)" != "$active_artifact_id" ]; then
   echo "Runtime status does not match /usr/local/share/cpamp/runtime/cpa-artifact.json" >&2
   exit 1
 fi
-executable_artifact_id="sha256:$("${compose[@]}" exec -T cpa-manager-plus sha256sum /usr/local/bin/cli-proxy-api | awk '{print $1}')"
+executable_artifact_id="sha256:$("${compose[@]}" exec -T cpamp sha256sum /usr/local/bin/cli-proxy-api | awk '{print $1}')"
 if [ "$active_artifact_id" != "$executable_artifact_id" ]; then
   echo "Runtime active artifact ID does not match exact CPA v8.0.55 executable bytes" >&2
   exit 1
 fi
 
-"${compose[@]}" exec -T cpa-manager-plus sh -ec '
+"${compose[@]}" exec -T cpamp sh -ec '
   test "$(tr "\000" "\n" </proc/1/cmdline | head -n1)" = "/usr/local/bin/cpamp-launcher"
   rt_root="/data/runtime"
   [ -d "${rt_root}" ] || rt_root="/runtime"
@@ -291,7 +291,7 @@ fi
 '
 
 healthy_cpa_pid="$(runtime_cpa_pid)"
-"${compose[@]}" exec -T cpa-manager-plus sh -ec 'kill -TERM $(pidof cpa-manager-plus)'
+"${compose[@]}" exec -T cpamp sh -ec 'kill -TERM $(pidof cpamp)'
 retry 90 curl --fail --silent "${public_origin}/health" >/dev/null
 sleep 7
 if [ "$(runtime_cpa_pid)" != "$healthy_cpa_pid" ]; then
@@ -304,7 +304,7 @@ if [ "$(printf '%s' "$manager_restart_status" | json_field activeGatewayArtifact
   exit 1
 fi
 
-"${compose[@]}" exec -T cpa-manager-plus sh -ec 'kill -KILL $(pidof cpa-manager-plus)'
+"${compose[@]}" exec -T cpamp sh -ec 'kill -KILL $(pidof cpamp)'
 retry 90 curl --fail --silent "${public_origin}/health" >/dev/null
 sleep 7
 if [ "$(runtime_cpa_pid)" != "$healthy_cpa_pid" ]; then
@@ -317,11 +317,11 @@ if [ "$(printf '%s' "$manager_recreate_status" | json_field activeGatewayArtifac
   exit 1
 fi
 
-"${compose[@]}" exec -T cpa-manager-plus sh -ec 'kill -STOP $(pidof cpa-manager-plus)'
+"${compose[@]}" exec -T cpamp sh -ec 'kill -STOP $(pidof cpamp)'
 curl --fail --silent --show-error "${public_origin}/v1/models" >/dev/null
-copy_container_file cpa-manager-plus /data/usage.sqlite "${snapshot_root}/manager.sqlite"
+copy_container_file cpamp /data/usage.sqlite "${snapshot_root}/manager.sqlite"
 assert_manager_desired_running "${snapshot_root}/manager.sqlite"
-"${compose[@]}" exec -T cpa-manager-plus sh -ec 'kill -CONT $(pidof cpa-manager-plus)'
+"${compose[@]}" exec -T cpamp sh -ec 'kill -CONT $(pidof cpamp)'
 retry 90 curl --fail --silent "${public_origin}/health" >/dev/null
 retry 30 curl --fail --silent --show-error "${public_origin}/v1/models" >/dev/null
 if [ "$(runtime_cpa_pid)" != "$healthy_cpa_pid" ]; then
@@ -334,22 +334,22 @@ if [ "$(printf '%s' "$manager_start_status" | json_field activeGatewayArtifact.a
   exit 1
 fi
 
-runtime_root="$("${compose[@]}" exec -T cpa-manager-plus sh -ec 'if [ -d /data/runtime ]; then printf /data/runtime; else printf /runtime; fi')"
-token_file="$("${compose[@]}" exec -T cpa-manager-plus sh -ec 'for c in /data/runtime-secret/token /run/cpamp/runtime-secret/token /data/.cpamp-runtime-secret/token /data/runtime/supervisor/token; do if [ -e "$c" ]; then printf "%s" "$c"; break; fi; done')"
-secret_before="$("${compose[@]}" exec -T cpa-manager-plus sha256sum "${token_file}" | awk '{print $1}')"
-bootstrap_before="$("${compose[@]}" exec -T cpa-manager-plus sha256sum "${runtime_root}/.cpamp-v8-bootstrap" | awk '{print $1}')"
-config_before="$("${compose[@]}" exec -T cpa-manager-plus sha256sum "${runtime_root}/gateway/config.yaml" | awk '{print $1}')"
-"${compose[@]}" exec -T cpa-manager-plus sh -ec '
+runtime_root="$("${compose[@]}" exec -T cpamp sh -ec 'if [ -d /data/runtime ]; then printf /data/runtime; else printf /runtime; fi')"
+token_file="$("${compose[@]}" exec -T cpamp sh -ec 'for c in /data/runtime-secret/token /run/cpamp/runtime-secret/token /data/.cpamp-runtime-secret/token /data/runtime/supervisor/token; do if [ -e "$c" ]; then printf "%s" "$c"; break; fi; done')"
+secret_before="$("${compose[@]}" exec -T cpamp sha256sum "${token_file}" | awk '{print $1}')"
+bootstrap_before="$("${compose[@]}" exec -T cpamp sha256sum "${runtime_root}/.cpamp-v8-bootstrap" | awk '{print $1}')"
+config_before="$("${compose[@]}" exec -T cpamp sha256sum "${runtime_root}/gateway/config.yaml" | awk '{print $1}')"
+"${compose[@]}" exec -T cpamp sh -ec '
   printf "runtime13-smoke-gateway-state\n" > "${1}/gateway/logs/runtime13-smoke-state-marker"
   chown 10001:10001 "${1}/gateway/logs/runtime13-smoke-state-marker"
   chmod 600 "${1}/gateway/logs/runtime13-smoke-state-marker"
 ' sh "${runtime_root}"
 
-copy_container_file cpa-manager-plus "${runtime_root}/supervisor/operations.sqlite" "${snapshot_root}/operations-before.sqlite"
+copy_container_file cpamp "${runtime_root}/supervisor/operations.sqlite" "${snapshot_root}/operations-before.sqlite"
 assert_reconcile_start_journal "${snapshot_root}/operations-before.sqlite" 1
 
-"${compose[@]}" stop cpa-manager-plus >/dev/null
-"${compose[@]}" up -d --force-recreate cpa-manager-plus >/dev/null
+"${compose[@]}" stop cpamp >/dev/null
+"${compose[@]}" up -d --force-recreate cpamp >/dev/null
 ready_after_recreate="$(wait_runtime_state ready 120)"
 generation_after_runtime_recreate="$(printf '%s' "$ready_after_recreate" | json_uint_field runtimeGeneration)"
 if [ "$generation_after_runtime_recreate" = "$generation_before_runtime_recreate" ]; then
@@ -362,9 +362,9 @@ if [ "$(printf '%s' "$ready_after_recreate" | json_field activeGatewayArtifact.a
 fi
 retry 30 curl --fail --silent --show-error "${public_origin}/v1/models" >/dev/null
 
-secret_after="$("${compose[@]}" exec -T cpa-manager-plus sha256sum "${token_file}" | awk '{print $1}')"
-bootstrap_after="$("${compose[@]}" exec -T cpa-manager-plus sha256sum "${runtime_root}/.cpamp-v8-bootstrap" | awk '{print $1}')"
-config_after="$("${compose[@]}" exec -T cpa-manager-plus sha256sum "${runtime_root}/gateway/config.yaml" | awk '{print $1}')"
+secret_after="$("${compose[@]}" exec -T cpamp sha256sum "${token_file}" | awk '{print $1}')"
+bootstrap_after="$("${compose[@]}" exec -T cpamp sha256sum "${runtime_root}/.cpamp-v8-bootstrap" | awk '{print $1}')"
+config_after="$("${compose[@]}" exec -T cpamp sha256sum "${runtime_root}/gateway/config.yaml" | awk '{print $1}')"
 if [ "$secret_before" != "$secret_after" ]; then
   echo "Runtime transport secret changed across Runtime recreate" >&2
   exit 1
@@ -373,25 +373,25 @@ if [ "$bootstrap_before" != "$bootstrap_after" ] || [ "$config_before" != "$conf
   echo "CPA v8 bootstrap configuration changed across Runtime recreate" >&2
   exit 1
 fi
-"${compose[@]}" exec -T cpa-manager-plus sh -ec '
+"${compose[@]}" exec -T cpamp sh -ec '
   test "$(cat "${1}/gateway/logs/runtime13-smoke-state-marker")" = "runtime13-smoke-gateway-state"
 ' sh "${runtime_root}"
 
-copy_container_file cpa-manager-plus "${runtime_root}/supervisor/operations.sqlite" "${snapshot_root}/operations-after.sqlite"
+copy_container_file cpamp "${runtime_root}/supervisor/operations.sqlite" "${snapshot_root}/operations-after.sqlite"
 assert_reconcile_start_journal "${snapshot_root}/operations-after.sqlite" 2
 
 # CPA v8 startup gate: any direct modification to bootstrap gateway/config.yaml
 # must fail closed on recreate without overwriting user bytes, and recover once
 # restored to the exact v8 seed.
-"${compose[@]}" exec -T cpa-manager-plus sh -ec '
+"${compose[@]}" exec -T cpamp sh -ec '
   printf "\n# runtime12-modified-bootstrap-config\n" >> "${1}/gateway/config.yaml"
 ' sh "${runtime_root}"
-tampered_config_digest="$("${compose[@]}" exec -T cpa-manager-plus sha256sum "${runtime_root}/gateway/config.yaml" | awk '{print $1}')"
-"${compose[@]}" stop cpa-manager-plus >/dev/null
-"${compose[@]}" up -d --force-recreate cpa-manager-plus >/dev/null 2>&1 || true
+tampered_config_digest="$("${compose[@]}" exec -T cpamp sha256sum "${runtime_root}/gateway/config.yaml" | awk '{print $1}')"
+"${compose[@]}" stop cpamp >/dev/null
+"${compose[@]}" up -d --force-recreate cpamp >/dev/null 2>&1 || true
 tamper_refused="false"
 for _ in $(seq 1 30); do
-  if "${compose[@]}" logs --no-color --tail 100 cpa-manager-plus 2>&1 |
+  if "${compose[@]}" logs --no-color --tail 100 cpamp 2>&1 |
     grep -Fq "Default CPA v8 refuses existing or unknown Runtime data: modified or incompatible bootstrap config"; then
     tamper_refused="true"
     break
@@ -399,7 +399,7 @@ for _ in $(seq 1 30); do
   sleep 1
 done
 if [ "$tamper_refused" != "true" ]; then
-  "${compose[@]}" logs --no-color --tail 100 cpa-manager-plus >&2 || true
+  "${compose[@]}" logs --no-color --tail 100 cpamp >&2 || true
   echo "CPA v8 startup gate did not refuse modified bootstrap gateway/config.yaml" >&2
   exit 1
 fi
@@ -407,20 +407,20 @@ if runtime_cpa_pid >/dev/null 2>&1 || runtime_get /v1/runtime/status >/dev/null 
   echo "Modified bootstrap gateway/config.yaml left CPA or Supervisor running" >&2
   exit 1
 fi
-"${compose[@]}" stop cpa-manager-plus >/dev/null 2>&1 || true
-tampered_after="$("${compose[@]}" run --rm --no-deps --entrypoint sh cpa-manager-plus -ec '
+"${compose[@]}" stop cpamp >/dev/null 2>&1 || true
+tampered_after="$("${compose[@]}" run --rm --no-deps --entrypoint sh cpamp -ec '
   sha256sum "${1}/gateway/config.yaml" | awk "{print \$1}"
 ' sh "${runtime_root}")"
 if [ "$tampered_after" != "$tampered_config_digest" ]; then
   echo "Fail-closed CPA v8 startup gate overwrote modified gateway/config.yaml" >&2
   exit 1
 fi
-"${compose[@]}" run --rm --no-deps --entrypoint sh cpa-manager-plus -ec '
+"${compose[@]}" run --rm --no-deps --entrypoint sh cpamp -ec '
   cp /usr/local/share/cpamp/runtime/config.seed.yaml "${1}/gateway/config.yaml"
   chown 10001:10001 "${1}/gateway/config.yaml"
   chmod 600 "${1}/gateway/config.yaml"
 ' sh "${runtime_root}" >/dev/null
-"${compose[@]}" up -d --force-recreate cpa-manager-plus >/dev/null
+"${compose[@]}" up -d --force-recreate cpamp >/dev/null
 wait_runtime_state ready 120 >/dev/null
 retry 30 curl --fail --silent --show-error "${public_origin}/v1/models" >/dev/null
 echo "Runtime 13 Docker smoke passed: read-only Fresh discovery, explicit initialization, persistent desired state, stable healthy child across Manager lifecycle, generation-scoped Runtime recovery, single public ingress, and isolated health"

@@ -11,7 +11,7 @@ import json
 import re
 from pathlib import Path, PurePosixPath
 
-SOURCE = "https://github.com/seakee/CPA-Manager-Plus"
+SOURCE = "https://github.com/cpamp-hq/cpamp"
 CPA_SOURCE = "https://github.com/router-for-me/CLIProxyAPI"
 # An image carries these paths inside the container root; the Native tarball
 # carries the same relative layout under its package root.
@@ -55,17 +55,17 @@ COMPONENTS = {"manager": ("manager", "web", "base-image"),
               # component: it ships only the licenses of the Go modules and
               # the embedded Web closure it actually links.
               "native": ("manager", "web", "ingress", "runtime-supervisor")}
-BINARIES = {"manager": (("manager", "cpa-manager-plus"),),
+BINARIES = {"manager": (("manager", "cpamp"),),
             "ingress": (("ingress", "cpamp-ingress"),),
             "runtime": (("runtime-supervisor", "cpamp-runtime-supervisor"), ("cpa", "cli-proxy-api")),
             "cpamp": (("launcher", "cpamp-launcher"),
-                      ("manager", "cpa-manager-plus"),
+                      ("manager", "cpamp"),
                       ("ingress", "cpamp-ingress"),
                       ("runtime-supervisor", "cpamp-runtime-supervisor"),
                       ("cpa", "cli-proxy-api")),
-            "native": (("manager", "cpa-manager-plus"),
-                       ("ingress", "cpa-manager-plus-ingress"),
-                       ("runtime-supervisor", "cpa-manager-plus-runtime-supervisor"),
+            "native": (("manager", "cpamp"),
+                       ("ingress", "cpamp-ingress"),
+                       ("runtime-supervisor", "cpamp-runtime-supervisor"),
                        ("cpa", "cli-proxy-api"))}
 PROVENANCE_COMPONENTS = {"manager": ("manager", "web"),
                          "ingress": ("ingress",),

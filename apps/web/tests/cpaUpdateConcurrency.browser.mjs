@@ -100,7 +100,7 @@ async function verifyCPAUpdateConcurrency(page) {
             .catch(() => {});
         if (pathname === '/usage-service/info')
           return send({
-            service: 'cpa-manager-plus',
+            service: 'cpamp',
             mode: 'docker',
             configured: true,
             adminReady: true,

@@ -25,7 +25,7 @@ const en = {
   recoveryLabel: 'Unable to use your original key?',
   recoveryHelp:
     'Keep the existing data and key files. Stop the Manager and recover the administrator key on its deployment host using tools for that installed version. Then return here to verify it. Do not initialize the installation again; online key reset is not available here.',
-  footer: 'CPA Manager Plus · Installation and upgrade',
+  footer: 'CPAMP · Installation and upgrade',
   invalid:
     'The existing Manager administrator key could not be verified. Enter it again. CPA management keys cannot be used here.',
   forbidden:
@@ -69,7 +69,7 @@ const zh: typeof en = {
   recoveryLabel: '无法使用原密钥？',
   recoveryHelp:
     '请保留现有数据和密钥文件，停止 Manager 后在部署主机上使用与已安装版本匹配的工具恢复管理员密钥，再回到这里验证。不要重新初始化原安装；此处不提供在线密钥重置。',
-  footer: 'CPA Manager Plus · 安装与升级',
+  footer: 'CPAMP · 安装与升级',
   invalid: '无法验证原 Manager 管理员密钥，请重新输入。此处不能使用 CPA 管理密钥。',
   forbidden: '升级身份验证已被拒绝，请重新登录以验证当前安装。',
   unavailable: '当前来源无法安全验证。请在宿主机停机检查原安装，不要重新初始化。',
@@ -109,7 +109,7 @@ const tw: typeof en = {
   recoveryLabel: '無法使用原金鑰？',
   recoveryHelp:
     '請保留現有資料與金鑰檔案，停止 Manager 後在部署主機上使用與已安裝版本相符的工具復原管理員金鑰，再回到這裡驗證。不要重新初始化原安裝；此處不提供線上金鑰重設。',
-  footer: 'CPA Manager Plus · 安裝與升級',
+  footer: 'CPAMP · 安裝與升級',
   invalid: '無法驗證原 Manager 管理員金鑰，請重新輸入。此處不能使用 CPA 管理金鑰。',
   forbidden: '升級身分驗證已被拒絕，請重新登入以驗證目前安裝。',
   unavailable: '目前來源無法安全驗證。請在主機停機檢查原安裝，不要重新初始化。',
@@ -151,7 +151,7 @@ const ru: typeof en = {
   recoveryLabel: 'Не удаётся использовать исходный ключ?',
   recoveryHelp:
     'Сохраните существующие данные и файлы ключей. Остановите Manager и восстановите ключ администратора на хосте развёртывания инструментами для этой установленной версии. Затем вернитесь сюда для проверки. Не инициализируйте установку заново; сброс ключа онлайн здесь недоступен.',
-  footer: 'CPA Manager Plus · Установка и обновление',
+  footer: 'CPAMP · Установка и обновление',
   invalid:
     'Не удалось проверить ключ администратора существующего Manager. Введите его ещё раз. Ключи управления CPA здесь не принимаются.',
   forbidden:

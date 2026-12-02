@@ -1,4 +1,4 @@
-export const APP_REPOSITORY_URL = 'https://github.com/seakee/CPA-Manager-Plus';
+export const APP_REPOSITORY_URL = 'https://github.com/cpamp-hq/cpamp';
 export const APP_RELEASES_URL = `${APP_REPOSITORY_URL}/releases`;
 export const APP_AUTHOR_URL = 'https://github.com/seakee';
 const FALLBACK_APP_VERSION = 'v2.0.0';

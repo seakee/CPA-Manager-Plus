@@ -199,7 +199,7 @@ jobs:
           mkdir -p dist/release/native
           cp apps/web/dist/panel/management.html dist/release/management.html
           if [ "${RELEASE_MAJOR}" = "2" ]; then
-            cp "dist/native/cpa-manager-plus-native-v2_${RELEASE_TAG}_linux_amd64.tar.gz" dist/release/native/
+            cp "dist/native/cpamp-native-v2_${RELEASE_TAG}_linux_amd64.tar.gz" dist/release/native/
             slot_required="$(node --input-type=module -e '
               import { v2SlotRequiresAsset } from "./bin/release/update-contract.mjs";
               process.stdout.write(String(v2SlotRequiresAsset(process.argv[1])));
@@ -209,11 +209,9 @@ jobs:
               slot_stage="${RUNNER_TEMP}/cpamp-slot-stage"
               rm -rf "${slot_stage}"
               mkdir -p "${slot_stage}"
-              tar -xzf "dist/release/native/cpa-manager-plus-native-v2_${RELEASE_TAG}_linux_amd64.tar.gz" \
+              tar -xzf "dist/release/native/cpamp-native-v2_${RELEASE_TAG}_linux_amd64.tar.gz" \
                 --strip-components=1 -C "${slot_stage}"
               rm -f "${slot_stage}/share/cpamp/provenance.json"
-              mv "${slot_stage}/bin/cpa-manager-plus-ingress" "${slot_stage}/bin/cpamp-ingress"
-              mv "${slot_stage}/bin/cpa-manager-plus-runtime-supervisor" "${slot_stage}/bin/cpamp-runtime-supervisor"
               slot_key_args=()
               if [ -n "${CPAMP_SLOT_SIGNING_PRIVATE_KEY:-}" ]; then
                 slot_key_args+=(
@@ -596,8 +594,6 @@ jobs:
       RELEASE_TAG: ${{ needs.preflight.outputs.release_tag }}
       DRY_RUN: ${{ needs.preflight.outputs.dry_run }}
       RELEASE_MAJOR: ${{ needs.preflight.outputs.release_major }}
-      DOCKERHUB_IMAGE: seakee/cpa-manager-plus
-      GHCR_IMAGE: ghcr.io/seakee/cpa-manager-plus
 
     steps:
       - name: Checkout release source
@@ -620,15 +616,18 @@ jobs:
         run: |
           set -euo pipefail
 
-          if [ "${DOCKERHUB_IMAGE}" != "seakee/cpa-manager-plus" ]; then
-            echo "Docker image name must be seakee/cpa-manager-plus" >&2
-            exit 1
+          if [ "${RELEASE_MAJOR}" = "2" ]; then
+            dockerhub_image="seakee/cpamp"
+            ghcr_image="ghcr.io/cpamp-hq/cpamp"
+          else
+            dockerhub_image="seakee/cpa-manager-plus"
+            ghcr_image="ghcr.io/seakee/cpa-manager-plus"
           fi
 
-          images="${GHCR_IMAGE}"
+          images="${ghcr_image}"
           dockerhub_enabled=false
           if [ "${DRY_RUN}" != "true" ] && [ -n "${DOCKERHUB_USERNAME}" ] && [ -n "${DOCKERHUB_TOKEN}" ]; then
-            images="${images}"$'\n'"${DOCKERHUB_IMAGE}"
+            images="${images}"$'\n'"${dockerhub_image}"
             dockerhub_enabled=true
           elif [ "${DRY_RUN}" != "true" ]; then
             echo "::warning::DockerHub credentials are not both configured; DockerHub publish will be skipped."
@@ -638,6 +637,7 @@ jobs:
             echo "images<<EOF"
             echo "${images}"
             echo "EOF"
+            echo "dockerhub_image=${dockerhub_image}"
             echo "dockerhub_enabled=${dockerhub_enabled}"
           } >> "${GITHUB_OUTPUT}"
 
@@ -667,8 +667,8 @@ jobs:
           flavor: |
             latest=false
           labels: |
-            org.opencontainers.image.title=CPA Manager Plus
-            org.opencontainers.image.description=CPA Manager Plus Manager Server container image
+            org.opencontainers.image.title=CPAMP
+            org.opencontainers.image.description=CPAMP Manager Server container image
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
             org.opencontainers.image.url=${{ github.server_url }}/${{ github.repository }}
             org.opencontainers.image.documentation=${{ github.server_url }}/${{ github.repository }}#readme
@@ -736,8 +736,8 @@ jobs:
         with:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
-          repository: ${{ env.DOCKERHUB_IMAGE }}
-          short-description: CPA Manager Plus with Dockerized Manager Server
+          repository: ${{ steps.docker_targets.outputs.dockerhub_image }}
+          short-description: CPAMP with Dockerized Manager Server
           readme-filepath: ./README.md
 
   package_release_assets:

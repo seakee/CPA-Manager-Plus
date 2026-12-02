@@ -29,8 +29,11 @@ func freshClaimEnvironment(dir, path string) []string {
 		if strings.HasPrefix(entry, "CPA_MANAGER_ADMIN_KEY=") {
 			env[i] = "CPA_MANAGER_ADMIN_KEY="
 		}
+		if strings.HasPrefix(entry, "CPAMP_ADMIN_KEY=") {
+			env[i] = "CPAMP_ADMIN_KEY="
+		}
 	}
-	return append(env, "CPA_MANAGER_ADMIN_KEY_FILE=")
+	return append(env, "CPA_MANAGER_ADMIN_KEY_FILE=", "CPAMP_ADMIN_KEY_FILE=")
 }
 
 func freshRequest(t *testing.T, addr, resource, token string, body any, out any) int {
@@ -109,7 +112,7 @@ func TestFreshHostInitializeActivatesExistingReadOnlyListenerAndResumes(t *testi
 	if freshRequest(t, server.addr, "claim/exchange", "", claim, &session) != http.StatusOK {
 		t.Fatal("claim exchange failed")
 	}
-	if status, body := waitForManagerResponse(t, server.addr, http.MethodGet, "/health"); status != http.StatusOK || !strings.Contains(body, `"service":"cpa-manager-plus"`) {
+	if status, body := waitForManagerResponse(t, server.addr, http.MethodGet, "/health"); status != http.StatusOK || !strings.Contains(body, `"service":"cpamp"`) {
 		t.Fatalf("Fresh takeover health = %d: %s", status, body)
 	}
 	weakCommit := fresh.AdminCommitRequest{Identity: session.Operation.Identity, CommitID: "weak-commit", Key: "too-short"}

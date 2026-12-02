@@ -217,10 +217,10 @@ def main() -> None:
         launcher_b2 = bins_dir / "cpamp-launcher-b2"
         launcher_b3 = bins_dir / "cpamp-launcher-b3"
         launcher_b4 = bins_dir / "cpamp-launcher-b4"
-        manager_b1 = bins_dir / "cpa-manager-plus-b1"
-        manager_b2 = bins_dir / "cpa-manager-plus-b2"
-        manager_b4 = bins_dir / "cpa-manager-plus-b4"
-        crashing_mgr_b3 = bins_dir / "cpa-manager-plus-b3-crash"
+        manager_b1 = bins_dir / "cpamp-b1"
+        manager_b2 = bins_dir / "cpamp-b2"
+        manager_b4 = bins_dir / "cpamp-b4"
+        crashing_mgr_b3 = bins_dir / "cpamp-b3-crash"
 
         build_launcher("v2.0.0-beta.1", launcher_b1)
         build_launcher("v2.0.0-beta.2", launcher_b2)
@@ -247,14 +247,14 @@ def main() -> None:
         b1_ctx = work_tmp / "img-b1"
         b1_ctx.mkdir()
         shutil.copy2(launcher_b1, b1_ctx / "cpamp-launcher")
-        shutil.copy2(manager_b1, b1_ctx / "cpa-manager-plus")
+        shutil.copy2(manager_b1, b1_ctx / "cpamp")
         prov_b1 = json.loads((rootfs_base / "usr/local/share/cpamp/provenance.json").read_text())
         prov_b1["version"] = "v2.0.0-beta.1"
         (b1_ctx / "provenance.json").write_text(json.dumps(prov_b1, indent=2) + "\n")
         (b1_ctx / "Dockerfile").write_text(
             f"FROM {base_image}\n"
             "COPY --chmod=0755 cpamp-launcher /usr/local/bin/cpamp-launcher\n"
-            "COPY --chmod=0755 cpa-manager-plus /usr/local/bin/cpa-manager-plus\n"
+            "COPY --chmod=0755 cpamp /usr/local/bin/cpamp\n"
             "COPY --chmod=0444 provenance.json /usr/local/share/cpamp/provenance.json\n"
         )
         run(["docker", "build", "--platform", platform, "-t", img_beta1, str(b1_ctx)])
@@ -264,14 +264,14 @@ def main() -> None:
         b4_ctx = work_tmp / "img-b4"
         b4_ctx.mkdir()
         shutil.copy2(launcher_b4, b4_ctx / "cpamp-launcher")
-        shutil.copy2(manager_b4, b4_ctx / "cpa-manager-plus")
+        shutil.copy2(manager_b4, b4_ctx / "cpamp")
         prov_b4 = json.loads((rootfs_base / "usr/local/share/cpamp/provenance.json").read_text())
         prov_b4["version"] = "v2.0.0-beta.4"
         (b4_ctx / "provenance.json").write_text(json.dumps(prov_b4, indent=2) + "\n")
         (b4_ctx / "Dockerfile").write_text(
             f"FROM {base_image}\n"
             "COPY --chmod=0755 cpamp-launcher /usr/local/bin/cpamp-launcher\n"
-            "COPY --chmod=0755 cpa-manager-plus /usr/local/bin/cpa-manager-plus\n"
+            "COPY --chmod=0755 cpamp /usr/local/bin/cpamp\n"
             "COPY --chmod=0444 provenance.json /usr/local/share/cpamp/provenance.json\n"
         )
         run(["docker", "build", "--platform", platform, "-t", img_beta4, str(b4_ctx)])
@@ -282,7 +282,7 @@ def main() -> None:
             stage = work_tmp / f"slot-root-{ver}"
             shutil.copytree(rootfs_base, stage)
             shutil.copy2(launcher_bin, stage / "usr/local/bin/cpamp-launcher")
-            shutil.copy2(manager_bin, stage / "usr/local/bin/cpa-manager-plus")
+            shutil.copy2(manager_bin, stage / "usr/local/bin/cpamp")
             prov_path = stage / "usr/local/share/cpamp/provenance.json"
             prov = json.loads(prov_path.read_text())
             prov["version"] = ver
@@ -329,7 +329,7 @@ def main() -> None:
         assert len(launcher_token) == 64, f"unexpected launcher token: {launcher_token!r}"
 
         # Admit the real Fresh Manager store (/data/usage.sqlite + /data/data.key) as UID 10002:10002
-        run(["docker", "exec", "-u", "10002:10002", ctr_name, "cpa-manager-plus", "initialize"])
+        run(["docker", "exec", "-u", "10002:10002", ctr_name, "cpamp", "initialize"])
 
         # Wait for Manager discovery/health endpoint (503 before Fresh complete + 200 on /.well-known/cpamp-bootstrap/ui)
         initial_health: dict = {}

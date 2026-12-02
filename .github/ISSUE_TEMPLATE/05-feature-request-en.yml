@@ -33,7 +33,7 @@ body:
     attributes:
       label: Use Case
       description: In what situation do you need this feature?
-      placeholder: "Example: I have multiple CPA instances and want to view request statistics from all of them in one CPA Manager Plus."
+      placeholder: "Example: I have multiple CPA instances and want to view request statistics from all of them in one CPAMP."
     validations:
       required: true
 
@@ -49,7 +49,7 @@ body:
     id: solution
     attributes:
       label: Expected Solution
-      description: How would you like CPA Manager Plus to support this?
+      description: How would you like CPAMP to support this?
     validations:
       required: true
 

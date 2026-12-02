@@ -162,7 +162,7 @@ describe('Fresh New automated smoke contracts', () => {
       /fetch\(origin \+ '\/health'\)\)\.status,\s*503,\s*'unclaimed Manager must report \/health 503'/
     );
     expect(smoke).toMatch(/takeoverHealth[\s\S]{0,400}status,\s*200,\s*'claimed Fresh takeover/);
-    expect(smoke).toContain('"service":"cpa-manager-plus"');
+    expect(smoke).toContain('"service":"cpamp"');
   });
 
   it('drives the current Fresh setup wizard instead of a retired claim flow', () => {
@@ -305,8 +305,8 @@ describe('Immutable v2 Embedded compose and pairing contracts', () => {
     expect(composeYaml).not.toContain(':latest');
     expect(composeYaml).not.toMatch(/^\s*build\s*:/m);
     expect(composeYaml).not.toContain('CPAMP_RUNTIME_CPA_LISTEN_LOOPBACK');
-    expect(composeJson.services['cpa-manager-plus'].image).toBe(
-      `seakee/cpa-manager-plus:${baseTag}-full@${evidence.images.full.platformManifestDigest}`
+    expect(composeJson.services['cpamp'].image).toBe(
+      `seakee/cpamp:${baseTag}-full@${evidence.images.full.platformManifestDigest}`
     );
 
     expect(pairing).toMatchObject({
@@ -336,11 +336,11 @@ describe('Immutable v2 Embedded compose and pairing contracts', () => {
       images: {
         slim: {
           tag: baseTag,
-          image_ref: `seakee/cpa-manager-plus:${baseTag}@${evidence.images.slim.platformManifestDigest}`,
+          image_ref: `seakee/cpamp:${baseTag}@${evidence.images.slim.platformManifestDigest}`,
         },
         full: {
           tag: `${baseTag}-full`,
-          image_ref: composeJson.services['cpa-manager-plus'].image,
+          image_ref: composeJson.services['cpamp'].image,
         },
       },
     });
@@ -367,7 +367,7 @@ describe('Immutable v2 Embedded compose and pairing contracts', () => {
         version: 'v2.0.0-beta.1',
         imageRefs: {
           full:
-            'seakee/cpa-manager-plus:latest@sha256:be0dee922347da5e33bf9546bb86447a7afa9973e3bc77a965908a31e43a0258',
+            'seakee/cpamp:latest@sha256:be0dee922347da5e33bf9546bb86447a7afa9973e3bc77a965908a31e43a0258',
         },
       })
     ).toThrow(/latest/i);
@@ -377,7 +377,7 @@ describe('Immutable v2 Embedded compose and pairing contracts', () => {
       renderEmbeddedReleaseArtifacts(evidence, {
         version: 'v2.0.0-beta.1',
         imageRefs: {
-          slim: 'seakee/cpa-manager-plus:2.0.0-beta.1',
+          slim: 'seakee/cpamp:2.0.0-beta.1',
         },
       })
     ).toThrow(/@sha256/);
@@ -516,7 +516,7 @@ describe('Immutable v2 Embedded compose and pairing contracts', () => {
         `    stop_grace_period: 150s\n    pid: '${badPid}'`
       );
       expect(() => composeYamlToRuntime12ConfigJson(badPidCompose)).toThrow(
-        /cpa-manager-plus must not set pid/
+        /cpamp must not set pid/
       );
     }
 
@@ -525,14 +525,14 @@ describe('Immutable v2 Embedded compose and pairing contracts', () => {
       '    stop_grace_period: 150s\n    init: true'
     );
     expect(() => composeYamlToRuntime12ConfigJson(badInitCompose)).toThrow(
-      /cpa-manager-plus must not set init: true/
+      /cpamp must not set init: true/
     );
     const extraPortCompose = composeYaml.replace(
       "    ports:\n      - '${CPAMP_PUBLIC_PORT:-18317}:18317'",
       "    ports:\n      - '${CPAMP_PUBLIC_PORT:-18317}:18317'\n      - '18318:18317'"
     );
     expect(() => composeYamlToRuntime12ConfigJson(extraPortCompose)).toThrow(
-      /expected only cpa-manager-plus 18317:18317/
+      /expected only cpamp 18317:18317/
     );
 
     const deepIndentExtraPortCompose = composeYaml.replace(
@@ -549,47 +549,47 @@ describe('Immutable v2 Embedded compose and pairing contracts', () => {
         composeText: deepIndentExtraPortCompose,
         pairing: resyncedDeepIndentPairing,
       })
-    ).toThrow(/expected only cpa-manager-plus 18317:18317/);
+    ).toThrow(/expected only cpamp 18317:18317/);
 
     const unrecognizedKeyCompose = composeYaml.replace(
       '    restart: unless-stopped\n',
       '    restart: unless-stopped\n    extra_hosts:\n      - "host.docker.internal:host-gateway"\n'
     );
     expect(() => composeYamlToRuntime12ConfigJson(unrecognizedKeyCompose)).toThrow(
-      /unrecognized compose service property cpa-manager-plus\.extra_hosts/
+      /unrecognized compose service property cpamp\.extra_hosts/
     );
 
     // 7. P1-2: Non-boolean quoted strings for privileged or read_only
     const quotedPrivilegedTrue = composeYaml.replace(
-      '  cpa-manager-plus:\n',
-      '  cpa-manager-plus:\n    privileged: "true"\n'
+      '  cpamp:\n',
+      '  cpamp:\n    privileged: "true"\n'
     );
     expect(() => composeYamlToRuntime12ConfigJson(quotedPrivilegedTrue)).toThrow(
-      /cpa-manager-plus\.privileged must be a boolean/
+      /cpamp\.privileged must be a boolean/
     );
     const quotedPrivilegedFalse = composeYaml.replace(
-      '  cpa-manager-plus:\n',
-      '  cpa-manager-plus:\n    privileged: "false"\n'
+      '  cpamp:\n',
+      '  cpamp:\n    privileged: "false"\n'
     );
     expect(() => composeYamlToRuntime12ConfigJson(quotedPrivilegedFalse)).toThrow(
-      /cpa-manager-plus\.privileged must be a boolean/
+      /cpamp\.privileged must be a boolean/
     );
     const quotedReadOnlyFalse = composeYaml.replace(
       '      - cpamp-data:/data',
       '      - type: volume\n        source: cpamp-data\n        target: /data\n        read_only: "false"'
     );
     expect(() => composeYamlToRuntime12ConfigJson(quotedReadOnlyFalse)).toThrow(
-      /cpa-manager-plus volume read_only must be a boolean/
+      /cpamp volume read_only must be a boolean/
     );
     const quotedReadOnlyTrue = composeYaml.replace(
       '      - cpamp-data:/data',
       '      - type: volume\n        source: cpamp-data\n        target: /data\n        read_only: "true"'
     );
     expect(() => composeYamlToRuntime12ConfigJson(quotedReadOnlyTrue)).toThrow(
-      /cpa-manager-plus volume read_only must be a boolean/
+      /cpamp volume read_only must be a boolean/
     );
 
-    // 8. P1-3: Cross-role state volume mount on cpa-manager-plus
+    // 8. P1-3: Cross-role state volume mount on cpamp
     const crossRoleMountCompose = composeYaml.replace(
       '      - cpamp-data:/data',
       '      - cpamp-data:/data\n      - cpamp-runtime-data:/runtime-copy'
@@ -604,7 +604,7 @@ describe('Immutable v2 Embedded compose and pairing contracts', () => {
         composeText: crossRoleMountCompose,
         pairing: resyncedCrossMountPairing,
       })
-    ).toThrow(/strict volume whitelist violation on cpa-manager-plus/);
+    ).toThrow(/strict volume whitelist violation on cpamp/);
 
     // 9. P1-4 / Round-3 P2: Canonical port template verifies deterministically without reading process.env,
     // while UDP protocol, long-syntax port object, or literal different container port fail closed.
@@ -613,7 +613,7 @@ describe('Immutable v2 Embedded compose and pairing contracts', () => {
       composeText: composeYaml,
       pairing,
     });
-    expect(verifiedPort18317.composeDoc.services['cpa-manager-plus'].ports).toEqual([
+    expect(verifiedPort18317.composeDoc.services['cpamp'].ports).toEqual([
       { mode: 'ingress', published: '18317', target: 18317, protocol: 'tcp' },
     ]);
 
@@ -637,14 +637,14 @@ describe('Immutable v2 Embedded compose and pairing contracts', () => {
       '      - type: volume\n        source: cpamp-data\n        target: /data\n        volume:\n          nocopy: true'
     );
     expect(() => composeYamlToRuntime12ConfigJson(badSubVolCompose)).toThrow(
-      /volume sub-options on cpa-manager-plus mounts are forbidden/
+      /volume sub-options on cpamp mounts are forbidden/
     );
     const udpPortCompose = composeYaml.replace(
       "      - '${CPAMP_PUBLIC_PORT:-18317}:18317'",
       "      - '${CPAMP_PUBLIC_PORT:-18317}:18317/udp'"
     );
     expect(() => composeYamlToRuntime12ConfigJson(udpPortCompose)).toThrow(
-      /expected only cpa-manager-plus 18317:18317 via canonical/
+      /expected only cpamp 18317:18317 via canonical/
     );
 
     const diffContainerPortCompose = composeYaml.replace(
@@ -652,7 +652,7 @@ describe('Immutable v2 Embedded compose and pairing contracts', () => {
       "      - '${CPAMP_PUBLIC_PORT:-18317}:18318'"
     );
     expect(() => composeYamlToRuntime12ConfigJson(diffContainerPortCompose)).toThrow(
-      /expected only cpa-manager-plus 18317:18317 via canonical/
+      /expected only cpamp 18317:18317 via canonical/
     );
     const longFormPortCompose = composeYaml.replace(
       "      - '${CPAMP_PUBLIC_PORT:-18317}:18317'",
@@ -1003,7 +1003,7 @@ describe('Immutable v2 Embedded compose and pairing contracts', () => {
 
   it('keeps template verification independent of deployment host binding', () => {
     const refs = Object.fromEntries(['slim', 'full'].map(role => [role,
-      `seakee/cpa-manager-plus:2.0.0-beta.1${role === 'full' ? '-full' : ''}@${makeCandidateEvidence().images[role].platformManifestDigest}`]));
+      `seakee/cpamp:2.0.0-beta.1${role === 'full' ? '-full' : ''}@${makeCandidateEvidence().images[role].platformManifestDigest}`]));
     const compose = renderEmbeddedComposeYaml(refs);
     const path = join(fixtureDir, 'port-template.yml');
     writeFileSync(path, compose);
@@ -1016,7 +1016,7 @@ describe('Immutable v2 Embedded compose and pairing contracts', () => {
          import { readFileSync } from 'node:fs';
          console.log(JSON.stringify(composeYamlToRuntime12ConfigJson(readFileSync(process.argv[1], 'utf8'))));`, path],
         { cwd: new URL('..', import.meta.url), env, encoding: 'utf8' });
-      expect(JSON.parse(projected).services['cpa-manager-plus'].ports).toEqual([
+      expect(JSON.parse(projected).services['cpamp'].ports).toEqual([
         { mode: 'ingress', published: '18317', target: 18317, protocol: 'tcp' },
       ]);
     }

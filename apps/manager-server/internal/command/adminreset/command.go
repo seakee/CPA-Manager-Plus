@@ -58,7 +58,7 @@ func Run(ctx context.Context, args []string, stdout io.Writer, stderr io.Writer)
 		return fmt.Errorf("reset admin key: %w", err)
 	}
 
-	_, _ = fmt.Fprintln(stdout, "CPA Manager Plus admin key reset.")
+	_, _ = fmt.Fprintln(stdout, "CPAMP admin key reset.")
 	if result.Generated {
 		_, _ = fmt.Fprintf(stdout, "New admin key: %s\n", result.AdminKey)
 		_, _ = fmt.Fprintln(stdout, "Save this value now. It will not be shown again.")
@@ -82,7 +82,7 @@ func parseArgs(args []string, stderr io.Writer) (options, error) {
 	fs.StringVar(&opts.AdminKeyFile, "admin-key-file", "", "file containing the new admin key")
 	fs.StringVar(&opts.DBPath, "db-path", "", "SQLite database path; defaults to Manager Server config")
 	fs.Usage = func() {
-		_, _ = fmt.Fprintln(stderr, "Usage: cpa-manager-plus reset-admin-key [--db-path PATH] [--admin-key VALUE | --admin-key-file PATH]")
+		_, _ = fmt.Fprintln(stderr, "Usage: cpamp reset-admin-key [--db-path PATH] [--admin-key VALUE | --admin-key-file PATH]")
 		fs.PrintDefaults()
 	}
 	if err := fs.Parse(args); err != nil {
@@ -175,7 +175,7 @@ func ensureManagerDB(ctx context.Context, dbPath string) error {
 		return fmt.Errorf("validate sqlite %s: %w", dbPath, err)
 	}
 	if !found["settings"] || !found["usage_events"] {
-		return fmt.Errorf("SQLite database at %s does not look like a CPA Manager Plus Manager Server database", dbPath)
+		return fmt.Errorf("SQLite database at %s does not look like a CPAMP Manager Server database", dbPath)
 	}
 	return nil
 }

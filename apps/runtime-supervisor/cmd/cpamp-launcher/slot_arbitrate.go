@@ -18,7 +18,7 @@ import (
 const (
 	LauncherModeDocker = "docker"
 	LauncherModeNative = "native"
-	DefaultNativeHome  = "/opt/cpa-manager-plus"
+	DefaultNativeHome  = "/opt/cpamp"
 )
 
 // LauncherCLIOptions holds parsed command-line flags for cpamp-launcher.
@@ -42,7 +42,7 @@ func ParseLauncherCLIArgs(args []string, getenv func(string) string) (LauncherCL
 		case arg == "-h" || arg == "--help" || arg == "help":
 			opts.ShowHelp = true
 		case arg == "run":
-			// Allowed compatibility verb used by cpa-manager-plus-launcher.
+			// Allowed compatibility verb used by cpamp-native-launcher.
 		case arg == "--mode":
 			if i+1 >= len(args) {
 				return LauncherCLIOptions{}, errors.New("--mode requires a value (docker|native)")
@@ -198,15 +198,15 @@ func ResolveBaseInstallation(opts LauncherCLIOptions, expectedOwnerUID int, gete
 	if opts.Mode == LauncherModeNative {
 		info.SupervisorExecutable = firstNonEmptyString(
 			strings.TrimSpace(getenv("CPAMP_NATIVE_SUPERVISOR_BIN")),
-			resolvePreferredExecutable(binDir, "cpa-manager-plus-runtime-supervisor", "cpamp-runtime-supervisor"),
+			resolvePreferredExecutable(binDir, "cpamp-runtime-supervisor", "cpa-manager-plus-runtime-supervisor"),
 		)
 		info.ManagerExecutable = firstNonEmptyString(
 			strings.TrimSpace(getenv("CPAMP_NATIVE_MANAGER_BIN")),
-			filepath.Join(binDir, "cpa-manager-plus"),
+			resolvePreferredExecutable(binDir, "cpamp", "cpa-manager-plus"),
 		)
 		info.IngressExecutable = firstNonEmptyString(
 			strings.TrimSpace(getenv("CPAMP_NATIVE_INGRESS_BIN")),
-			resolvePreferredExecutable(binDir, "cpa-manager-plus-ingress", "cpamp-ingress"),
+			resolvePreferredExecutable(binDir, "cpamp-ingress", "cpa-manager-plus-ingress"),
 		)
 		info.CPAExecutable = firstNonEmptyString(
 			strings.TrimSpace(getenv("CPAMP_CPA_EXECUTABLE")),
@@ -214,7 +214,7 @@ func ResolveBaseInstallation(opts LauncherCLIOptions, expectedOwnerUID int, gete
 		)
 	} else {
 		info.SupervisorExecutable = filepath.Join(binDir, "cpamp-runtime-supervisor")
-		info.ManagerExecutable = filepath.Join(binDir, "cpa-manager-plus")
+		info.ManagerExecutable = filepath.Join(binDir, "cpamp")
 		info.IngressExecutable = filepath.Join(binDir, "cpamp-ingress")
 		info.CPAExecutable = firstNonEmptyString(
 			strings.TrimSpace(getenv("CPAMP_CPA_EXECUTABLE")),
@@ -444,7 +444,7 @@ func ArbitrateColdStart(in ColdStartArbitrationInput) (*ArbitratedExecutionPlan,
 		if st.PreviousSlot != "" {
 			prevRoot := filepath.Join(in.Store.SlotsDir, st.PreviousSlot)
 			rbLauncher = filepath.Join(prevRoot, "bin", "cpamp-launcher")
-			rbManager = filepath.Join(prevRoot, "bin", "cpa-manager-plus")
+			rbManager = filepath.Join(prevRoot, "bin", "cpamp")
 		}
 		return rbLauncher, rbManager
 	}
@@ -470,7 +470,7 @@ func ArbitrateColdStart(in ColdStartArbitrationInput) (*ArbitratedExecutionPlan,
 				RunningVersion:          rbState.ActiveSlot,
 				TrialHold:               false,
 				SupervisorExecutable:    filepath.Join(prevRoot, "bin", "cpamp-runtime-supervisor"),
-				ManagerExecutable:       filepath.Join(prevRoot, "bin", "cpa-manager-plus"),
+				ManagerExecutable:       filepath.Join(prevRoot, "bin", "cpamp"),
 				IngressExecutable:       filepath.Join(prevRoot, "bin", "cpamp-ingress"),
 				CPAExecutable:           in.Base.CPAExecutable,
 				SeedConfigPath:          filepath.Join(prevRoot, "share", "cpamp", "runtime", "config.seed.yaml"),
@@ -611,7 +611,7 @@ func ArbitrateColdStart(in ColdStartArbitrationInput) (*ArbitratedExecutionPlan,
 		RunningVersion:          state.ActiveSlot,
 		TrialHold:               state.State == SlotStateTrial,
 		SupervisorExecutable:    filepath.Join(slotRoot, "bin", "cpamp-runtime-supervisor"),
-		ManagerExecutable:       filepath.Join(slotRoot, "bin", "cpa-manager-plus"),
+		ManagerExecutable:       filepath.Join(slotRoot, "bin", "cpamp"),
 		IngressExecutable:       filepath.Join(slotRoot, "bin", "cpamp-ingress"),
 		CPAExecutable:           in.Base.CPAExecutable,
 		SeedConfigPath:          filepath.Join(slotRoot, "share", "cpamp", "runtime", "config.seed.yaml"),

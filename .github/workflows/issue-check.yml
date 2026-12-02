@@ -76,7 +76,8 @@ jobs:
               labels: [label]
             });
 
-            const commentMarker = "<!-- cpa-manager-plus-template-check -->";
+            const commentMarker = "<!-- cpamp-template-check -->";
+            const legacyCommentMarker = "<!-- cpa-manager-plus-template-check -->";
             const { data: comments } = await github.rest.issues.listComments({
               owner: context.repo.owner,
               repo: context.repo.repo,
@@ -85,7 +86,7 @@ jobs:
             });
 
             const alreadyCommented = comments.some((comment) => {
-              return comment.body && comment.body.includes(commentMarker);
+              return comment.body && (comment.body.includes(commentMarker) || comment.body.includes(legacyCommentMarker));
             });
 
             if (alreadyCommented) {

@@ -135,6 +135,9 @@ func isManagerOwnedReference(value string) bool {
 	}
 	switch value {
 	case "CPA_MANAGEMENT_KEY", "CPA_MANAGEMENT_KEY_FILE", "CPA_UPSTREAM_URL",
+		"CPAMP_CONFIG", "CPAMP_ADMIN_KEY", "CPAMP_ADMIN_KEY_FILE",
+		"CPAMP_DATA_KEY", "CPAMP_DATA_KEY_FILE", "CPAMP_DATA_KEY_PATH",
+		"CPAMP_PPROF_ADDR",
 		"/run/secrets/cpa_management_key", "/run/secrets/cpa_admin_key", "/run/secrets/cpa_data_key":
 		return true
 	default:

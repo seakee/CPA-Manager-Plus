@@ -2,8 +2,14 @@
 set -euo pipefail
 umask 077
 
-app_name="cpa-manager-plus"
+script_name="$(basename "$0")"
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+app_name="cpamp"
+if [[ "${script_name}" == cpa-manager-plusctl* ]] || {
+  [ ! -e "${script_dir}/cpamp" ] && [ ! -e "${script_dir}/bin/cpamp" ] && [ -e "${script_dir}/cpa-manager-plus" ]
+}; then
+  app_name="cpa-manager-plus"
+fi
 
 resolve_path() {
   local path="$1"
@@ -28,12 +34,12 @@ resolve_path() {
   ) || printf '%s\n' "${path}"
 }
 
-if [ -n "${CPA_MANAGER_PLUS_HOME:-}" ]; then
-  home_dir="$(resolve_path "${CPA_MANAGER_PLUS_HOME}")"
+if [ -n "${CPAMP_HOME:-${CPA_MANAGER_PLUS_HOME:-}}" ]; then
+  home_dir="$(resolve_path "${CPAMP_HOME:-${CPA_MANAGER_PLUS_HOME}}")"
 elif [ "$(basename "${script_dir}")" = "bin" ] && {
-  [ -e "${script_dir}/cpa-manager-plus" ] ||
-    [ -e "${script_dir}/../cpa-manager-plusctl" ] ||
-    [ -e "${script_dir}/../cpa-manager-plus.service" ]
+  [ -e "${script_dir}/cpamp" ] ||
+    [ -e "${script_dir}/../cpampctl" ] ||
+    [ -e "${script_dir}/../cpamp.service" ]
 }; then
   home_dir="$(cd "${script_dir}/.." && pwd -P)"
 else
@@ -43,40 +49,40 @@ fi
 default_data_dir="${home_dir}/data"
 default_run_dir="${home_dir}/run"
 default_log_dir="${home_dir}/logs"
-binary="${CPA_MANAGER_PLUS_BIN:-"${home_dir}/${app_name}"}"
-data_dir="${USAGE_DATA_DIR:-"${CPA_MANAGER_PLUS_DATA_DIR:-"${default_data_dir}"}"}"
-run_dir="${CPA_MANAGER_PLUS_RUN_DIR:-"${default_run_dir}"}"
-log_dir="${CPA_MANAGER_PLUS_LOG_DIR:-"${default_log_dir}"}"
-pid_file="${CPA_MANAGER_PLUS_PID_FILE:-"${run_dir}/${app_name}.pid"}"
-log_file="${CPA_MANAGER_PLUS_LOG_FILE:-"${log_dir}/${app_name}.log"}"
+binary="${CPAMP_BIN:-"${CPA_MANAGER_PLUS_BIN:-"${home_dir}/${app_name}"}"}"
+data_dir="${USAGE_DATA_DIR:-"${CPAMP_DATA_DIR:-"${CPA_MANAGER_PLUS_DATA_DIR:-"${default_data_dir}"}"}"}"
+run_dir="${CPAMP_RUN_DIR:-"${CPA_MANAGER_PLUS_RUN_DIR:-"${default_run_dir}"}"}"
+log_dir="${CPAMP_LOG_DIR:-"${CPA_MANAGER_PLUS_LOG_DIR:-"${default_log_dir}"}"}"
+pid_file="${CPAMP_PID_FILE:-"${CPA_MANAGER_PLUS_PID_FILE:-"${run_dir}/${app_name}.pid"}"}"
+log_file="${CPAMP_LOG_FILE:-"${CPA_MANAGER_PLUS_LOG_FILE:-"${log_dir}/${app_name}.log"}"}"
 manage_data_dir="false"
 manage_run_dir="false"
 manage_log_dir="false"
 
-if [ -z "${USAGE_DATA_DIR:-}" ] && [ -z "${CPA_MANAGER_PLUS_DATA_DIR:-}" ]; then
+if [ -z "${USAGE_DATA_DIR:-}" ] && [ -z "${CPAMP_DATA_DIR:-}" ] && [ -z "${CPA_MANAGER_PLUS_DATA_DIR:-}" ]; then
   manage_data_dir="true"
 fi
-if [ -z "${CPA_MANAGER_PLUS_RUN_DIR:-}" ]; then
+if [ -z "${CPAMP_RUN_DIR:-}" ] && [ -z "${CPA_MANAGER_PLUS_RUN_DIR:-}" ]; then
   manage_run_dir="true"
 fi
-if [ -z "${CPA_MANAGER_PLUS_LOG_DIR:-}" ]; then
+if [ -z "${CPAMP_LOG_DIR:-}" ] && [ -z "${CPA_MANAGER_PLUS_LOG_DIR:-}" ]; then
   manage_log_dir="true"
 fi
 
-bin_dir="${CPA_MANAGER_PLUS_BIN_DIR:-"${home_dir}/bin"}"
-runtime_supervisor_bin="${CPA_MANAGER_PLUS_RUNTIME_SUPERVISOR_BIN:-"${bin_dir}/cpa-manager-plus-runtime-supervisor"}"
-manager_bin="${CPA_MANAGER_PLUS_MANAGER_BIN:-"${CPA_MANAGER_PLUS_BIN:-"${bin_dir}/cpa-manager-plus"}"}"
-ingress_bin="${CPA_MANAGER_PLUS_INGRESS_BIN:-"${bin_dir}/cpa-manager-plus-ingress"}"
+bin_dir="${CPAMP_BIN_DIR:-"${home_dir}/bin"}"
+runtime_supervisor_bin="${CPAMP_RUNTIME_SUPERVISOR_BIN:-"${bin_dir}/cpamp-runtime-supervisor"}"
+manager_bin="${CPAMP_MANAGER_BIN:-"${CPAMP_BIN:-"${bin_dir}/cpamp"}"}"
+ingress_bin="${CPAMP_INGRESS_BIN:-"${bin_dir}/cpamp-ingress"}"
 cpa_bin="${CPAMP_CPA_EXECUTABLE:-"${bin_dir}/cli-proxy-api"}"
 
 resolve_launcher_bin() {
   local candidate
   for candidate in \
-    "${CPA_MANAGER_PLUS_LAUNCHER:-}" \
-    "${bin_dir}/cpa-manager-plus-launcher" \
-    "${home_dir}/cpa-manager-plus-launcher" \
-    "${script_dir}/cpa-manager-plus-launcher" \
-    "${script_dir}/bin/cpa-manager-plus-launcher"; do
+    "${CPAMP_LAUNCHER:-}" \
+    "${bin_dir}/cpamp-native-launcher" \
+    "${home_dir}/cpamp-native-launcher" \
+    "${script_dir}/cpamp-native-launcher" \
+    "${script_dir}/bin/cpamp-native-launcher"; do
     if [ -n "${candidate}" ] && [ -f "${candidate}" ] && [ -x "${candidate}" ]; then
       resolve_path "${candidate}"
       return 0
@@ -90,13 +96,13 @@ is_v2_mode() {
     return 1
   fi
   if [ "${CPAMP_NATIVE_MODE:-}" = "v2" ] ||
-    [ -n "${CPA_MANAGER_PLUS_LAUNCHER:-}" ] ||
-    [ -n "${CPA_MANAGER_PLUS_RUNTIME_SUPERVISOR_BIN:-}" ] ||
-    [ -n "${CPA_MANAGER_PLUS_INGRESS_BIN:-}" ] ||
-    [ -n "${CPA_MANAGER_PLUS_MANAGER_BIN:-}" ]; then
+    [ -n "${CPAMP_LAUNCHER:-}" ] ||
+    [ -n "${CPAMP_RUNTIME_SUPERVISOR_BIN:-}" ] ||
+    [ -n "${CPAMP_INGRESS_BIN:-}" ] ||
+    [ -n "${CPAMP_MANAGER_BIN:-}" ]; then
     return 0
   fi
-  if [ -z "${CPA_MANAGER_PLUS_BIN:-}" ] &&
+  if [ -z "${CPAMP_BIN:-}" ] &&
     [ -x "${runtime_supervisor_bin}" ] &&
     [ -x "${manager_bin}" ] &&
     [ -x "${ingress_bin}" ]; then
@@ -126,7 +132,7 @@ Usage: $(basename "$0") <command> [args...]
 Commands:
   install [opts]   Install systemd unit and initialize v2 native directories
   upgrade [opts]   Atomically upgrade an existing v2 native installation
-  start [args...]  Start cpa-manager-plus in the background
+  start [args...]  Start cpamp in the background
   stop             Stop the background process(es)
   restart          Restart the background process(es)
   status           Show process status
@@ -135,13 +141,13 @@ Commands:
 
 install options:
   --unit-dir DIR        systemd unit directory, default: /etc/systemd/system
-  --service-name NAME   Unit name, default: cpa-manager-plus.service
+  --service-name NAME   Unit name, default: cpamp.service
   --home DIR            Installation root, default: ${home_dir}
   --no-systemctl        Write the unit without daemon-reload/enable
 
 upgrade options:
-  --home DIR            Target installation root, default: /opt/cpa-manager-plus
-  --service-name NAME   Unit name, default: cpa-manager-plus.service
+  --home DIR            Target installation root, default: /opt/cpamp
+  --service-name NAME   Unit name, default: cpamp.service
   --unit-dir DIR        systemd unit directory, default: /etc/systemd/system
   --no-systemctl        Skip systemctl stop/daemon-reload/enable/start
   --no-restart          Do not restart the service after upgrading
@@ -151,12 +157,12 @@ default cpamp-cpa) when absent, sets the Docker-equivalent ownership layout,
 and writes a hardened unit. The launcher itself must run as root so the
 Runtime Supervisor can drop only CPA; --user/--group are therefore rejected.
 Environment overrides:
-  CPA_MANAGER_PLUS_HOME      Installation root directory
-  CPA_MANAGER_PLUS_BIN       Binary path
-  CPA_MANAGER_PLUS_RUN_DIR   Runtime directory, default: ./run
-  CPA_MANAGER_PLUS_LOG_DIR   Log directory, default: ./logs
-  CPA_MANAGER_PLUS_PID_FILE  PID file path
-  CPA_MANAGER_PLUS_LOG_FILE  Log file path
+  CPAMP_HOME      Installation root directory
+  CPAMP_BIN       Binary path
+  CPAMP_RUN_DIR   Runtime directory, default: ./run
+  CPAMP_LOG_DIR   Log directory, default: ./logs
+  CPAMP_PID_FILE  PID file path
+  CPAMP_LOG_FILE  Log file path
   CPAMP_CPA_USER             Dedicated CPA account name, default: cpamp-cpa
   CPAMP_RUNTIME_CPA_UID      CPA child UID (must be paired with GID)
   CPAMP_RUNTIME_CPA_GID      CPA child GID
@@ -1074,7 +1080,7 @@ cleanup_v2_children() {
 start_v2_app() {
   local launcher_bin
   if ! launcher_bin="$(resolve_launcher_bin)"; then
-    echo "Launcher is not executable: ${bin_dir}/cpa-manager-plus-launcher" >&2
+    echo "Launcher is not executable: ${bin_dir}/cpamp-native-launcher" >&2
     exit 1
   fi
 
@@ -1111,11 +1117,11 @@ start_v2_app() {
   local pid
   (
     cd "${home_dir}"
-    export CPA_MANAGER_PLUS_HOME="${home_dir}"
-    export CPA_MANAGER_PLUS_RUN_DIR="${run_dir}"
-    export CPA_MANAGER_PLUS_LOG_DIR="${log_dir}"
-    export CPA_MANAGER_PLUS_PID_FILE="${pid_file}"
-    export CPA_MANAGER_PLUS_LOG_FILE="${log_file}"
+    export CPAMP_HOME="${home_dir}"
+    export CPAMP_RUN_DIR="${run_dir}"
+    export CPAMP_LOG_DIR="${log_dir}"
+    export CPAMP_PID_FILE="${pid_file}"
+    export CPAMP_LOG_FILE="${log_file}"
     # Hand the launcher the address this installation resolves, so `start` and
     # `stop` always agree and neither falls back to a hardcoded 8317.
     launcher_cpa_address="${CPAMP_RUNTIME_CPA_ADDR:-}"
@@ -1530,9 +1536,9 @@ resolve_active_instance_drain_sec() {
     return 0
   fi
 
-  if [ ! -L "${home_dir}/cpa-manager-plus.env" ] && [ -f "${home_dir}/cpa-manager-plus.env" ]; then
+  if [ ! -L "${home_dir}/cpamp.env" ] && [ -f "${home_dir}/cpamp.env" ]; then
     _stop_env_drain_raw=""
-    _parse_env_file_kv "${home_dir}/cpa-manager-plus.env" "_capture_stop_env_drain"
+    _parse_env_file_kv "${home_dir}/cpamp.env" "_capture_stop_env_drain"
     if [ -n "${_stop_env_drain_raw}" ]; then
       resolve_drain_timeout_sec "${_stop_env_drain_raw}"
       return 0
@@ -2057,9 +2063,9 @@ apply_install_ownership() {
 }
 
 install_service() {
-  local unit_dir="${CPA_MANAGER_PLUS_SYSTEMD_DIR:-/etc/systemd/system}"
-  local service_name="${CPA_MANAGER_PLUS_SERVICE_NAME:-cpa-manager-plus.service}"
-  local skip_systemctl="${CPA_MANAGER_PLUS_SKIP_SYSTEMCTL:-0}"
+  local unit_dir="${CPAMP_SYSTEMD_DIR:-/etc/systemd/system}"
+  local service_name="${CPAMP_SERVICE_NAME:-cpamp.service}"
+  local skip_systemctl="${CPAMP_SKIP_SYSTEMCTL:-0}"
   local target_home="${home_dir}"
 
   while [ "$#" -gt 0 ]; do
@@ -2103,21 +2109,21 @@ install_service() {
   require_install_home "${target_home}"
   ensure_no_active_upgrade_lock "${target_home}" "install"
 
-  local target_bin_dir="${CPA_MANAGER_PLUS_BIN_DIR:-"${target_home}/bin"}"
-  local target_runtime_bin="${CPA_MANAGER_PLUS_RUNTIME_SUPERVISOR_BIN:-"${target_bin_dir}/cpa-manager-plus-runtime-supervisor"}"
-  local target_manager_bin="${CPA_MANAGER_PLUS_MANAGER_BIN:-"${CPA_MANAGER_PLUS_BIN:-"${target_bin_dir}/cpa-manager-plus"}"}"
-  local target_ingress_bin="${CPA_MANAGER_PLUS_INGRESS_BIN:-"${target_bin_dir}/cpa-manager-plus-ingress"}"
+  local target_bin_dir="${CPAMP_BIN_DIR:-"${target_home}/bin"}"
+  local target_runtime_bin="${CPAMP_RUNTIME_SUPERVISOR_BIN:-"${target_bin_dir}/cpamp-runtime-supervisor"}"
+  local target_manager_bin="${CPAMP_MANAGER_BIN:-"${CPAMP_BIN:-"${target_bin_dir}/cpamp"}"}"
+  local target_ingress_bin="${CPAMP_INGRESS_BIN:-"${target_bin_dir}/cpamp-ingress"}"
   local target_cpa_bin="${CPAMP_CPA_EXECUTABLE:-"${target_bin_dir}/cli-proxy-api"}"
-  local target_launcher_bin="${CPA_MANAGER_PLUS_LAUNCHER:-"${target_bin_dir}/cpa-manager-plus-launcher"}"
+  local target_launcher_bin="${CPAMP_LAUNCHER:-"${target_bin_dir}/cpamp-native-launcher"}"
 
-  if [ -n "${CPA_MANAGER_PLUS_LAUNCHER:-}" ]; then
+  if [ -n "${CPAMP_LAUNCHER:-}" ]; then
     if [ -L "${target_launcher_bin}" ] || [ ! -f "${target_launcher_bin}" ] || [ ! -x "${target_launcher_bin}" ]; then
       echo "Configured launcher is missing, symlinked, or not executable: ${target_launcher_bin}" >&2
       exit 1
     fi
   elif [ ! -x "${target_launcher_bin}" ]; then
     if ! target_launcher_bin="$(resolve_launcher_bin)"; then
-      echo "Missing executable launcher: ${target_bin_dir}/cpa-manager-plus-launcher" >&2
+      echo "Missing executable launcher: ${target_bin_dir}/cpamp-native-launcher" >&2
       exit 1
     fi
   fi
@@ -2157,12 +2163,13 @@ install_service() {
     unit_stop_sec=150
   fi
 
-  local target_data_dir="${USAGE_DATA_DIR:-"${CPA_MANAGER_PLUS_DATA_DIR:-"${target_home}/data"}"}"
-  local target_run_dir="${CPA_MANAGER_PLUS_RUN_DIR:-"${target_home}/run"}"
-  local target_log_dir="${CPA_MANAGER_PLUS_LOG_DIR:-"${target_home}/logs"}"
+  local target_data_dir="${USAGE_DATA_DIR:-"${CPAMP_DATA_DIR:-"${target_home}/data"}"}"
+  local target_run_dir="${CPAMP_RUN_DIR:-"${target_home}/run"}"
+  local target_log_dir="${CPAMP_LOG_DIR:-"${target_home}/logs"}"
   local target_token_file="${CPAMP_RUNTIME_TOKEN_FILE:-"${target_run_dir}/runtime-token"}"
   local target_db_path="${USAGE_DB_PATH:-"${target_data_dir}/usage.sqlite"}"
-  local target_data_key_path="${CPA_MANAGER_DATA_KEY_PATH:-"${target_data_dir}/data.key"}"
+  local explicit_data_key_path="${CPAMP_DATA_KEY_PATH:-"${CPA_MANAGER_DATA_KEY_PATH:-}"}"
+  local target_data_key_path="${explicit_data_key_path:-"${target_data_dir}/data.key"}"
 
   local target_manage_data="${manage_data_dir}"
   local target_manage_run="${manage_run_dir}"
@@ -2309,7 +2316,7 @@ install_service() {
     done <<<"${CPAMP_PRESERVED_ENV_FILES}"
   fi
   if [ -z "${env_file_lines}" ]; then
-    env_file_lines="EnvironmentFile=-${target_home}/cpa-manager-plus.env
+    env_file_lines="EnvironmentFile=-${target_home}/cpamp.env
 "
   fi
 
@@ -2321,21 +2328,25 @@ install_service() {
   {
     cat <<EOF
 [Unit]
-Description=CPA Manager Plus v2 (3-Process Native Service: Runtime Supervisor, Manager, Ingress)
-Documentation=https://github.com/seakee/CPA-Manager-Plus
+Description=CPAMP v2 (3-Process Native Service: Runtime Supervisor, Manager, Ingress)
+Documentation=https://github.com/cpamp-hq/cpamp
 After=network-online.target
 Wants=network-online.target
 
 [Service]
 Type=simple
 WorkingDirectory=${target_home}
-Environment="CPA_MANAGER_PLUS_HOME=${target_home}"
+Environment="CPAMP_HOME=${target_home}"
 Environment="HTTP_ADDR=${public_http_addr}"
 Environment="USAGE_DATA_DIR=${target_data_dir}"
 Environment="USAGE_DB_PATH=${target_db_path}"
-Environment="CPA_MANAGER_DATA_KEY_PATH=${target_data_key_path}"
-Environment="CPA_MANAGER_PLUS_RUN_DIR=${target_run_dir}"
-Environment="CPA_MANAGER_PLUS_LOG_DIR=${target_log_dir}"
+EOF
+    if [ -n "${explicit_data_key_path}" ]; then
+      printf 'Environment="CPAMP_DATA_KEY_PATH=%s"\n' "${explicit_data_key_path}"
+    fi
+    cat <<EOF
+Environment="CPAMP_RUN_DIR=${target_run_dir}"
+Environment="CPAMP_LOG_DIR=${target_log_dir}"
 Environment="CPAMP_RUNTIME_TOKEN_FILE=${target_token_file}"
 Environment="CPAMP_CPA_EXECUTABLE=${target_cpa_bin}"
 Environment="CPAMP_RUNTIME_ADDR=${runtime_addr}"
@@ -2395,7 +2406,7 @@ EOF
     exit 1
   }
 
-  local systemctl_bin="${CPA_MANAGER_PLUS_SYSTEMCTL_BIN:-}"
+  local systemctl_bin="${CPAMP_SYSTEMCTL_BIN:-}"
   if [ -z "${systemctl_bin}" ] && command -v systemctl >/dev/null 2>&1 && [ "$(id -u)" -eq 0 ]; then
     systemctl_bin="systemctl"
   fi
@@ -2904,13 +2915,13 @@ verify_staged_release_dir() {
   fi
 
   for req_rel in \
-    bin/cpa-manager-plus \
-    bin/cpa-manager-plus-ingress \
-    bin/cpa-manager-plus-runtime-supervisor \
+    bin/cpamp \
+    bin/cpamp-ingress \
+    bin/cpamp-runtime-supervisor \
     bin/cli-proxy-api \
-    bin/cpa-manager-plus-launcher \
-    cpa-manager-plus-launcher \
-    cpa-manager-plusctl; do
+    bin/cpamp-native-launcher \
+    cpamp-native-launcher \
+    cpampctl; do
     req_abs="${sdir}/${req_rel}"
     if [ -L "${req_abs}" ] || [ ! -f "${req_abs}" ] || [ ! -x "${req_abs}" ]; then
       echo "Staged release verification failed: ${req_rel} must be a regular non-symlink executable" >&2
@@ -2924,7 +2935,7 @@ verify_staged_release_dir() {
   done
 
   for req_rel in \
-    cpa-manager-plus.service \
+    cpamp.service \
     share/cpamp/provenance.json \
     share/cpamp/runtime/seed-lineage.json; do
     req_abs="${sdir}/${req_rel}"
@@ -2945,11 +2956,11 @@ verify_staged_release_dir() {
 }
 
 upgrade_app() {
-  local unit_dir="${CPA_MANAGER_PLUS_SYSTEMD_DIR:-/etc/systemd/system}"
-  local service_name="${CPA_MANAGER_PLUS_SERVICE_NAME:-cpa-manager-plus.service}"
-  local skip_systemctl="${CPA_MANAGER_PLUS_SKIP_SYSTEMCTL:-0}"
+  local unit_dir="${CPAMP_SYSTEMD_DIR:-/etc/systemd/system}"
+  local service_name="${CPAMP_SERVICE_NAME:-cpamp.service}"
+  local skip_systemctl="${CPAMP_SKIP_SYSTEMCTL:-0}"
   local no_restart="0"
-  local raw_target_home="/opt/cpa-manager-plus"
+  local raw_target_home="/opt/cpamp"
   local target_home
 
   while [ "$#" -gt 0 ]; do
@@ -3054,17 +3065,17 @@ upgrade_app() {
   IFS="${saved_ifs}"
 
   local has_ctl_marker=0 has_v2_manager=0 has_v2_ingress=0 has_v2_supervisor=0
-  if [ -f "${target_home}/cpa-manager-plusctl" ] && [ ! -L "${target_home}/cpa-manager-plusctl" ]; then
+  if [ -f "${target_home}/cpampctl" ] && [ ! -L "${target_home}/cpampctl" ]; then
     has_ctl_marker=1
   fi
   if [ -d "${target_home}/bin" ] && [ ! -L "${target_home}/bin" ]; then
-    if [ -f "${target_home}/bin/cpa-manager-plus" ] && [ ! -L "${target_home}/bin/cpa-manager-plus" ]; then
+    if [ -f "${target_home}/bin/cpamp" ] && [ ! -L "${target_home}/bin/cpamp" ]; then
       has_v2_manager=1
     fi
-    if [ -f "${target_home}/bin/cpa-manager-plus-ingress" ] && [ ! -L "${target_home}/bin/cpa-manager-plus-ingress" ]; then
+    if [ -f "${target_home}/bin/cpamp-ingress" ] && [ ! -L "${target_home}/bin/cpamp-ingress" ]; then
       has_v2_ingress=1
     fi
-    if [ -f "${target_home}/bin/cpa-manager-plus-runtime-supervisor" ] && [ ! -L "${target_home}/bin/cpa-manager-plus-runtime-supervisor" ]; then
+    if [ -f "${target_home}/bin/cpamp-runtime-supervisor" ] && [ ! -L "${target_home}/bin/cpamp-runtime-supervisor" ]; then
       has_v2_supervisor=1
     fi
   fi
@@ -3127,9 +3138,9 @@ upgrade_app() {
   fi
 
   local parsed_HTTP_ADDR="" parsed_CPAMP_INGRESS_ADDR="" parsed_USAGE_DATA_DIR=""
-  local parsed_CPA_MANAGER_PLUS_DATA_DIR="" parsed_USAGE_DB_PATH=""
-  local parsed_CPA_MANAGER_DATA_KEY_PATH="" parsed_CPA_MANAGER_PLUS_RUN_DIR=""
-  local parsed_CPA_MANAGER_PLUS_LOG_DIR="" parsed_CPAMP_RUNTIME_TOKEN_FILE=""
+  local parsed_CPAMP_DATA_DIR="" parsed_USAGE_DB_PATH=""
+  local parsed_CPAMP_DATA_KEY_PATH="" parsed_CPA_MANAGER_DATA_KEY_PATH="" parsed_CPAMP_RUN_DIR=""
+  local parsed_CPAMP_LOG_DIR="" parsed_CPAMP_RUNTIME_TOKEN_FILE=""
   local parsed_CPAMP_CPA_EXECUTABLE="" parsed_CPAMP_RUNTIME_ADDR=""
   local parsed_CPAMP_MANAGER_ADDR="" parsed_CPAMP_INGRESS_CONTROL_ADDR=""
   local parsed_CPAMP_RUNTIME_CPA_ADDR="" parsed_CPAMP_CPA_PORT=""
@@ -3137,7 +3148,7 @@ upgrade_app() {
   local parsed_CPAMP_DRAIN_TIMEOUT="" parsed_CPAMP_RUNTIME_CPA_UID=""
   local parsed_CPAMP_RUNTIME_CPA_GID="" parsed_CPAMP_CPA_USER=""
   local parsed_CPAMP_RUNTIME_DATA_DIR="" parsed_CPAMP_RUNTIME_JOURNAL_PATH=""
-  local parsed_CPA_MANAGER_PLUS_LAUNCHER=""
+  local parsed_CPAMP_LAUNCHER=""
   local preserved_env_files="" preserved_rw_paths=""
   local merged_env_entries=()
   local merged_env_files=()
@@ -3149,11 +3160,12 @@ upgrade_app() {
       HTTP_ADDR) parsed_HTTP_ADDR="$2" ;;
       CPAMP_INGRESS_ADDR) parsed_CPAMP_INGRESS_ADDR="$2" ;;
       USAGE_DATA_DIR) parsed_USAGE_DATA_DIR="$2" ;;
-      CPA_MANAGER_PLUS_DATA_DIR) parsed_CPA_MANAGER_PLUS_DATA_DIR="$2" ;;
+      CPAMP_DATA_DIR) parsed_CPAMP_DATA_DIR="$2" ;;
       USAGE_DB_PATH) parsed_USAGE_DB_PATH="$2" ;;
+      CPAMP_DATA_KEY_PATH) parsed_CPAMP_DATA_KEY_PATH="$2" ;;
       CPA_MANAGER_DATA_KEY_PATH) parsed_CPA_MANAGER_DATA_KEY_PATH="$2" ;;
-      CPA_MANAGER_PLUS_RUN_DIR) parsed_CPA_MANAGER_PLUS_RUN_DIR="$2" ;;
-      CPA_MANAGER_PLUS_LOG_DIR) parsed_CPA_MANAGER_PLUS_LOG_DIR="$2" ;;
+      CPAMP_RUN_DIR) parsed_CPAMP_RUN_DIR="$2" ;;
+      CPAMP_LOG_DIR) parsed_CPAMP_LOG_DIR="$2" ;;
       CPAMP_RUNTIME_TOKEN_FILE) parsed_CPAMP_RUNTIME_TOKEN_FILE="$2" ;;
       CPAMP_CPA_EXECUTABLE) parsed_CPAMP_CPA_EXECUTABLE="$2" ;;
       CPAMP_RUNTIME_ADDR) parsed_CPAMP_RUNTIME_ADDR="$2" ;;
@@ -3465,8 +3477,8 @@ upgrade_app() {
 
   if [ -n "${effective_unit_file}" ]; then
     _parse_systemd_service_file "${effective_unit_file}" 1
-  elif [ -f "${target_home}/cpa-manager-plus.env" ] && [ ! -L "${target_home}/cpa-manager-plus.env" ]; then
-    merged_env_files+=("${target_home}/cpa-manager-plus.env")
+  elif [ -f "${target_home}/cpamp.env" ] && [ ! -L "${target_home}/cpamp.env" ]; then
+    merged_env_files+=("${target_home}/cpamp.env")
   fi
 
   if [ "${#dropin_files[@]}" -gt 0 ]; then
@@ -3566,21 +3578,21 @@ upgrade_app() {
     if [ -d "${exec_dir}" ]; then
       exec_resolved="$(resolve_path "${exec_dir}")/${exec_base}"
     fi
-    if [ "${exec_resolved}" != "${target_home}/bin/cpa-manager-plus-launcher" ] &&
-      [ "${exec_resolved}" != "${target_home}/cpa-manager-plus-launcher" ]; then
+    if [ "${exec_resolved}" != "${target_home}/bin/cpamp-native-launcher" ] &&
+      [ "${exec_resolved}" != "${target_home}/cpamp-native-launcher" ]; then
       echo "Refusing upgrade: systemd unit ExecStart (${unit_exec_start_val}) does not belong to target installation ${target_home}" >&2
       exit 1
     fi
-    if [ "${exec_resolved}" = "${target_home}/cpa-manager-plus-launcher" ]; then
-      parsed_CPA_MANAGER_PLUS_LAUNCHER="${target_home}/cpa-manager-plus-launcher"
+    if [ "${exec_resolved}" = "${target_home}/cpamp-native-launcher" ]; then
+      parsed_CPAMP_LAUNCHER="${target_home}/cpamp-native-launcher"
     fi
   fi
 
   local eff_data_dir eff_run_dir eff_log_dir eff_cpa_bin eff_cpa_uid eff_cpa_addr eff_pid_file
   local eff_runtime_data_dir eff_journal_path eff_cpa_user
-  eff_data_dir="${USAGE_DATA_DIR:-"${CPA_MANAGER_PLUS_DATA_DIR:-"${parsed_USAGE_DATA_DIR:-"${parsed_CPA_MANAGER_PLUS_DATA_DIR:-"${target_home}/data"}"}"}"}"
-  eff_run_dir="${CPA_MANAGER_PLUS_RUN_DIR:-"${parsed_CPA_MANAGER_PLUS_RUN_DIR:-"${target_home}/run"}"}"
-  eff_log_dir="${CPA_MANAGER_PLUS_LOG_DIR:-"${parsed_CPA_MANAGER_PLUS_LOG_DIR:-"${target_home}/logs"}"}"
+  eff_data_dir="${USAGE_DATA_DIR:-"${CPAMP_DATA_DIR:-"${parsed_USAGE_DATA_DIR:-"${parsed_CPAMP_DATA_DIR:-"${target_home}/data"}"}"}"}"
+  eff_run_dir="${CPAMP_RUN_DIR:-"${parsed_CPAMP_RUN_DIR:-"${target_home}/run"}"}"
+  eff_log_dir="${CPAMP_LOG_DIR:-"${parsed_CPAMP_LOG_DIR:-"${target_home}/logs"}"}"
   eff_cpa_bin="${CPAMP_CPA_EXECUTABLE:-"${parsed_CPAMP_CPA_EXECUTABLE:-"${target_home}/bin/cli-proxy-api"}"}"
   eff_cpa_uid="${CPAMP_RUNTIME_CPA_UID:-"${parsed_CPAMP_RUNTIME_CPA_UID:-}"}"
   eff_cpa_user="${CPAMP_CPA_USER:-"${parsed_CPAMP_CPA_USER:-}"}"
@@ -3601,11 +3613,11 @@ upgrade_app() {
   else
     eff_cpa_addr="127.0.0.1:8317"
   fi
-  eff_pid_file="${CPA_MANAGER_PLUS_PID_FILE:-"${eff_run_dir}/${app_name}.pid"}"
+  eff_pid_file="${CPAMP_PID_FILE:-"${eff_run_dir}/${app_name}.pid"}"
 
   run_with_target_unit_env() {
     (
-      export CPA_MANAGER_PLUS_HOME="${target_home}"
+      export CPAMP_HOME="${target_home}"
       if [ -z "${HTTP_ADDR+x}" ] && [ -z "${CPAMP_INGRESS_ADDR+x}" ]; then
         if [ -n "${parsed_HTTP_ADDR}" ]; then
           export HTTP_ADDR="${parsed_HTTP_ADDR}"
@@ -3613,24 +3625,28 @@ upgrade_app() {
           export CPAMP_INGRESS_ADDR="${parsed_CPAMP_INGRESS_ADDR}"
         fi
       fi
-      if [ -z "${USAGE_DATA_DIR+x}" ] && [ -z "${CPA_MANAGER_PLUS_DATA_DIR+x}" ]; then
+      if [ -z "${USAGE_DATA_DIR+x}" ] && [ -z "${CPAMP_DATA_DIR+x}" ]; then
         if [ -n "${parsed_USAGE_DATA_DIR}" ]; then
           export USAGE_DATA_DIR="${parsed_USAGE_DATA_DIR}"
-        elif [ -n "${parsed_CPA_MANAGER_PLUS_DATA_DIR}" ]; then
-          export CPA_MANAGER_PLUS_DATA_DIR="${parsed_CPA_MANAGER_PLUS_DATA_DIR}"
+        elif [ -n "${parsed_CPAMP_DATA_DIR}" ]; then
+          export CPAMP_DATA_DIR="${parsed_CPAMP_DATA_DIR}"
         fi
       fi
       if [ -z "${USAGE_DB_PATH+x}" ] && [ -n "${parsed_USAGE_DB_PATH}" ]; then
         export USAGE_DB_PATH="${parsed_USAGE_DB_PATH}"
       fi
-      if [ -z "${CPA_MANAGER_DATA_KEY_PATH+x}" ] && [ -n "${parsed_CPA_MANAGER_DATA_KEY_PATH}" ]; then
-        export CPA_MANAGER_DATA_KEY_PATH="${parsed_CPA_MANAGER_DATA_KEY_PATH}"
+      if [ -z "${CPAMP_DATA_KEY_PATH+x}" ] && [ -z "${CPA_MANAGER_DATA_KEY_PATH+x}" ]; then
+        if [ -n "${parsed_CPAMP_DATA_KEY_PATH}" ]; then
+          export CPAMP_DATA_KEY_PATH="${parsed_CPAMP_DATA_KEY_PATH}"
+        elif [ -n "${parsed_CPA_MANAGER_DATA_KEY_PATH}" ]; then
+          export CPAMP_DATA_KEY_PATH="${parsed_CPA_MANAGER_DATA_KEY_PATH}"
+        fi
       fi
-      if [ -z "${CPA_MANAGER_PLUS_RUN_DIR+x}" ] && [ -n "${parsed_CPA_MANAGER_PLUS_RUN_DIR}" ]; then
-        export CPA_MANAGER_PLUS_RUN_DIR="${parsed_CPA_MANAGER_PLUS_RUN_DIR}"
+      if [ -z "${CPAMP_RUN_DIR+x}" ] && [ -n "${parsed_CPAMP_RUN_DIR}" ]; then
+        export CPAMP_RUN_DIR="${parsed_CPAMP_RUN_DIR}"
       fi
-      if [ -z "${CPA_MANAGER_PLUS_LOG_DIR+x}" ] && [ -n "${parsed_CPA_MANAGER_PLUS_LOG_DIR}" ]; then
-        export CPA_MANAGER_PLUS_LOG_DIR="${parsed_CPA_MANAGER_PLUS_LOG_DIR}"
+      if [ -z "${CPAMP_LOG_DIR+x}" ] && [ -n "${parsed_CPAMP_LOG_DIR}" ]; then
+        export CPAMP_LOG_DIR="${parsed_CPAMP_LOG_DIR}"
       fi
       if [ -z "${CPAMP_RUNTIME_TOKEN_FILE+x}" ] && [ -n "${parsed_CPAMP_RUNTIME_TOKEN_FILE}" ]; then
         export CPAMP_RUNTIME_TOKEN_FILE="${parsed_CPAMP_RUNTIME_TOKEN_FILE}"
@@ -3676,8 +3692,8 @@ upgrade_app() {
       if [ -z "${CPAMP_RUNTIME_JOURNAL_PATH+x}" ] && [ -n "${parsed_CPAMP_RUNTIME_JOURNAL_PATH}" ]; then
         export CPAMP_RUNTIME_JOURNAL_PATH="${parsed_CPAMP_RUNTIME_JOURNAL_PATH}"
       fi
-      if [ -z "${CPA_MANAGER_PLUS_LAUNCHER+x}" ] && [ -n "${parsed_CPA_MANAGER_PLUS_LAUNCHER}" ]; then
-        export CPA_MANAGER_PLUS_LAUNCHER="${parsed_CPA_MANAGER_PLUS_LAUNCHER}"
+      if [ -z "${CPAMP_LAUNCHER+x}" ] && [ -n "${parsed_CPAMP_LAUNCHER}" ]; then
+        export CPAMP_LAUNCHER="${parsed_CPAMP_LAUNCHER}"
       fi
       exec "$@"
     )
@@ -3729,14 +3745,14 @@ upgrade_app() {
 
   local req_file req_path
   for req_file in \
-    bin/cpa-manager-plus \
-    bin/cpa-manager-plus-ingress \
-    bin/cpa-manager-plus-runtime-supervisor \
+    bin/cpamp \
+    bin/cpamp-ingress \
+    bin/cpamp-runtime-supervisor \
     bin/cli-proxy-api \
-    bin/cpa-manager-plus-launcher \
-    cpa-manager-plus-launcher \
-    cpa-manager-plusctl \
-    cpa-manager-plus.service \
+    bin/cpamp-native-launcher \
+    cpamp-native-launcher \
+    cpampctl \
+    cpamp.service \
     share/cpamp/provenance.json \
     share/cpamp/runtime/seed-lineage.json; do
     req_path="${source_dir}/${req_file}"
@@ -3761,9 +3777,9 @@ upgrade_app() {
     share
     licenses
     docs
-    cpa-manager-plus-launcher
-    cpa-manager-plusctl
-    cpa-manager-plus.service
+    cpamp-native-launcher
+    cpampctl
+    cpamp.service
     README.md
     README_CN.md
     LICENSE
@@ -3786,14 +3802,14 @@ upgrade_app() {
   find "${stage_dir}" -type d -exec chmod 0755 {} +
   find "${stage_dir}" -type f -exec chmod 0644 {} +
   find "${stage_dir}/bin" -type f -exec chmod 0755 {} +
-  chmod 0755 "${stage_dir}/cpa-manager-plus-launcher" "${stage_dir}/cpa-manager-plusctl"
+  chmod 0755 "${stage_dir}/cpamp-native-launcher" "${stage_dir}/cpampctl"
   if [ "$(id -u)" -eq 0 ]; then
     chown -R -h 0:0 "${stage_dir}"
   fi
 
   verify_staged_release_dir "${stage_dir}"
 
-  local systemctl_bin="${CPA_MANAGER_PLUS_SYSTEMCTL_BIN:-}"
+  local systemctl_bin="${CPAMP_SYSTEMCTL_BIN:-}"
   if [ -z "${systemctl_bin}" ] && command -v systemctl >/dev/null 2>&1 && [ "$(id -u)" -eq 0 ]; then
     systemctl_bin="systemctl"
   fi
@@ -3838,9 +3854,9 @@ upgrade_app() {
     if [ "${was_systemd_active}" -eq 0 ]; then
       was_ctl_active=1
     fi
-    local stop_ctl_bin="${target_home}/cpa-manager-plusctl"
+    local stop_ctl_bin="${target_home}/cpampctl"
     if [ ! -x "${stop_ctl_bin}" ] || [ -L "${stop_ctl_bin}" ]; then
-      stop_ctl_bin="${source_dir}/cpa-manager-plusctl"
+      stop_ctl_bin="${source_dir}/cpampctl"
     fi
     CPAMP_UPGRADE_LOCK_TOKEN="${_cpamp_upgrade_lock_token}" run_with_target_unit_env "${stop_ctl_bin}" stop
   fi
@@ -4018,8 +4034,8 @@ upgrade_app() {
         set -e
       elif [ "${was_ctl_active}" -eq 1 ]; then
         set +e
-        if ! CPAMP_UPGRADE_LOCK_TOKEN="${_cpamp_upgrade_lock_token}" run_with_target_unit_env "${target_home}/cpa-manager-plusctl" start ||
-          ! run_with_target_unit_env "${target_home}/cpa-manager-plusctl" status >/dev/null 2>&1; then
+        if ! CPAMP_UPGRADE_LOCK_TOKEN="${_cpamp_upgrade_lock_token}" run_with_target_unit_env "${target_home}/cpampctl" start ||
+          ! run_with_target_unit_env "${target_home}/cpampctl" status >/dev/null 2>&1; then
           restore_restart_failed=1
         fi
         set -e
@@ -4107,7 +4123,7 @@ EOF
   if ! CPAMP_UPGRADE_LOCK_TOKEN="${_cpamp_upgrade_lock_token}" \
     CPAMP_PRESERVED_ENV_FILES="${preserved_env_files%$'\n'}" \
     CPAMP_PRESERVED_RW_PATHS="${preserved_rw_paths%$'\n'}" \
-    run_with_target_unit_env "${target_home}/cpa-manager-plusctl" "${install_args[@]}"; then
+    run_with_target_unit_env "${target_home}/cpampctl" "${install_args[@]}"; then
     rollback_and_fail "Upgrade failed while refreshing service configuration; rolling back"
   fi
   _cpamp_swap_incomplete=0
@@ -4138,27 +4154,27 @@ EOF
       if [ "${start_rc}" -ne 0 ]; then
         start_ok=0
         "${systemctl_bin}" stop "${service_name}" >/dev/null 2>&1 || true
-        local partial_stop_ctl="${target_home}/cpa-manager-plusctl"
+        local partial_stop_ctl="${target_home}/cpampctl"
         if [ ! -x "${partial_stop_ctl}" ] || [ -L "${partial_stop_ctl}" ]; then
-          partial_stop_ctl="${source_dir}/cpa-manager-plusctl"
+          partial_stop_ctl="${source_dir}/cpampctl"
         fi
         run_with_target_unit_env "${partial_stop_ctl}" stop >/dev/null 2>&1 || true
       fi
     elif [ "${start_mode}" = "ctl" ]; then
       set +e
       CPAMP_UPGRADE_LOCK_TOKEN="${_cpamp_upgrade_lock_token}" \
-        run_with_target_unit_env "${target_home}/cpa-manager-plusctl" start
+        run_with_target_unit_env "${target_home}/cpampctl" start
       start_rc=$?
       if [ "${start_rc}" -eq 0 ]; then
-        run_with_target_unit_env "${target_home}/cpa-manager-plusctl" status >/dev/null 2>&1
+        run_with_target_unit_env "${target_home}/cpampctl" status >/dev/null 2>&1
         start_rc=$?
       fi
       set -e
       if [ "${start_rc}" -ne 0 ]; then
         start_ok=0
-        local partial_stop_ctl="${target_home}/cpa-manager-plusctl"
+        local partial_stop_ctl="${target_home}/cpampctl"
         if [ ! -x "${partial_stop_ctl}" ] || [ -L "${partial_stop_ctl}" ]; then
-          partial_stop_ctl="${source_dir}/cpa-manager-plusctl"
+          partial_stop_ctl="${source_dir}/cpampctl"
         fi
         run_with_target_unit_env "${partial_stop_ctl}" stop >/dev/null 2>&1 || true
       fi

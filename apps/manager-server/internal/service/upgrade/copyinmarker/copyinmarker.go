@@ -126,14 +126,14 @@ func RequirePublishedDatabase(databasePath string) error {
 // Validate rejects a marker that cannot establish provenance for a copy-in.
 func (m Marker) Validate() error {
 	if m.Version != Version {
-		return fmt.Errorf("copy-in marker version %d is not supported; preserve the data root and verified bundle and recover into an empty v2 root with `cpa-manager-plus upgrade run`", m.Version)
+		return fmt.Errorf("copy-in marker version %d is not supported; preserve the data root and verified bundle and recover into an empty v2 root with `cpamp upgrade run`", m.Version)
 	}
 	switch m.Phase {
 	case PhaseMaterializing, PhaseCommitting:
 	case "":
 		return errors.New("copy-in marker must name its phase")
 	default:
-		return fmt.Errorf("copy-in marker phase %q is not supported; preserve the data root and verified bundle and recover into an empty v2 root with `cpa-manager-plus upgrade run`", m.Phase)
+		return fmt.Errorf("copy-in marker phase %q is not supported; preserve the data root and verified bundle and recover into an empty v2 root with `cpamp upgrade run`", m.Phase)
 	}
 	if !filepath.IsAbs(m.TargetDatabase) {
 		return errors.New("copy-in marker must name an absolute target database")
@@ -247,7 +247,7 @@ func Read(targetRoot string) (Marker, bool, error) {
 		return Marker{}, false, fmt.Errorf("decode the copy-in marker version: %w", err)
 	}
 	if header.Version != Version {
-		return Marker{}, false, fmt.Errorf("copy-in marker version %d is not supported; preserve the data root and verified bundle and recover into an empty v2 root with `cpa-manager-plus upgrade run`", header.Version)
+		return Marker{}, false, fmt.Errorf("copy-in marker version %d is not supported; preserve the data root and verified bundle and recover into an empty v2 root with `cpamp upgrade run`", header.Version)
 	}
 	decoder := json.NewDecoder(bytes.NewReader(data))
 	decoder.DisallowUnknownFields()

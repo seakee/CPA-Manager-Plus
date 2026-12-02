@@ -1,10 +1,10 @@
-# CPA Manager Plus v2.0.0-beta.1
+# CPAMP v2.0.0-beta.1
 
 <!-- cpamp-update
 {
   "summary": {
-    "zh": "CPA Manager Plus v2.0.0-beta.1 预发布版：单镜像双变体（slim/full）Docker、linux/amd64 Native 与 management.html Lite 面板。",
-    "en": "CPA Manager Plus v2.0.0-beta.1 prerelease: single-image dual-variant (slim/full) Docker, linux/amd64 Native, and management.html Lite panel."
+    "zh": "CPAMP v2.0.0-beta.1 预发布版：单镜像双变体（slim/full）Docker、linux/amd64 Native 与 management.html Lite 面板。",
+    "en": "CPAMP v2.0.0-beta.1 prerelease: single-image dual-variant (slim/full) Docker, linux/amd64 Native, and management.html Lite panel."
   },
   "update": {
     "breaking": false,

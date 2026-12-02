@@ -80,7 +80,7 @@ def make_oci(destination, role, license_bytes, *,
     files = {
         "/usr/local/share/licenses/cpamp/LICENSE": license_bytes,
         "/usr/local/bin/cpamp-launcher": ROLE_BINARIES["launcher"],
-        "/usr/local/bin/cpa-manager-plus": (
+        "/usr/local/bin/cpamp": (
             sample_elf() if invalid_elf else
             ROLE_BINARIES["ingress"] if wrong_module else
             ROLE_BINARIES["manager_wrong_stamp"] if wrong_source_stamp else
@@ -692,7 +692,7 @@ class EmbeddedCandidateContracts(unittest.TestCase):
                 image = verified["images"][role]
                 self.assertEqual(image["tag"], tag)
                 digest = receipt_for_node["images"][role]["platformManifestDigest"]
-                self.assertEqual(image["image_ref"], f"seakee/cpa-manager-plus:{tag}@{digest}")
+                self.assertEqual(image["image_ref"], f"seakee/cpamp:{tag}@{digest}")
             self.assertIn(verified["images"]["full"]["image_ref"], compose_path.read_text(encoding="utf-8"))
 
             # Node's documented archive/topology checks do not certify Go metadata.
@@ -816,7 +816,7 @@ class EmbeddedCandidateContracts(unittest.TestCase):
                     synced["compose"]["size"] = len(raw_bytes)
                     pairing_path.write_text(json.dumps(synced), encoding="utf-8")
 
-                # Negative 5: extra port on cpa-manager-plus (normal and deeper-indented YAML)
+                # Negative 5: extra port on cpamp (normal and deeper-indented YAML)
                 for port_block in (
                     "    ports:\n      - '${CPAMP_PUBLIC_PORT:-18317}:18317'\n      - '18318:18317'",
                     "    ports:\n        - '${CPAMP_PUBLIC_PORT:-18317}:18317'\n        - '18318:18317'",
@@ -827,7 +827,7 @@ class EmbeddedCandidateContracts(unittest.TestCase):
                         )
                     )
                     with self.assertRaisesRegex(
-                        ValueError, "expected only cpa-manager-plus 18317:18317"
+                        ValueError, "expected only cpamp 18317:18317"
                     ):
                         subject.verify_rendered_pairing(
                             receipt_for_node, compose_path, pairing_path, test_archives)
@@ -835,29 +835,29 @@ class EmbeddedCandidateContracts(unittest.TestCase):
                 # Negative 6: privileged: true / "true", network_mode: host, read-only /data, cross-role mount
                 write_resynced_compose(
                     original_compose.replace(
-                        "  cpa-manager-plus:\n", "  cpa-manager-plus:\n    privileged: true\n"
+                        "  cpamp:\n", "  cpamp:\n    privileged: true\n"
                     )
                 )
-                with self.assertRaisesRegex(ValueError, "cpa-manager-plus must not run privileged"):
+                with self.assertRaisesRegex(ValueError, "cpamp must not run privileged"):
                     subject.verify_rendered_pairing(
                         receipt_for_node, compose_path, pairing_path, test_archives)
 
                 write_resynced_compose(
                     original_compose.replace(
-                        "  cpa-manager-plus:\n", '  cpa-manager-plus:\n    privileged: "true"\n'
+                        "  cpamp:\n", '  cpamp:\n    privileged: "true"\n'
                     )
                 )
-                with self.assertRaisesRegex(ValueError, "cpa-manager-plus.privileged must be a boolean"):
+                with self.assertRaisesRegex(ValueError, "cpamp.privileged must be a boolean"):
                     subject.verify_rendered_pairing(
                         receipt_for_node, compose_path, pairing_path, test_archives)
 
                 write_resynced_compose(
                     original_compose.replace(
-                        "  cpa-manager-plus:\n", "  cpa-manager-plus:\n    network_mode: host\n"
+                        "  cpamp:\n", "  cpamp:\n    network_mode: host\n"
                     )
                 )
                 with self.assertRaisesRegex(
-                    ValueError, "cpa-manager-plus must not use host networking"
+                    ValueError, "cpamp must not use host networking"
                 ):
                     subject.verify_rendered_pairing(
                         receipt_for_node, compose_path, pairing_path, test_archives)
@@ -868,7 +868,7 @@ class EmbeddedCandidateContracts(unittest.TestCase):
                     )
                 )
                 with self.assertRaisesRegex(
-                    ValueError, "cpa-manager-plus /data volume must be writable"
+                    ValueError, "cpamp /data volume must be writable"
                 ):
                     subject.verify_rendered_pairing(
                         receipt_for_node, compose_path, pairing_path, test_archives)
@@ -880,7 +880,7 @@ class EmbeddedCandidateContracts(unittest.TestCase):
                     )
                 )
                 with self.assertRaisesRegex(
-                    ValueError, "strict volume whitelist violation on cpa-manager-plus"
+                    ValueError, "strict volume whitelist violation on cpamp"
                 ):
                     subject.verify_rendered_pairing(
                         receipt_for_node, compose_path, pairing_path, test_archives)
@@ -1047,7 +1047,7 @@ for idx, role in enumerate(("slim", "full"), start=1):
     seed_bytes = b"seed"
     layer_entries = {{
         "usr/local/bin/cpamp-launcher": b"mock-bin-launcher",
-        "usr/local/bin/cpa-manager-plus": b"mock-bin-manager",
+        "usr/local/bin/cpamp": b"mock-bin-manager",
         "usr/local/bin/cpamp-ingress": b"mock-bin-ingress",
         "usr/local/bin/cpamp-runtime-supervisor": b"mock-bin-runtime-supervisor",
         "usr/local/share/cpamp/provenance.json": prov_bytes,
@@ -1058,7 +1058,7 @@ for idx, role in enumerate(("slim", "full"), start=1):
     }}
     packaged = {{
         "/usr/local/bin/cpamp-launcher": s256(b"mock-bin-launcher"),
-        "/usr/local/bin/cpa-manager-plus": s256(b"mock-bin-manager"),
+        "/usr/local/bin/cpamp": s256(b"mock-bin-manager"),
         "/usr/local/bin/cpamp-ingress": s256(b"mock-bin-ingress"),
         "/usr/local/bin/cpamp-runtime-supervisor": s256(b"mock-bin-runtime-supervisor"),
         "/usr/local/share/cpamp/provenance.json": s256(prov_bytes),

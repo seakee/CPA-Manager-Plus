@@ -75,35 +75,35 @@ func fixture(tag string) ReleaseInfo {
 	info.Distribution.Docker.Images = []DockerImage{
 		{
 			Role:      "slim",
-			Name:      "seakee/cpa-manager-plus",
+			Name:      "seakee/cpamp",
 			Tag:       versionTag,
 			Digest:    slimDigest,
 			Platforms: []string{"linux/amd64"},
 		},
 		{
 			Role:      "full",
-			Name:      "seakee/cpa-manager-plus",
+			Name:      "seakee/cpamp",
 			Tag:       versionTag + "-full",
 			Digest:    fullDigest,
 			Platforms: []string{"linux/amd64"},
 		},
 		{
 			Role:      "slim",
-			Name:      "ghcr.io/seakee/cpa-manager-plus",
+			Name:      "ghcr.io/cpamp-hq/cpamp",
 			Tag:       versionTag,
 			Digest:    slimDigest,
 			Platforms: []string{"linux/amd64"},
 		},
 		{
 			Role:      "full",
-			Name:      "ghcr.io/seakee/cpa-manager-plus",
+			Name:      "ghcr.io/cpamp-hq/cpamp",
 			Tag:       versionTag + "-full",
 			Digest:    fullDigest,
 			Platforms: []string{"linux/amd64"},
 		},
 	}
 	info.Distribution.Native.Assets = []string{
-		"cpa-manager-plus-native-v2_" + tag + "_linux_amd64.tar.gz",
+		"cpamp-native-v2_" + tag + "_linux_amd64.tar.gz",
 	}
 	composeSHA := "sha256:" + strings.Repeat("3", 64)
 	info.Distribution.Compose = &ComposeDistribution{
@@ -704,10 +704,11 @@ func TestReleasePolicyAndLinksFailClosed(t *testing.T) {
 		"https://cpamp-docs.seakee.dev/next/operations/update.html?q=1",
 		"https://cpamp-docs.seakee.dev/next/operations/update.html#section",
 		"https://user:pass@cpamp-docs.seakee.dev/next/operations/update.html",
-		"https://@github.com/seakee/CPA-Manager-Plus/releases",
-		"http://github.com/seakee/CPA-Manager-Plus/releases",
+		"https://@github.com/cpamp-hq/cpamp/releases",
+		"http://github.com/cpamp-hq/cpamp/releases",
 		"http://cpamp-docs.seakee.dev/next/operations/update.html",
-		"https://github.com.example/seakee/CPA-Manager-Plus/releases",
+		"https://github.com.example/cpamp-hq/cpamp/releases",
+		"https://github.com/seakee/CPA-Manager-Plus/releases/tag/v2.0.0",
 		"https://cpamp-docs.seakee.dev.evil/next/operations/update.html",
 		"https://cpamp-docs.seakee.dev/",
 	} {
@@ -738,9 +739,24 @@ func TestReleasePolicyAndLinksFailClosed(t *testing.T) {
 }
 
 func TestSchema2IndexAndReleaseValidation(t *testing.T) {
-	if IndexURL != "https://raw.githubusercontent.com/seakee/CPA-Manager-Plus/update-channel/update-index-v2.json" {
+	if IndexURL != "https://raw.githubusercontent.com/cpamp-hq/cpamp/update-channel/update-index-v2.json" {
 		t.Fatalf("unexpected default IndexURL: %q", IndexURL)
 	}
+	t.Run("resolveIndexURL_env_precedence", func(t *testing.T) {
+		t.Setenv("CPAMP_UPDATE_INDEX_URL", "")
+		t.Setenv("CPA_MANAGER_UPDATE_INDEX_URL", "")
+		if got := resolveIndexURL(); got != IndexURL {
+			t.Fatalf("default resolveIndexURL() = %q, want %q", got, IndexURL)
+		}
+		t.Setenv("CPA_MANAGER_UPDATE_INDEX_URL", "https://example.invalid/legacy-index.json")
+		if got := resolveIndexURL(); got != "https://example.invalid/legacy-index.json" {
+			t.Fatalf("legacy fallback resolveIndexURL() = %q", got)
+		}
+		t.Setenv("CPAMP_UPDATE_INDEX_URL", "https://example.invalid/cpamp-index.json")
+		if got := resolveIndexURL(); got != "https://example.invalid/cpamp-index.json" {
+			t.Fatalf("primary precedence resolveIndexURL() = %q", got)
+		}
+	})
 
 	clock := time.Date(2026, 11, 25, 0, 0, 0, 0, time.UTC)
 
@@ -859,9 +875,9 @@ func TestSchema2IndexAndReleaseValidation(t *testing.T) {
 	t.Run("accepts_multiple_v2_native_assets", func(t *testing.T) {
 		info := fixture("v2.0.0-beta.1")
 		info.Distribution.Native.Assets = []string{
-			"cpa-manager-plus-native-v2_v2.0.0-beta.1_linux_amd64.tar.gz",
-			"cpa-manager-plus-native-v2_v2.0.0-beta.1_linux_arm64.tar.gz",
-			"cpa-manager-plus-native-v2_v2.0.0-beta.1_windows_amd64.zip",
+			"cpamp-native-v2_v2.0.0-beta.1_linux_amd64.tar.gz",
+			"cpamp-native-v2_v2.0.0-beta.1_linux_arm64.tar.gz",
+			"cpamp-native-v2_v2.0.0-beta.1_windows_amd64.zip",
 		}
 		if err := info.Validate("v2.0.0-beta.1"); err != nil {
 			t.Fatalf("rejected multi-platform v2 native assets: %v", err)

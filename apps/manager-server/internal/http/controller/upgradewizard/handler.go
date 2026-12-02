@@ -1978,7 +1978,7 @@ func readCopyInMarker(databasePath string) (copyinmarker.Marker, bool, error) {
 		return copyinmarker.Marker{}, false, nil
 	}
 	if !copyinmarker.SameTarget(marker.TargetDatabase, databasePath) {
-		return copyinmarker.Marker{}, false, errors.New("the copy-in marker names a different database; preserve the target and marker and recover with `cpa-manager-plus upgrade run` before reading this store")
+		return copyinmarker.Marker{}, false, errors.New("the copy-in marker names a different database; preserve the target and marker and recover with `cpamp upgrade run` before reading this store")
 	}
 	return marker, true, nil
 }

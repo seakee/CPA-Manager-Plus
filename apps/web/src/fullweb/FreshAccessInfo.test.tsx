@@ -424,7 +424,7 @@ describe('FreshAccessInfo', () => {
     });
 
     expect(JSON.stringify(renderer.toJSON())).toContain(
-      'docker exec -u 10002:10002 <container> cpa-manager-plus access show'
+      'docker exec -u 10002:10002 <container> cpamp access show'
     );
     await act(async () => {
       await byID('access-info-copy-access').props.onClick();

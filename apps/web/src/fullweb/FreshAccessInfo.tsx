@@ -817,7 +817,7 @@ export function AccessInfoSummary({
     effective.mode === 'connect_external' && effective.externalBaseUrl
       ? effective.externalBaseUrl
       : '';
-  const recoveryCommand = 'docker exec -u 10002:10002 <container> cpa-manager-plus access show';
+  const recoveryCommand = 'docker exec -u 10002:10002 <container> cpamp access show';
   const recoveryText = completionRecovery && effective.ready && managementUrl
     ? [
         `${a('consoleUrlLabel', language)}: ${managementUrl}`,

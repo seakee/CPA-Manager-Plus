@@ -3,7 +3,7 @@
 This document defines the release note conventions used by the repo-local
 `/release` workflow and `.github/workflows/release.yml`.
 
-The `/release` workflow is CPA Manager Plus specific. It is suitable as a
+The `/release` workflow is CPAMP specific. It is suitable as a
 repo-local Claude command or repo-local Codex skill, but it should not be
 installed as a global cross-project skill.
 
@@ -140,6 +140,8 @@ Field requirements:
 - `update.upgrade_guide_url`: Valid HTTPS URL pointing to the upgrade guide within `https://github.com/seakee/CPA-Manager-Plus/`.
 - `compatibility.minimum_cpa_version`: Valid SemVer tag string, or `null` if there is no minimum CPA version requirement.
 
+The URL and artifact namespaces above describe the retained 1.x schema-1 contract. For v2, use guides under `https://github.com/cpamp-hq/cpamp/` and publish distribution metadata only for `seakee/cpamp` and `ghcr.io/cpamp-hq/cpamp`.
+
 ## Community Release Post
 
 Each new release must include a reviewed Telegram post:
@@ -164,7 +166,7 @@ Write the post for users and community members rather than code reviewers:
 - use `## <M> 月 <D> 日 v<version>` as the Markdown heading, with `更新内容`,
   `注意事项`, `发布截图`, and `致谢` sections as applicable; end the Markdown
   summary and release closeout with the separate title
-  `CPA-Manager-Plus [<M>月<D>日：<primary benefit>，<supporting benefit>]`;
+  `cpamp [<M>月<D>日：<primary benefit>，<supporting benefit>]`;
 - make the standalone title reflect the release's main user value, without
   implementation trivia; it is not part of the date/version heading;
 - list every release-relevant, user-visible semantic change in `更新内容`; do
@@ -205,7 +207,7 @@ Markdown community-summary template:
 
 - [@contributor](https://github.com/contributor) - <贡献带来的用户价值>
 
-CPA-Manager-Plus [<M>月<D>日：<primary benefit>，<supporting benefit>]
+cpamp [<M>月<D>日：<primary benefit>，<supporting benefit>]
 ```
 
 Omit optional sections that have no content. The Telegram HTML mirrors only
@@ -313,7 +315,7 @@ the actual candidate binary/module and provenance evidence.
 
 The final exact six-file bundle contains:
 
-- `cpa-manager-plus-native-v2_v2.0.0-beta.1_linux_amd64.tar.gz`;
+- `cpamp-native-v2_v2.0.0-beta.1_linux_amd64.tar.gz`;
 - `management.html`;
 - `docker-compose.v2-embedded.yml`;
 - `embedded-release-pairing.json`;
@@ -330,14 +332,12 @@ node bin/release/publish-update-index.mjs --dry-run --allow-v2-beta-dry-run \
   --candidate dist/release/release-info.json --candidate-assets-dir dist/release
 ```
 
-This rehearses against the existing verified 1.x index using read-only GitHub
-requests and existing 1.x registry inspections; it never publishes aliases.
-Only `channels.beta` may change, with `schema_version: 2`; stable and rc must
-remain byte-equivalent. The top-level index stays schema-version 1.
-The actual remote contract is branch `update-channel`, file `update-index.json`;
-`versions.json` is the uploaded rehearsal result, not a new remote contract.
-A plain 1.x index run refuses an existing schema-2 or `v2.*` beta target before
-any remote mutation, rather than replacing it with a 1.x recommendation.
+The rehearsal requires the existing 1.x index and validates the v2 candidate
+without publishing aliases. It renders a separate schema-version-2 index for
+`update-index-v2.json` on the `update-channel` branch. The 1.x
+`update-index.json` (schema 1) and its channel pointers are not rewritten by a
+v2 run. `versions.json` is the uploaded rehearsal result, not another remote
+index.
 
 Actions artifacts retain the OCI evidence, six-file bundle, asset verification
 report and generated `versions.json` for review. Candidate outputs are rehearsal
@@ -415,11 +415,11 @@ GitHub blob URLs under `docs/release-notes/` because GitHub Releases render the
 curated note body outside that directory.
 
 ```markdown
-# CPA Manager Plus <version>
+# CPAMP <version>
 
 > <n> commits · <files> files changed · +<added> / -<deleted>
 
-> [English ->](https://github.com/seakee/CPA-Manager-Plus/blob/<version>/docs/release-notes/<version>-en.md)
+> [English ->](https://github.com/cpamp-hq/cpamp/blob/<version>/docs/release-notes/<version>-en.md)
 
 ## Overview
 
@@ -449,7 +449,7 @@ curated note body outside that directory.
 
 ---
 
-**Full Changelog**: https://github.com/seakee/CPA-Manager-Plus/compare/<previous tag>...<version>
+**Full Changelog**: https://github.com/cpamp-hq/cpamp/compare/<previous tag>...<version>
 ```
 
 ## Commit Type Groups

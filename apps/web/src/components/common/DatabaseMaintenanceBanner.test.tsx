@@ -53,16 +53,16 @@ describe('DatabaseMaintenanceBanner', () => {
     expect(markup).toContain('database_maintenance.offline_job_count');
     expect(markup).toContain('database_maintenance.summary_both');
     expect(markup).toContain('database_maintenance.data_safe');
-    expect(markup).toContain('docker compose stop cpa-manager-plus');
+    expect(markup).toContain('docker compose stop cpamp');
     expect(markup).toContain('cleanup-derived --db-path /data/usage.sqlite');
-    expect(markup).toContain('cpa-manager-plus cleanup-derived');
+    expect(markup).toContain('cpamp cleanup-derived');
     expect(markup).not.toContain('idx_usage_');
   });
 
   it('does not render when maintenance is clean or unavailable', () => {
     expect(renderToStaticMarkup(<DatabaseMaintenanceBanner />)).toBe('');
 
-    mocks.status = { service: 'cpa-manager-plus' };
+    mocks.status = { service: 'cpamp' };
     expect(renderToStaticMarkup(<DatabaseMaintenanceBanner />)).toBe('');
 
     mocks.status = {

@@ -61,12 +61,12 @@ def main():
     meta = inspect(runtime_image)
     assert meta["Os"] == "linux" and meta["Architecture"] in PINS
     arch, pin = meta["Architecture"], PINS[meta["Architecture"]]
-    images = {"cpa-manager-plus": meta["Id"]}
+    images = {"cpamp": meta["Id"]}
     probe_image = inspect("python:3.13-alpine")["Id"]
     result.update(architecture=arch, imageIds=images, repoDigests=meta["RepoDigests"])
     override = out / "compose.override.json"
     override.write_text(json.dumps({"services": {
-        "cpa-manager-plus": {
+        "cpamp": {
             "image": meta["Id"],
             "platform": "linux/" + arch,
             "environment": {"CPAMP_RUNTIME_TOKEN": token},
@@ -115,15 +115,15 @@ def main():
                              ("/v1/responses", "POST"), ("/v1/messages", "POST"),
                              ("/v1beta/models", "GET")]:
             for key in (None, "incorrect-client-key"):
-                v = http("http://cpa-manager-plus:18317"+path, key,
+                v = http("http://cpamp:18317"+path, key,
                          {"model": "no-provider", "messages": []} if method == "POST" else None, method)
                 body_bytes = v["body"].encode()
                 assert v["code"] == 503 and v["body"].strip() == "gateway pending configuration", (
                     method, path, v["code"], len(body_bytes), hashlib.sha256(body_bytes).hexdigest()
                 )
         for key in (None, "incorrect-client-key"):
-            assert http("http://cpa-manager-plus:8317/v1/models", key)["code"] == 0
-            assert http("http://cpa-manager-plus:9081/v1/runtime/status", key)["code"] == 0
+            assert http("http://cpamp:8317/v1/models", key)["code"] == 0
+            assert http("http://cpamp:9081/v1/runtime/status", key)["code"] == 0
         events.append({"boundary": label, "result": "PASS"})
 
     def volume_snapshot(volume):
@@ -132,7 +132,7 @@ def main():
 
     try:
         dc("up", "-d", "--no-build", "--pull", "never")
-        runtime = dc("ps", "-q", "cpa-manager-plus").stdout.strip()
+        runtime = dc("ps", "-q", "cpamp").stdout.strip()
         runtime_meta = json.loads(cmd("docker", "inspect", runtime).stdout)[0]
         assert set(runtime_meta["HostConfig"]["PortBindings"]) == {"18317/tcp"}
         network = next(iter(runtime_meta["NetworkSettings"]["Networks"]))
@@ -140,7 +140,7 @@ def main():
             probe_image, "sleep", "1800")
         token_file = "/data/runtime-secret/token"
         for _ in range(120):
-            p_tok = dc("exec", "-T", "cpa-manager-plus", "sh", "-ec",
+            p_tok = dc("exec", "-T", "cpamp", "sh", "-ec",
                        "for c in /data/runtime-secret/token /data/.cpamp-runtime-secret/token /run/cpamp/runtime-secret/token; do if [ -s \"$c\" ]; then printf '%s\\n' \"$c\"; cat \"$c\"; exit 0; fi; done; exit 1",
                        check=False)
             if p_tok.returncode == 0:
@@ -153,12 +153,12 @@ def main():
         assert initial["activeGatewayArtifact"]["version"] == "8.0.55"
         assert initial["activeGatewayArtifact"]["artifactId"] == "sha256:"+pin
         assert http("http://127.0.0.1:9081/v1/runtime/status", local=True)["code"] == 401
-        manifest = json.loads(dc("exec", "-T", "cpa-manager-plus", "cat",
+        manifest = json.loads(dc("exec", "-T", "cpamp", "cat",
                                  "/usr/local/share/cpamp/runtime/cpa-artifact.json").stdout)
         assert manifest == {"schemaVersion": 1, "engine": "cpa", "version": "8.0.55", "artifactId": "sha256:"+pin}
-        runtime_root = dc("exec", "-T", "cpa-manager-plus", "sh", "-ec",
+        runtime_root = dc("exec", "-T", "cpamp", "sh", "-ec",
                           "if [ -f /data/runtime/gateway/config.yaml ]; then printf /data/runtime; else printf /runtime; fi").stdout.strip()
-        hashes = dc("exec", "-T", "cpa-manager-plus", "sha256sum", "/usr/local/bin/cli-proxy-api",
+        hashes = dc("exec", "-T", "cpamp", "sha256sum", "/usr/local/bin/cli-proxy-api",
                     "/usr/local/share/cpamp/runtime/config.seed.yaml", f"{runtime_root}/gateway/config.yaml").stdout
         assert hashes.splitlines()[0].split()[0] == pin
         seed_hash = hashlib.sha256((ROOT/"docker/runtime/config.v8.default.seed.yaml").read_bytes()).hexdigest()
@@ -168,7 +168,7 @@ def main():
         mutate("start")
         wait_state("ready")
         assert http("http://127.0.0.1:8317/healthz", method="HEAD", local=True)["code"] == 200
-        live = dc("exec", "-T", "--user", "10001:10001", "cpa-manager-plus", "sh", "-ec", r"""
+        live = dc("exec", "-T", "--user", "10001:10001", "cpamp", "sh", "-ec", r"""
 for p in /proc/[0-9]*; do
   [ -r "$p/comm" ] || continue
   [ "$(cat "$p/comm")" = cli-proxy-api ] || continue
@@ -181,18 +181,18 @@ exit 1
         assert live.split()[0] == pin and "Uid:\t10001\t10001\t10001\t10001" in live
         assert "Gid:\t10001\t10001\t10001\t10001" in live
         result["liveProcess"] = live
-        dc("exec", "-T", "cpa-manager-plus", "sh", "-ec",
+        dc("exec", "-T", "cpamp", "sh", "-ec",
            "test \"$(stat -c '%u:%g:%a' /usr/local/share/cpamp/runtime/cpa-artifact.json)\" = 0:0:444")
-        dc("exec", "-T", "--user", "10001:10001", "cpa-manager-plus", "sh", "-ec",
+        dc("exec", "-T", "--user", "10001:10001", "cpamp", "sh", "-ec",
            f"test ! -w /usr/local/share/cpamp/runtime/cpa-artifact.json; test ! -w {runtime_root}/supervisor; test ! -r {token_file}")
-        dc("exec", "-T", "--user", "10003:10003", "cpa-manager-plus", "sh", "-ec",
+        dc("exec", "-T", "--user", "10003:10003", "cpamp", "sh", "-ec",
            f"test ! -r {token_file}; test ! -w {runtime_root}/supervisor")
         closed("ready/no-client-keys")
         mutate("restart")
         wait_state("ready")
         closed("CPA restarted")
         generation = wait_state()["runtimeGeneration"]
-        dc("exec", "-T", "cpa-manager-plus", "sh", "-ec", "kill -TERM $(pidof cpamp-runtime-supervisor)")
+        dc("exec", "-T", "cpamp", "sh", "-ec", "kill -TERM $(pidof cpamp-runtime-supervisor)")
         for _ in range(120):
             s = wait_state("offline")
             if s["runtimeGeneration"] != generation:
@@ -207,13 +207,13 @@ exit 1
         mutate("stop")
         wait_state("offline")
         closed("CPA unavailable")
-        dc("exec", "-T", "cpa-manager-plus", "sh", "-ec", "kill -TERM $(pidof cpa-manager-plus) $(pidof cpamp-ingress)")
+        dc("exec", "-T", "cpamp", "sh", "-ec", "kill -TERM $(pidof cpamp) $(pidof cpamp-ingress)")
         for _ in range(60):
-            if http("http://cpa-manager-plus:18317/v1/models")["code"] == 503:
+            if http("http://cpamp:18317/v1/models")["code"] == 503:
                 break
             time.sleep(0.25)
         closed("Manager unavailable/Ingress restarted")
-        address = dc("port", "cpa-manager-plus", "18317").stdout.strip()
+        address = dc("port", "cpamp", "18317").stdout.strip()
         assert address.startswith("127.0.0.1:")
         import urllib.error
         import urllib.request
@@ -234,14 +234,14 @@ exit 1
             assert rejected.returncode != 0 and "refuses existing or unknown" in rejected.stderr, rejected.stderr
             assert before == volume_snapshot(volume), "rejected data was modified"
             events.append({"existingVolume": label, "unchanged": True, "exitCode": rejected.returncode})
-        dc("stop", "cpa-manager-plus")
-        dc("run", "--rm", "--no-deps", "--entrypoint", "sh", "cpa-manager-plus", "-ec",
+        dc("stop", "cpamp")
+        dc("run", "--rm", "--no-deps", "--entrypoint", "sh", "cpamp", "-ec",
            f"printf '\\n# unknown edit\\n' >> {runtime_root}/gateway/config.yaml")
-        edited = dc("run", "--rm", "--no-deps", "--entrypoint", "sha256sum", "cpa-manager-plus",
+        edited = dc("run", "--rm", "--no-deps", "--entrypoint", "sha256sum", "cpamp",
                     f"{runtime_root}/gateway/config.yaml").stdout
-        rejected = dc("run", "--rm", "--no-deps", "cpa-manager-plus", check=False)
+        rejected = dc("run", "--rm", "--no-deps", "cpamp", check=False)
         assert rejected.returncode != 0 and "modified or incompatible" in rejected.stderr, rejected.stderr
-        assert edited == dc("run", "--rm", "--no-deps", "--entrypoint", "sha256sum", "cpamp-runtime" if False else "cpa-manager-plus",
+        assert edited == dc("run", "--rm", "--no-deps", "--entrypoint", "sha256sum", "cpamp",
                             f"{runtime_root}/gateway/config.yaml").stdout
         result.update(result="PASS", security="Ingress pending; CPA loopback-only; native no-key CPA is not independently secure",
                       notRun=["public admission", "real provider", "External/Upgrade migration", "Beta/Release qualification"])

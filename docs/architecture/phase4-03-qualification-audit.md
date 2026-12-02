@@ -336,7 +336,7 @@ execution of the corrected suite and the HTTP/reopen test still requires CI on
 the follow-up head.
 
 At follow-up head `6fd49ff85fbe3eba10f05b8e593bcf24565dd380`, Windows
-[job 117303368962](https://github.com/seakee/CPA-Manager-Plus/actions/runs/39000801694/job/117303368962)
+[job 117303368962](https://github.com/cpamp-hq/cpamp/actions/runs/39000801694/job/117303368962)
 passed both LF/CRLF controls and the full preflight ownership/qualification step.
 The newly executed HTTP/reopen test then failed at the real store reopen with
 `SQL logic error: out of memory (1)`. Fresh's checkpoint reader built
@@ -350,7 +350,7 @@ The corrected implementation passes local Manager `go test -count=1 ./...` and
 `go vet ./...`, plus Fresh service/command-entry `go test -race -count=1`.
 
 At `1545565b116f83d92f574e9cd75f0921eed2cfd6`,
-[Windows job 117309262171](https://github.com/seakee/CPA-Manager-Plus/actions/runs/39002747923/job/117309262171)
+[Windows job 117309262171](https://github.com/cpamp-hq/cpamp/actions/runs/39002747923/job/117309262171)
 then passed the complete suite, including LF/CRLF controls and the real
 HTTP/reopen test. All 22 checks on that head passed. The subsequent P1
 state-machine follow-up above requires verification on its own implementation

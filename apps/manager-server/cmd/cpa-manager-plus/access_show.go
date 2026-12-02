@@ -33,7 +33,7 @@ import (
 	"github.com/seakee/cpa-manager-plus/apps/manager-server/internal/store"
 )
 
-const accessShowUsage = "Usage: cpa-manager-plus access show [--db-path PATH] [--origin URL]"
+const accessShowUsage = "Usage: cpamp access show [--db-path PATH] [--origin URL]"
 
 type savedAccessRoutes struct {
 	control, inference, externalURL string

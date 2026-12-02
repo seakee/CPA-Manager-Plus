@@ -4,7 +4,7 @@
 
 ## A. 基线与实验边界
 
-- 仓库：`seakee/CPA-Manager-Plus`；分支：`perf/usage-latency-covering-index`。
+- 仓库：`cpamp-hq/cpamp`；分支：`perf/usage-latency-covering-index`。
 - 基线：`330fa77bf409e07b0e4f67c7afbb36790aaefdb4`，v1.14.6 发布 PR #954 合入 `dev`。交付前实时核对 GitHub；保留所选基线。
 - macOS 13.6.3 / Darwin 22G436；Intel i7-9700K @ 3.60 GHz，8 CPUs，32 GiB RAM；Go 1.26.1 darwin/amd64；SQLite 3.51.2，modernc.org/sqlite v1.46.1。CI 使用 Go 1.24.x。
 - 全部为任务独占合成库，120 天均匀分布，时间戳与插入顺序打散，12 模型、3 Provider、100 账号、10 API Key，包含失败、NULL、0 延迟。raw_json 使用 850 字节合成 padding；未接触生产数据库。原始 `timestamp` 文本固定，目标分析使用 `timestamp_ms`。
@@ -211,7 +211,7 @@ INSERT/UPDATE/DELETE abort triggers 在维护全程保护 raw usage，前后 che
 - 原 TopModels query-plan 回归在 timestamp-only 场景继续严格要求 `idx_usage_events_timestamp`；两索引共存场景只要求 timestamp 范围索引搜索并继续禁止全表扫描，不锁定 SQLite 必须选择哪一个 timestamp-leading 索引。
 - 无 API/UI、生产 SQL、分位数定义、归档语义、新配置或后台系统变化。没有生产 INDEXED BY；试验索引选择只存在于测试。
 
-升级后的非空 usage_events 继续可服务，性能提升需停 Manager Server 后运行现有 `cpa-manager-plus cleanup-derived --db-path <数据库>`，完成后重启。新空库由既有 post-listen maintenance 创建。在线 periodic maintenance 不建大库索引。
+升级后的非空 usage_events 继续可服务，性能提升需停 Manager Server 后运行现有 `cpamp cleanup-derived --db-path <数据库>`，完成后重启。新空库由既有 post-listen maintenance 创建。在线 periodic maintenance 不建大库索引。
 
 回滚应用代码兼容旧 schema，新索引可留存但仍增加写入开销；如需回收空间，停服务、备份后按既有离线运维流程处理。删除索引不自动缩小 SQLite 主文件。本 PR 不提供自动删除或 VACUUM。
 

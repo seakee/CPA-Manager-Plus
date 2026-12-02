@@ -18,6 +18,8 @@ Dashboard 版本卡片保留当前版本和「有更新」入口，当前版本�
 
 软件更新页集中展示目标版本、摘要、最近成功检查时间和手动检查按钮。部署步骤与通道设置默认收起，迁移要求和最低 CPA 版本直接展示。Docker 镜像可复制精确版本，原生部署链接到对应版本的安装包。检查失败或缓存过期时会明确标记已有信息，不显示「已是最新」。
 
+原生 Linux 安装使用下载包中的 `cpampctl upgrade --home /opt/cpamp`。若安装在自定义目录，请替换 `--home`；默认服务单元为 `cpamp.service`。
+
 ### External 面板兼容
 
 - **Manager-hosted panel**：更新检查由 Manager Server 完成，完整支持 Channel、release-info、通知和软件更新页。
@@ -37,7 +39,7 @@ Dashboard 版本卡片保留当前版本和「有更新」入口，当前版本�
     "breaking": false,
     "migration_required": false,
     "minimum_direct_upgrade_version": null,
-    "upgrade_guide_url": "https://github.com/seakee/CPA-Manager-Plus/releases/tag/v2.0.0"
+    "upgrade_guide_url": "https://github.com/cpamp-hq/cpamp/releases/tag/v2.0.0"
   },
   "compatibility": {"minimum_cpa_version": null}
 }
@@ -48,11 +50,13 @@ Dashboard 版本卡片保留当前版本和「有更新」入口，当前版本�
 
 ## Channel Index
 
-固定地址：`https://raw.githubusercontent.com/seakee/CPA-Manager-Plus/update-channel/update-index.json`。
+v2 Manager Server 的默认地址：`https://raw.githubusercontent.com/cpamp-hq/cpamp/update-channel/update-index-v2.json`，可用 `CPAMP_UPDATE_INDEX_URL` 覆盖。兼容旧版的面板浏览器回退仍读取独立的 1.x Index：`https://raw.githubusercontent.com/cpamp-hq/cpamp/update-channel/update-index.json`。
 
-正常发布与 recovery 在发布成功后调用同一流程：校验不可变 Release、资产集合和摘要、源提交以及精确版本镜像；推进 Docker latest/preview/major.minor 和 GitHub Latest；最后原子提交 Index、候选缓存、撤回列表与安装器使用的 stable-version.txt。
+1.x 正常发布与 recovery 在发布成功后调用同一流程：校验不可变 Release、资产集合和摘要、源提交以及精确版本镜像；推进 Docker latest/preview/major.minor 和 GitHub Latest；最后原子提交 1.x Index、候选缓存、撤回列表与安装器使用的 stable-version.txt。
 
 preview 跟随 beta Channel，RC 升级使用精确版本。Index 公布的 DockerHub 镜像必须实际可用，因此同步阶段需要 DockerHub 与 GHCR 都完整发布。某个注册表不可用时保留旧 Index，修复后使用独立恢复流程，不重新构建 Release。
+
+v2 Beta 在此阶段仅演练发布。v2 元数据仅列出主镜像仓库 `seakee/cpamp` 与 `ghcr.io/cpamp-hq/cpamp`；不把 1.x 兼容镜像填入 v2 的 `release-info.json`，也不在演练中推进公开标签或写入远端 Index。
 
 首次启用可从包含元数据的 Beta、RC 或 Stable Release 开始。还没有 Stable 候选时，Index 的 stable 为 null，现有 latest 保持原值；Native 安装器可通过 CPAMP_VERSION 显式指定版本。历史无元数据版本不回填、不纳入候选。Index 尚未上线时，客户端显示检查失败。
 

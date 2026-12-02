@@ -400,13 +400,14 @@ describe('GitHub Actions workflow integrity', () => {
     atLeast('follow-redirects', '1.16.2');
     expect(locked('vitepress')).toBeUndefined();
 
-    // GHSA-g3hv-75wg-m249 (minimatch < 11.0.1) is closed only inside the
-    // typescript-eslint path; eslint's own minimatch 3 line, which filelist,
-    // jake and ejs still need, must stay untouched.
+    // GHSA-g3hv-75wg-m249, GHSA-cf2h-pxjq-68xw, and GHSA-c859-jr93-m5j4
+    // (minimatch 7.4.0 - 11.0.7) are closed inside the typescript-eslint path;
+    // eslint's own minimatch 3 line, which filelist, jake and ejs still need,
+    // must stay untouched.
     expectAtLeast(
       lock.packages['node_modules/@typescript-eslint/typescript-estree/node_modules/minimatch']
         ?.version,
-      '11.0.1',
+      '11.0.10',
       'typescript-estree minimatch'
     );
     expect(locked('minimatch')).toMatch(/^3\./);
@@ -967,7 +968,7 @@ describe('GitHub Actions workflow integrity', () => {
     const jobs = workflow.jobs;
     const build = jobBlock(readWorkflow('release.yml'), 'build_release_assets');
     expect(build).toContain("PACKAGE_MODE: ${{ needs.preflight.outputs.release_major == '2' && 'v2' || 'v1' }}");
-    expect(build).toContain('cpa-manager-plus-native-v2_${RELEASE_TAG}_linux_amd64.tar.gz');
+    expect(build).toContain('cpamp-native-v2_${RELEASE_TAG}_linux_amd64.tar.gz');
     const docker = jobs.build_and_push_docker.steps;
     expect(docker.find((step) => step.name === 'Build and publish Manager Server image').if).toBe("env.RELEASE_MAJOR == '1'");
     const candidate = docker.find((step) => step.name === 'Build and verify Embedded OCI candidate without publication');

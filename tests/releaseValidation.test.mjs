@@ -63,9 +63,9 @@ const validMetadata = {
   },
 };
 
-const makeChineseNotes = (metadata = validMetadata) => `# CPA Manager Plus ${releaseTag}
+const makeChineseNotes = (metadata = validMetadata) => `# CPAMP ${releaseTag}
 
-[English ->](https://github.com/seakee/CPA-Manager-Plus/blob/${releaseTag}/docs/release-notes/${releaseTag}-en.md)
+[English ->](https://github.com/cpamp-hq/cpamp/blob/${releaseTag}/docs/release-notes/${releaseTag}-en.md)
 
 <!-- cpamp-update
 ${typeof metadata === 'string' ? metadata : JSON.stringify(metadata, null, 2)}
@@ -73,13 +73,13 @@ ${typeof metadata === 'string' ? metadata : JSON.stringify(metadata, null, 2)}
 `;
 
 const chineseNotes = makeChineseNotes();
-const notesWithoutMetadata = `# CPA Manager Plus ${releaseTag}
+const notesWithoutMetadata = `# CPAMP ${releaseTag}
 
-[English ->](https://github.com/seakee/CPA-Manager-Plus/blob/${releaseTag}/docs/release-notes/${releaseTag}-en.md)
+[English ->](https://github.com/cpamp-hq/cpamp/blob/${releaseTag}/docs/release-notes/${releaseTag}-en.md)
 `;
-const englishNotes = `# CPA Manager Plus ${releaseTag}
+const englishNotes = `# CPAMP ${releaseTag}
 
-[中文 ->](https://github.com/seakee/CPA-Manager-Plus/blob/${releaseTag}/docs/release-notes/${releaseTag}-zh.md)
+[中文 ->](https://github.com/cpamp-hq/cpamp/blob/${releaseTag}/docs/release-notes/${releaseTag}-zh.md)
 `;
 const telegramPost = '<b>v1.2.3</b>\n\n• Release update';
 
@@ -430,7 +430,7 @@ describe('v2 beta release content continuity', () => {
           breaking: true,
           migration_required: 'no',
           minimum_direct_upgrade_version: 'v1.14.10',
-          upgrade_guide_url: 'https://github.com/seakee/CPA-Manager-Plus/releases/tag/' + v2Tag,
+          upgrade_guide_url: 'https://github.com/cpamp-hq/cpamp/releases/tag/' + v2Tag,
         },
       ],
       [
@@ -473,13 +473,13 @@ describe('v2 beta release content continuity', () => {
 
   it('accepts v2 Beta note pairs and keeps the prerelease flag', () => {
     expect(parseReleaseTag(v2Tag)).toEqual({ tag: v2Tag, prerelease: true });
-    const chinese = `# CPA Manager Plus ${v2Tag}
+    const chinese = `# CPAMP ${v2Tag}
 
-[English ->](https://github.com/seakee/CPA-Manager-Plus/blob/${v2Tag}/docs/release-notes/${v2Tag}-en.md)
+[English ->](https://github.com/cpamp-hq/cpamp/blob/${v2Tag}/docs/release-notes/${v2Tag}-en.md)
 `;
-    const english = `# CPA Manager Plus ${v2Tag}
+    const english = `# CPAMP ${v2Tag}
 
-[中文 ->](https://github.com/seakee/CPA-Manager-Plus/blob/${v2Tag}/docs/release-notes/${v2Tag}-zh.md)
+[中文 ->](https://github.com/cpamp-hq/cpamp/blob/${v2Tag}/docs/release-notes/${v2Tag}-zh.md)
 `;
     expect(validateReleaseNotes({ tag: v2Tag, chinese, english })).toMatchObject({
       chineseCharacters: expect.any(Number),
@@ -611,7 +611,7 @@ describe('v2 slot archive verification in verify-published-release', () => {
     };
     writeMember('bin/cpamp-launcher', '#!/bin/sh\necho launcher\n', 0o755);
     writeMember('bin/cpamp-runtime-supervisor', '#!/bin/sh\necho supervisor\n', 0o755);
-    writeMember('bin/cpa-manager-plus', '#!/bin/sh\necho manager\n', 0o755);
+    writeMember('bin/cpamp', '#!/bin/sh\necho manager\n', 0o755);
     writeMember('bin/cpamp-ingress', '#!/bin/sh\necho ingress\n', 0o755);
     writeMember(
       'share/cpamp/release/base-abi.json',
@@ -633,10 +633,10 @@ describe('v2 slot archive verification in verify-published-release', () => {
     mkdirSync(nativeDir, { recursive: true });
 
     const compose = [
-      'name: cpa-manager-plus',
+      'name: cpamp',
       'services:',
-      '  cpa-manager-plus:',
-      `    image: seakee/cpa-manager-plus:${tag.slice(1)}-full@${sha256Of('full-manifest')}`,
+      '  cpamp:',
+      `    image: seakee/cpamp:${tag.slice(1)}-full@${sha256Of('full-manifest')}`,
       '',
     ].join('\n');
     const pairing = {
@@ -663,9 +663,9 @@ describe('v2 slot archive verification in verify-published-release', () => {
         ['slim', 'full'].map((role) => [
           role,
           {
-            repository: 'seakee/cpa-manager-plus',
+            repository: 'seakee/cpamp',
             tag: v2DockerRoleTag(tag, role),
-            image_ref: `seakee/cpa-manager-plus:${v2DockerRoleTag(tag, role)}@${sha256Of(`${role}-manifest`)}`,
+            image_ref: `seakee/cpamp:${v2DockerRoleTag(tag, role)}@${sha256Of(`${role}-manifest`)}`,
             manifest_digest: sha256Of(`${role}-manifest`),
             image_config_digest: sha256Of(`${role}-config`),
             binary_sha256: sha256Of(`${role}-binary`),
@@ -993,7 +993,7 @@ describe('v2 slot archive verification in verify-published-release', () => {
     expect(cliForged.status).not.toBe(0);
     expect(cliForged.stderr).toContain('signature verification failed');
 
-    // Modifying 1 byte inside bin/cpa-manager-plus without re-signing slot-manifest.json
+    // Modifying 1 byte inside bin/cpamp without re-signing slot-manifest.json
     // must fail BOTH extractSlotMetadataFromArchive (generate-release-info) AND verifyLocalReleaseAssets (verify-published-release)
     const rawTar = Buffer.from(gunzipSync(readFileSync(validPkg.archivePath)));
     let offset = 0;
@@ -1004,7 +1004,7 @@ describe('v2 slot archive verification in verify-published-release', () => {
       const name = hdr.subarray(0, 100).toString('utf8').replace(/\0.*$/, '');
       const size = Number.parseInt(hdr.subarray(124, 136).toString('utf8').replace(/\0.*$/, '').trim() || '0', 8);
       const dataStart = offset + 512;
-      if (name === 'bin/cpa-manager-plus') {
+      if (name === 'bin/cpamp') {
         rawTar[dataStart] ^= 0x01;
         flipped = true;
         break;
@@ -1109,7 +1109,7 @@ describe('v2 slot archive verification in verify-published-release', () => {
         hdr.subarray(124, 136).toString('utf8').replace(/\0.*$/, '').trim() || '0',
         8
       );
-      if (name === 'bin/cpa-manager-plus') {
+      if (name === 'bin/cpamp') {
         let octalIdx = -1;
         for (let i = 154; i >= 148; i -= 1) {
           if (hdr[i] >= 0x30 && hdr[i] <= 0x37) {

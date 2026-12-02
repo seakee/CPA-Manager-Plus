@@ -779,8 +779,8 @@ jobs:
           flavor: |
             latest=false
           labels: |
-            org.opencontainers.image.title=CPA Manager Plus
-            org.opencontainers.image.description=CPA Manager Plus Manager Server container image
+            org.opencontainers.image.title=CPAMP
+            org.opencontainers.image.description=CPAMP Manager Server container image
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
             org.opencontainers.image.url=${{ github.server_url }}/${{ github.repository }}
             org.opencontainers.image.documentation=${{ github.server_url }}/${{ github.repository }}#readme
@@ -845,7 +845,7 @@ jobs:
             arm64_count="$(jq '[.manifest.manifests[] | select(.platform.os == "linux" and .platform.architecture == "arm64")] | length' "${output_file}")"
             revision_count="$(jq --arg revision "${RELEASE_SHA}" '[.image[] | select(.config.Labels["org.opencontainers.image.revision"] == $revision)] | length' "${output_file}")"
             version_count="$(jq --arg version "${RELEASE_VERSION}" '[.image[] | select(.config.Labels["org.opencontainers.image.version"] == $version)] | length' "${output_file}")"
-            source_count="$(jq '[.image[] | select(.config.Labels["org.opencontainers.image.source"] == "https://github.com/seakee/CPA-Manager-Plus")] | length' "${output_file}")"
+            source_count="$(jq '[.image[] | select(.config.Labels["org.opencontainers.image.source"] == "https://github.com/cpamp-hq/cpamp" or .config.Labels["org.opencontainers.image.source"] == "https://github.com/seakee/CPA-Manager-Plus")] | length' "${output_file}")"
             if ! [[ "${digest}" =~ ^sha256:[0-9a-f]{64}$ ]] ||
               [ "${image_count}" != "2" ] ||
               [ "${amd64_count}" != "1" ] ||
@@ -1066,7 +1066,7 @@ jobs:
             arm64_count="$(jq '[.manifest.manifests[] | select(.platform.os == "linux" and .platform.architecture == "arm64")] | length' "${inspect_json}")"
             revision_count="$(jq --arg revision "${RELEASE_SHA}" '[.image[] | select(.config.Labels["org.opencontainers.image.revision"] == $revision)] | length' "${inspect_json}")"
             version_count="$(jq --arg version "${RELEASE_VERSION}" '[.image[] | select(.config.Labels["org.opencontainers.image.version"] == $version)] | length' "${inspect_json}")"
-            source_count="$(jq '[.image[] | select(.config.Labels["org.opencontainers.image.source"] == "https://github.com/seakee/CPA-Manager-Plus")] | length' "${inspect_json}")"
+            source_count="$(jq '[.image[] | select(.config.Labels["org.opencontainers.image.source"] == "https://github.com/cpamp-hq/cpamp" or .config.Labels["org.opencontainers.image.source"] == "https://github.com/seakee/CPA-Manager-Plus")] | length' "${inspect_json}")"
             if ! [[ "${digest}" =~ ^sha256:[0-9a-f]{64}$ ]] ||
               [ "${image_count}" != "2" ] ||
               [ "${amd64_count}" != "1" ] ||
@@ -1103,7 +1103,7 @@ jobs:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
           repository: ${{ env.DOCKERHUB_REPOSITORY }}
-          short-description: CPA Manager Plus with Dockerized Manager Server
+          short-description: CPAMP with Dockerized Manager Server
           readme-filepath: ./README.md
 
   publish_github_release:

@@ -103,7 +103,7 @@ class AuditTest(unittest.TestCase):
             with TemporaryDirectory() as td:
                 record = audit.audit_one('manager', 'mutable:latest', Path(td))
         self.assertEqual(record['imageConfigId'], image_id)
-        self.assertEqual(record['files']['/usr/local/bin/cpa-manager-plus'], 'b' * 64)
+        self.assertEqual(record['files']['/usr/local/bin/cpamp'], 'b' * 64)
         create = [call.args for call in cmd.call_args_list if call.args[:2] == ('docker', 'create')]
         self.assertEqual(len(create), 1)
         self.assertEqual(create[0][-1], image_id)
@@ -138,7 +138,7 @@ class AuditTest(unittest.TestCase):
                 return ''
             with mock.patch.object(audit, 'command', side_effect=fake_docker_copy):
                 with self.assertRaisesRegex(ValueError, 'missing regular file'):
-                    audit.extract_file('stopped-container', '/usr/local/bin/cpa-manager-plus', destination)
+                    audit.extract_file('stopped-container', '/usr/local/bin/cpamp', destination)
 
     def test_stopped_container_removed_on_cp_failure(self):
         with mock.patch.object(audit, 'inspect_image', return_value={'imageConfigId': 'sha256:' + 'a'*64, 'architecture': 'amd64'}), \

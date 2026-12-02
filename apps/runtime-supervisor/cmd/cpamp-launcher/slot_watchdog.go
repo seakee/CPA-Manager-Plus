@@ -353,7 +353,7 @@ func verifyRollbackTargetExecutables(cfg TrialWatchdogConfig, previousSlot strin
 		}
 		managerExe := strings.TrimSpace(cfg.RollbackManagerExe)
 		if managerExe == "" {
-			managerExe = filepath.Join(prevRoot, "bin", "cpa-manager-plus")
+			managerExe = filepath.Join(prevRoot, "bin", "cpamp")
 		}
 		return launcherExe, managerExe, "", nil
 	}
@@ -574,9 +574,9 @@ func NormalizeTCPProbeAddr(bindAddr string) string {
 func formatRestorePreMigrateCommand(snapshotDir string) string {
 	trimmed := strings.TrimSpace(snapshotDir)
 	if trimmed != "" {
-		return fmt.Sprintf("cpa-manager-plus restore-pre-migrate --snapshot-dir %s --confirm", shellQuotePOSIXArg(trimmed))
+		return fmt.Sprintf("cpamp restore-pre-migrate --snapshot-dir %s --confirm", shellQuotePOSIXArg(trimmed))
 	}
-	return "cpa-manager-plus restore-pre-migrate --latest --confirm"
+	return "cpamp restore-pre-migrate --latest --confirm"
 }
 
 func shellQuotePOSIXArg(arg string) string {
