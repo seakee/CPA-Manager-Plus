@@ -58,6 +58,7 @@ const en = {
   managementApiLabel: 'Management API base',
   copyAccess: 'Copy access details (no keys)',
   recoverDockerHelp: 'Forgot the prefix later? On the Docker host, replace <container> with your container name and run:',
+  recoverNativeHelp: 'On Linux Native hosts, run:',
   inferenceBase: 'Model inference entry',
   externalBase: 'External CPA base URL',
   externalDirectNote:
@@ -139,6 +140,7 @@ const zh: typeof en = {
   managementApiLabel: '管理 API 基址',
   copyAccess: '复制接入信息（不含密钥）',
   recoverDockerHelp: '忘记前缀时，请在 Docker 宿主机上将 <container> 换成实际容器名后执行：',
+  recoverNativeHelp: '在 Linux Native 原生安装环境中，请执行：',
   inferenceBase: '模型推理入口',
   externalBase: '外部 CPA 实际地址',
   externalDirectNote: '客户端模型请求会直接连接此外部 CPA 地址，不会经过 CPAMP 转发。',
@@ -218,6 +220,7 @@ const tw: typeof en = {
   managementApiLabel: '管理 API 基址',
   copyAccess: '複製接入資訊（不含金鑰）',
   recoverDockerHelp: '忘記前綴時，請在 Docker 宿主機上將 <container> 換成實際容器名稱後執行：',
+  recoverNativeHelp: '在 Linux Native 原生安裝環境中，請執行：',
   inferenceBase: '模型推理入口',
   externalBase: '外部 CPA 實際位址',
   externalDirectNote: '用戶端模型請求會直接連接此外部 CPA 位址，不會經由 CPAMP 轉發。',
@@ -306,6 +309,7 @@ const ru: typeof en = {
   managementApiLabel: 'Базовый URL API управления',
   copyAccess: 'Копировать адреса доступа (без ключей)',
   recoverDockerHelp: 'Если вы забыли префикс, замените <container> именем контейнера и выполните на хосте Docker:',
+  recoverNativeHelp: 'В среде Linux Native выполните на хосте:',
   externalDirectNote:
     'Клиентские запросы инференса отправляются напрямую на этот адрес внешнего CPA, минуя CPAMP.',
   plannedPrefixTag: 'План',

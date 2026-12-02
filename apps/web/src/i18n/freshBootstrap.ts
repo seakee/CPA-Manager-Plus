@@ -61,6 +61,10 @@ const en = {
   handoffHelpLead:
     'Run the initialization command on the trusted host, then reopen this page with the full URL that contains the ',
   handoffHelpTail: ' fragment:',
+  preflightNativeNote:
+    'On Linux Native hosts, inspect the 1.x database or launch the staged migration with:',
+  handoffNativeNote:
+    'On Linux Native installations, run with root privileges and USAGE_DATA_DIR:',
   unconfirmedTitle: 'The source state is unconfirmed',
   checkingTitle: 'Reading the source state',
   unconfirmedDesc:
@@ -142,6 +146,8 @@ const zh: typeof en = {
   handoffHelpTitle: '如何获取或恢复 Bootstrap 授权链接？',
   handoffHelpLead: '请在受信宿主机运行初始化命令，并使用输出的带 ',
   handoffHelpTail: ' 片段的完整 URL 重新打开本页面：',
+  preflightNativeNote: '若为 Linux Native 原生部署，可执行下方宿主机命令或 1.x 迁移检查：',
+  handoffNativeNote: '若为 Linux Native 原生安装，请以 root 权限配合 USAGE_DATA_DIR 执行：',
   unconfirmedTitle: '来源状态无法确认',
   checkingTitle: '正在读取来源状态',
   unconfirmedDesc:
@@ -223,6 +229,8 @@ const tw: typeof en = {
   handoffHelpTitle: '如何取得或恢復 Bootstrap 授權連結？',
   handoffHelpLead: '請在受信主機執行初始化命令，並使用輸出的帶 ',
   handoffHelpTail: ' 片段的完整 URL 重新開啟本頁面：',
+  preflightNativeNote: '若為 Linux Native 原生部署，可執行下方主機命令或 1.x 移轉檢查：',
+  handoffNativeNote: '若為 Linux Native 原生安裝，請以 root 權限搭配 USAGE_DATA_DIR 執行：',
   unconfirmedTitle: '來源狀態無法確認',
   checkingTitle: '正在讀取來源狀態',
   unconfirmedDesc:
@@ -308,6 +316,8 @@ const ru: typeof en = {
   handoffHelpLead:
     'Выполните команду инициализации на доверенном хосте и откройте эту страницу заново по полному URL, содержащему фрагмент ',
   handoffHelpTail: ':',
+  preflightNativeNote: 'Для Linux Native выполните проверку на хосте или запуск миграции:',
+  handoffNativeNote: 'Для Linux Native выполните от имени root с указанием USAGE_DATA_DIR:',
   unconfirmedTitle: 'Состояние источника не подтверждено',
   checkingTitle: 'Чтение состояния источника',
   unconfirmedDesc:

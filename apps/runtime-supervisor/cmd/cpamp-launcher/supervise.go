@@ -18,6 +18,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 )
@@ -156,6 +157,8 @@ type SupervisorConfig struct {
 	ManagerSpec           ChildSpec
 	UpgradeSpec           *ChildSpec
 	UpgradeSocket         string
+	NativeMode            bool
+	NativeRunDir          string
 	IngressSpec           ChildSpec
 	SupervisorTCPAddr     string
 	SupervisorReadyFunc   func(ctx context.Context) bool
@@ -867,8 +870,9 @@ func RunSupervisor(ctx context.Context, cfg SupervisorConfig) error {
 }
 
 // RunSupervisorWithSlotTransition runs child supervision and returns a non-nil
-// *ExecTransition when an online slot activate, rollback, or 60s trial rollback
-// requests an in-place unix.Exec replacement of cpamp-launcher.
+// *ExecTransition when an online slot activate, rollback, 60s trial rollback,
+// or Native upgrade activation restart (SIGUSR1) requests an in-place
+// unix.Exec replacement of cpamp-launcher.
 func RunSupervisorWithSlotTransition(ctx context.Context, cfg SupervisorConfig) (*ExecTransition, error) {
 	cfg.Timings = cfg.Timings.withDefaults(os.Getenv)
 	if cfg.Stdout == nil {
@@ -898,6 +902,28 @@ func RunSupervisorWithSlotTransition(ctx context.Context, cfg SupervisorConfig) 
 	shutdownCtx, beginShutdown := context.WithCancel(context.Background())
 	defer beginShutdown()
 
+	var activationRequested atomic.Bool
+	opCtx, cancelOp := context.WithCancel(ctx)
+	defer cancelOp()
+	if cfg.NativeMode && cfg.UpgradeSpec != nil {
+		activationSigCh := make(chan os.Signal, 1)
+		signal.Notify(activationSigCh, syscall.SIGUSR1)
+		sigDone := make(chan struct{})
+		go func() {
+			defer close(sigDone)
+			select {
+			case <-activationSigCh:
+				activationRequested.Store(true)
+				cancelOp()
+			case <-opCtx.Done():
+			}
+		}()
+		defer func() {
+			cancelOp()
+			<-sigDone
+			signal.Stop(activationSigCh)
+		}()
+	}
 	fatalErrCh := make(chan error, 1)
 
 	supSvc := newManagedService(cfg.SupervisorSpec)
@@ -994,7 +1020,7 @@ func RunSupervisorWithSlotTransition(ctx context.Context, cfg SupervisorConfig) 
 				}
 			}()
 			for {
-				if shutdownCtx.Err() == nil && ctx.Err() == nil {
+				if shutdownCtx.Err() == nil && opCtx.Err() == nil {
 					if supSvc.nonZeroFailureCount() > 0 || supSvc.startCount() > 1 || (supSvc.startCount() == 1 && !supSvc.isCurrentlyRunning()) {
 						recordTrialFailure(FailureCodeSupervisorStartupFailed)
 						return
@@ -1017,7 +1043,7 @@ func RunSupervisorWithSlotTransition(ctx context.Context, cfg SupervisorConfig) 
 					return
 				case <-shutdownCtx.Done():
 					return
-				case <-ctx.Done():
+				case <-opCtx.Done():
 					return
 				case <-supSvc.exitNotify:
 				case <-upgradeExitCh:
@@ -1078,11 +1104,50 @@ func RunSupervisorWithSlotTransition(ctx context.Context, cfg SupervisorConfig) 
 		return tr, nil
 	}
 
+	relaunchForActivation := func() (*ExecTransition, error) {
+		stopTrialWatchdog()
+		if cfg.SlotControl != nil {
+			cfg.SlotControl.ClearTrialDeadline()
+		}
+		shutdownControlServer()
+		beginShutdown()
+		shutdownAll()
+		reaper.stop()
+		if ctx.Err() != nil {
+			return nil, nil
+		}
+		select {
+		case err := <-fatalErrCh:
+			return nil, err
+		default:
+		}
+		relaunchPath := resolveCurrentLauncherPath(cfg)
+		if relaunchPath == "" {
+			return nil, errors.New("native activation relaunch failed: current launcher executable path is unavailable")
+		}
+		if cfg.OnBeforeExec != nil {
+			cfg.OnBeforeExec()
+		}
+		stderrW.writePrefixedLine("[launcher] ", fmt.Sprintf(
+			"native upgrade activation requested restart; re-executing %s",
+			relaunchPath,
+		))
+		sink.flushAndStop(cfg.Timings.SIGKILLReapWait)
+		return &ExecTransition{
+			Path: relaunchPath,
+			Args: cloneArgsOrDefault(cfg.LauncherArgs, relaunchPath),
+			Env:  buildLauncherExecEnv(cfg.BaseEnviron, cfg.BaseInstallRoot, cfg.BaseVersion, cfg.ActiveSlot),
+		}, nil
+	}
+
 	shutdownAndReturn := func() (*ExecTransition, error) {
 		if cfg.Trial != nil {
 			if failCode := getTrialFailure(); failCode != "" {
 				return rollbackTrialAndReturn(failCode)
 			}
+		}
+		if activationRequested.Load() && ctx.Err() == nil {
+			return relaunchForActivation()
 		}
 		beginShutdown()
 		shutdownControlServer()
@@ -1127,7 +1192,7 @@ func RunSupervisorWithSlotTransition(ctx context.Context, cfg SupervisorConfig) 
 		}
 		shutdownAll()
 		return nil, err
-	case <-ctx.Done():
+	case <-opCtx.Done():
 		return shutdownAndReturn()
 	}
 
@@ -1138,7 +1203,7 @@ func RunSupervisorWithSlotTransition(ctx context.Context, cfg SupervisorConfig) 
 				return tcpProbeReady(checkCtx, cfg.SupervisorTCPAddr, cfg.Timings.ReadinessPollInterval)
 			}
 		}
-		if err := waitForReadiness(ctx, shutdownCtx, "runtime supervisor", stderrW, supReadyCheck, cfg.Timings.ReadinessPollInterval); err != nil {
+		if err := waitForReadiness(opCtx, shutdownCtx, "runtime supervisor", stderrW, supReadyCheck, cfg.Timings.ReadinessPollInterval); err != nil {
 			return shutdownAndReturn()
 		}
 	}
@@ -1154,7 +1219,7 @@ func RunSupervisorWithSlotTransition(ctx context.Context, cfg SupervisorConfig) 
 		}
 		shutdownAll()
 		return nil, err
-	case <-ctx.Done():
+	case <-opCtx.Done():
 		return shutdownAndReturn()
 	default:
 	}
@@ -1163,7 +1228,7 @@ func RunSupervisorWithSlotTransition(ctx context.Context, cfg SupervisorConfig) 
 		upgradeFirstStart := make(chan struct{})
 		go superviseService(shutdownCtx, upgradeSvc, reaper, cfg, stdoutW, stderrW, false, upgradeFirstStart, nil)
 		ready, warnReason, fatalErr, canceled := waitUpgradeWorkerStartup(
-			ctx,
+			opCtx,
 			shutdownCtx,
 			upgradeSvc,
 			upgradeFirstStart,
@@ -1215,7 +1280,7 @@ func RunSupervisorWithSlotTransition(ctx context.Context, cfg SupervisorConfig) 
 		}
 		shutdownAll()
 		return nil, err
-	case <-ctx.Done():
+	case <-opCtx.Done():
 		return shutdownAndReturn()
 	}
 
@@ -1224,7 +1289,7 @@ func RunSupervisorWithSlotTransition(ctx context.Context, cfg SupervisorConfig) 
 		if cfg.Trial != nil {
 			bootstrapURL = ""
 		}
-		if err := waitForReadiness(ctx, shutdownCtx, "manager", stderrW, func(checkCtx context.Context) bool {
+		if err := waitForReadiness(opCtx, shutdownCtx, "manager", stderrW, func(checkCtx context.Context) bool {
 			if cfg.Trial != nil {
 				return trialManagerHealthOK(checkCtx, trialReadinessHTTPClient(cfg.Timings.ReadinessPollInterval), cfg.ManagerHealthURL)
 			}
@@ -1245,7 +1310,7 @@ func RunSupervisorWithSlotTransition(ctx context.Context, cfg SupervisorConfig) 
 		}
 		shutdownAll()
 		return nil, err
-	case <-ctx.Done():
+	case <-opCtx.Done():
 		return shutdownAndReturn()
 	default:
 	}
@@ -1274,13 +1339,13 @@ func RunSupervisorWithSlotTransition(ctx context.Context, cfg SupervisorConfig) 
 			}
 			shutdownAll()
 			return nil, err
-		case <-ctx.Done():
+		case <-opCtx.Done():
 			return shutdownAndReturn()
 		}
 
 		pubProbeAddr := NormalizeTCPProbeAddr(cfg.IngressPublicTCPAddr)
 		if pubProbeAddr != "" {
-			if err := waitForReadiness(ctx, shutdownCtx, "ingress public", stderrW, func(checkCtx context.Context) bool {
+			if err := waitForReadiness(opCtx, shutdownCtx, "ingress public", stderrW, func(checkCtx context.Context) bool {
 				return tcpProbeReady(checkCtx, pubProbeAddr, cfg.Timings.ReadinessPollInterval)
 			}, cfg.Timings.ReadinessPollInterval); err != nil {
 				return shutdownAndReturn()
@@ -1288,7 +1353,7 @@ func RunSupervisorWithSlotTransition(ctx context.Context, cfg SupervisorConfig) 
 		}
 		adminProbeAddr := NormalizeTCPProbeAddr(cfg.IngressAdminTCPAddr)
 		if adminProbeAddr != "" {
-			if err := waitForReadiness(ctx, shutdownCtx, "ingress admin", stderrW, func(checkCtx context.Context) bool {
+			if err := waitForReadiness(opCtx, shutdownCtx, "ingress admin", stderrW, func(checkCtx context.Context) bool {
 				return tcpProbeReady(checkCtx, adminProbeAddr, cfg.Timings.ReadinessPollInterval)
 			}, cfg.Timings.ReadinessPollInterval); err != nil {
 				return shutdownAndReturn()
@@ -1297,7 +1362,7 @@ func RunSupervisorWithSlotTransition(ctx context.Context, cfg SupervisorConfig) 
 	}
 
 	if cfg.Trial != nil {
-		if failCode := runTrialStabilizationSoak(ctx, shutdownCtx, cfg, reaper, supSvc, mgrSvc, ingSvc, fatalErrCh, getTrialFailure); failCode != "" {
+		if failCode := runTrialStabilizationSoak(opCtx, shutdownCtx, cfg, reaper, supSvc, mgrSvc, ingSvc, fatalErrCh, getTrialFailure); failCode != "" {
 			if failCode == "canceled" {
 				return shutdownAndReturn()
 			}
@@ -1308,7 +1373,7 @@ func RunSupervisorWithSlotTransition(ctx context.Context, cfg SupervisorConfig) 
 		}
 		var preCommitFailCode string
 		committedState, commitErr := persistCommittedTrialState(*cfg.Trial, func() error {
-			if err := ctx.Err(); err != nil {
+			if err := opCtx.Err(); err != nil {
 				return err
 			}
 			if code := checkTrialProcessesHealthy(); code != "" {
@@ -1318,7 +1383,7 @@ func RunSupervisorWithSlotTransition(ctx context.Context, cfg SupervisorConfig) 
 			return nil
 		})
 		if commitErr != nil {
-			if ctx.Err() != nil && preCommitFailCode == "" && getTrialFailure() == "" {
+			if opCtx.Err() != nil && preCommitFailCode == "" && getTrialFailure() == "" {
 				return shutdownAndReturn()
 			}
 			code := firstNonEmptyString(preCommitFailCode, getTrialFailure(), SlotCodeInternalError)
@@ -1332,7 +1397,7 @@ func RunSupervisorWithSlotTransition(ctx context.Context, cfg SupervisorConfig) 
 			cfg.SlotControl.ClearTrialDeadline()
 		}
 		mgrSvc.stripEnvKey("CPAMP_TRIAL_HOLD")
-		released := finalizeCommittedTrialRelease(ctx, *cfg.Trial, committedState, syncLineIoWriter{w: stderrW})
+		released := finalizeCommittedTrialRelease(opCtx, *cfg.Trial, committedState, syncLineIoWriter{w: stderrW})
 		if !released {
 			mgrSvc.terminateCurrentForReload()
 		}
@@ -1397,7 +1462,7 @@ func RunSupervisorWithSlotTransition(ctx context.Context, cfg SupervisorConfig) 
 		shutdownControlServer()
 		shutdownAll()
 		return nil, err
-	case <-ctx.Done():
+	case <-opCtx.Done():
 		return shutdownAndReturn()
 	}
 }

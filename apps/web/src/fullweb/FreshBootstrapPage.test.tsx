@@ -1492,4 +1492,84 @@ describe('FreshBootstrapPage product preview workflow', () => {
     expect(toggle).toHaveBeenCalledWith('light', false);
     await act(async () => renderer.unmount());
   });
+
+  it.each(['zh-CN', 'zh-TW', 'en', 'ru'] as const)(
+    'surfaces Linux Native guidance alongside Docker instructions in %s across fresh, fresh_resume, host, and ownership flows',
+    async (locale) => {
+      setFullWebLanguage(locale);
+      const flows = [
+        {
+          payload: {
+            contract_version: 'cpamp.phase4-01.discovery.v1',
+            status: 'fresh_claim_required',
+            mode: 'fresh',
+            auth_entry: 'fresh_claim',
+            reason: 'fresh_claim_required',
+            authentication_required: true,
+          },
+          noteId: 'cli-handoff-native-note',
+          cmdId: 'cli-handoff-native-command',
+          expectedCmd: 'sudo env USAGE_DATA_DIR=/opt/cpamp/data /opt/cpamp/bin/cpamp initialize',
+        },
+        {
+          payload: {
+            contract_version: 'cpamp.phase4-01.discovery.v1',
+            status: 'fresh_claim_required',
+            mode: 'fresh',
+            auth_entry: 'fresh_claim',
+            reason: 'fresh_resume_required',
+            authentication_required: true,
+          },
+          noteId: 'cli-handoff-native-note',
+          cmdId: 'cli-handoff-native-command',
+          expectedCmd:
+            'sudo systemctl stop cpamp.service\nsudo env USAGE_DATA_DIR=/opt/cpamp/data /opt/cpamp/bin/cpamp initialize\nsudo systemctl start cpamp.service',
+        },
+        {
+          payload: {
+            contract_version: 'cpamp.phase4-01.discovery.v1',
+            status: 'recovery_required',
+            mode: 'recovery',
+            auth_entry: 'host_intervention',
+            reason: 'recovery_host_intervention',
+            authentication_required: false,
+          },
+          noteId: 'host-native-preflight-note',
+          cmdId: 'host-native-preflight-command',
+          expectedCmd:
+            'sudo /opt/cpamp/cpampctl migrate-from-v1\nsudo env USAGE_DATA_DIR=/opt/cpamp/data /opt/cpamp/bin/cpamp legacy-preflight --db /opt/cpa-manager-plus/data/usage.sqlite --summary',
+        },
+        {
+          payload: {
+            contract_version: 'cpamp.phase4-01.discovery.v1',
+            status: 'recovery_required',
+            mode: 'recovery',
+            auth_entry: 'host_intervention',
+            reason: 'source_ownership_unavailable',
+            authentication_required: false,
+          },
+          noteId: 'legacy-native-migrate-note',
+          cmdId: 'legacy-native-migrate-command',
+          expectedCmd: 'sudo /opt/cpamp/cpampctl migrate-from-v1 --confirm',
+        },
+      ] as const;
+
+      for (const item of flows) {
+        vi.stubGlobal(
+          'fetch',
+          vi.fn().mockResolvedValue(Response.json(item.payload, { status: 200 }))
+        );
+        let renderer!: ReactTestRenderer;
+        await act(async () => {
+          renderer = create(
+            <FreshBootstrapPage handoff={null} transport={createBootstrapTransport(vi.fn())} />
+          );
+        });
+        const noteText = textOf(findByTestId(renderer.root, item.noteId));
+        assertCopyIn(locale, noteText);
+        expect(textOf(findByTestId(renderer.root, item.cmdId))).toContain(item.expectedCmd);
+        await act(async () => renderer.unmount());
+      }
+    }
+  );
 });

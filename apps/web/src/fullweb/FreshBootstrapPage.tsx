@@ -470,6 +470,12 @@ export function FreshBootstrapPage({ handoff, transport }: FreshBootstrapPagePro
                         <div className="code-block" data-testid="legacy-upgrade-preflight-command">
                           {`docker run --rm --entrypoint cpamp -v <1x_volume>:/legacy:ro -v <v2_volume>:/data seakee/cpamp:${__APP_VERSION__} upgrade preflight --legacy /legacy --source-version v1.14.10 --target-dir /data --json`}
                         </div>
+                        <div className="form-hint" data-testid="legacy-native-migrate-note">
+                          {discoveryText('ownershipNativeNote')}
+                        </div>
+                        <div className="code-block" data-testid="legacy-native-migrate-command">
+                          {'sudo /opt/cpamp/cpampctl migrate-from-v1 --confirm'}
+                        </div>
                       </div>
                     </div>
                     <div className="alert alert-warn">
@@ -492,6 +498,14 @@ docker start <v2_container>`}
                       <div className="code-block" data-testid="host-preflight-command">
                         cpamp legacy-preflight --db /path/to/usage.sqlite --summary
                       </div>
+                      <div className="form-hint" data-testid="host-native-preflight-note">
+                        {bootstrapText('preflightNativeNote')}
+                      </div>
+                      <div className="code-block" data-testid="host-native-preflight-command">
+                        {
+                          'sudo /opt/cpamp/cpampctl migrate-from-v1\nsudo env USAGE_DATA_DIR=/opt/cpamp/data /opt/cpamp/bin/cpamp legacy-preflight --db /opt/cpa-manager-plus/data/usage.sqlite --summary'
+                        }
+                      </div>
                     </div>
                   </div>
                 ) : discoveryNote?.flow === 'fresh_resume' ? (
@@ -510,6 +524,14 @@ docker start <v2_container>`}
                     <div className="code-block" data-testid="cli-handoff-command">
                       cpamp initialize
                     </div>
+                    <div className="form-hint" data-testid="cli-handoff-native-note">
+                      {discoveryText('resumeNativeNote')}
+                    </div>
+                    <div className="code-block" data-testid="cli-handoff-native-command">
+                      {
+                        'sudo systemctl stop cpamp.service\nsudo env USAGE_DATA_DIR=/opt/cpamp/data /opt/cpamp/bin/cpamp initialize\nsudo systemctl start cpamp.service'
+                      }
+                    </div>
                   </>
                 ) : discoveryNote?.flow === 'fresh' ? (
                   <>
@@ -526,6 +548,12 @@ docker start <v2_container>`}
                     </div>
                     <div className="code-block" data-testid="cli-handoff-command">
                       cpamp initialize
+                    </div>
+                    <div className="form-hint" data-testid="cli-handoff-native-note">
+                      {bootstrapText('handoffNativeNote')}
+                    </div>
+                    <div className="code-block" data-testid="cli-handoff-native-command">
+                      {'sudo env USAGE_DATA_DIR=/opt/cpamp/data /opt/cpamp/bin/cpamp initialize'}
                     </div>
                   </>
                 ) : (
@@ -652,6 +680,12 @@ docker start <v2_container>`}
                 )}
 
                 <div className="code-block">cpamp initialize</div>
+                <div className="form-hint" data-testid="init-error-native-note">
+                  {bootstrapText('handoffNativeNote')}
+                </div>
+                <div className="code-block" data-testid="init-error-native-command">
+                  {'sudo env USAGE_DATA_DIR=/opt/cpamp/data /opt/cpamp/bin/cpamp initialize'}
+                </div>
               </div>
               {handoff && (initErrorKind === 'transport' || initErrorKind === 'unavailable') && (
                 <div className="wizard-card-footer">

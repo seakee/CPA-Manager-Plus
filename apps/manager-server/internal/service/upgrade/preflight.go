@@ -130,6 +130,10 @@ type Options struct {
 	// LegacyRoot is the v1 data directory: usage.sqlite, data.key and
 	// usage-archives/. Preflight reads it; CopyIn copies out of it.
 	LegacyRoot string
+	// CPADir optionally names a stopped 1.x managed CPA directory containing
+	// config.yaml. When empty, preflight checks ../legacy-cpa/config.yaml
+	// relative to LegacyRoot.
+	CPADir string
 	// DeclaredVersion is the 1.x release the operator declares the source was
 	// running. A 1.x database does not record its release, so this declaration
 	// is the only exact version signal; it must equal the pinned release. An
@@ -555,7 +559,7 @@ func Preflight(ctx context.Context, options Options) (Report, error) {
 		})
 	} else {
 		options.observed(observationCPA)
-		cpaCheck := classifyCPA(root)
+		cpaCheck := classifyCPA(root, options.CPADir)
 		if cpaCheck.Status == StatusBlocked {
 			block(cpaCheck.Code)
 		}
