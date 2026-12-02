@@ -367,7 +367,7 @@ const v2Pairing = (tag) => ({
 const v2Notes = (tag) =>
   '<!-- cpamp-update\n' +
   JSON.stringify({
-    summary: { zh: '首个 v2 Beta', en: 'First v2 Beta' },
+    summary: { zh: '首个 v2 Beta', en: 'First v2 Beta', ja: '初の v2 Beta' },
     update: {
       breaking: false,
       migration_required: false,

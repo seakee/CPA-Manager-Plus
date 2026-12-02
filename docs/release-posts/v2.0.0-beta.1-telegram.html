@@ -1,12 +1,26 @@
-<b>CPAMP v2.0.0-beta.1 · 首个 v2 Beta 预发布版本</b>
+<b>CPAMP v2.0.0-beta.1 · 首个 v2 公开 Beta 预发布</b>
 
-<b>核心更新</b>
-• <b>CPAMP 品牌与双轨镜像迁移</b>：仓库迁至 <code>cpamp-hq/cpamp</code>（旧链接自动 301 兼容）；主镜像发布至 <code>seakee/cpamp</code> 与 <code>ghcr.io/cpamp-hq/cpamp</code>（<code>2.0.0-beta.1</code> / <code>2.0.0-beta.1-full</code> / <code>beta</code> / <code>beta-full</code>），Docker Hub <code>seakee/cpa-manager-plus</code> 同步推送同摘要 Beta 别名且不触碰 1.x <code>:latest</code>；统一为 <code>cpamp</code> / <code>cpampctl</code> / <code>CPAMP_*</code> 命名并兼容 <code>CPA_MANAGER_*</code>。
-• <b>v2 单容器与多形态部署</b>：提供 Embedded 单容器（<code>full</code> 内置固定 CPA v8.0.55，<code>slim</code> 对接外部 CPA，附 <code>@sha256</code> 锁定 Compose 与配对清单）、可选宿主机单目录 Bind 存储（<code>docker-compose.bind.yml</code>，Beta 须显式指定 <code>CPAMP_IMAGE</code> 为 Beta 标签/摘要）、受控 1.x → v2 升级脚本（<code>bin/upgrade-cpamp-v2.sh</code>），以及 <code>linux/amd64</code> Native 原生包与签名槽位更新包。
-• <b>关键修复与体验优化</b>：完善 CPA 插件目录连续性与不兼容回滚门禁、修复更新状态滞留与 API Key 用量精确展示、保障采集器重启后身份用量连续性、完成前端依赖安全升级并统一页眉页脚与更新中心体验。
+<b>品牌与双轨镜像迁移</b>
+• 仓库迁至 <code>cpamp-hq/cpamp</code>（旧链接自动 301 兼容），CLI 与配置统一为 <code>cpamp</code> / <code>cpampctl</code> / <code>CPAMP_*</code>，保留 <code>CPA_MANAGER_*</code> 回退与原 HKDF 盐值（旧 <code>data.key</code> 无需重加密）。
+• 主镜像发布至 <code>seakee/cpamp</code> 与 <code>ghcr.io/cpamp-hq/cpamp</code>（<code>2.0.0-beta.1</code> / <code>beta</code> 为 <code>slim</code>，<code>2.0.0-beta.1-full</code> / <code>beta-full</code> 为 <code>full</code>）；<code>seakee/cpa-manager-plus</code> 同步推送同摘要 Beta 别名，绝不触碰 1.x <code>:latest</code>。
+
+<b>v2 架构与多形态部署</b>
+• <b>Embedded 单容器</b>：控制面与运行时解耦，支持独立管理/推理前缀；<code>full</code> 内置固定 CPA <code>v8.0.55</code>，<code>slim</code> 对接外部 CPA（<code>&gt;= v8.0.55</code>），附 <code>@sha256</code> 锁定 Compose 与配对清单。
+• <b>宿主机 Bind 存储</b>：新增 <code>docker-compose.bind.yml</code>、<code>bin/cpamp-docker-storage.sh</code> 与 <code>storage-check</code>；Beta 不发布 <code>seakee/cpamp:latest</code>，使用 Bind 须显式设置 <code>CPAMP_IMAGE</code>（如 <code>seakee/cpamp:2.0.0-beta.1-full</code>）。
+• <b>受控升级与 Native 签名自更新</b>：新增 <code>bin/upgrade-cpamp-v2.sh</code>（支持 <code>--target-data-dir</code>、<code>--handoff-compose</code>、<code>--rollback</code>），提供 <code>linux/amd64</code> Native 原生包与 Ed25519 签名槽位自更新包。
+
+<b>核心能力与修复亮点</b>
+• 支持 CPA v7/v8 全量业务配置迁移与单遍线性 fail-closed YAML 扫描，保障 <code>plugins.dir</code> 升级连续性与不兼容槽位回滚门禁。
+• 修复采集器重启后归因 API Key 用量与最后使用时间丢失；暂停监控时历史分析保持可读，对齐 200 分钟状态分桶与精确 USD 悬停金额。
+• 重构系统更新页与抽屉，支持一键签名槽位自更新与 CPA 基线纳管，修复 <code>unknown_version</code> 滞留标记并清零前端高危依赖告警。
 
 <b>升级与范围提示</b>
-• 本版本为 Beta 预发布，<code>releases/latest</code>、<code>install-cpamp.sh</code> 与 <code>seakee/cpa-manager-plus:latest</code> 仍保持 1.x Stable，不会自动切换至 v2。
-• 1.x → v2 不支持单二进制原地覆盖，迁移前请务必备份 <code>data.key</code> 与完整数据目录；首个 Beta 仅支持 <code>linux/amd64</code>（<code>full</code>/Native 内置固定 CPA <code>v8.0.55</code>，外部 CPA 最低兼容 <code>v8.0.55</code>）。
+• <code>releases/latest</code>、<code>install-cpamp.sh</code>、<code>update-index.json</code> 与 <code>seakee/cpa-manager-plus:latest</code> 保持 1.x Stable（<code>v1.14.10</code>），不会自动升级 1.x。
+• 1.x → v2 不支持单二进制原地覆盖，迁移前务必停机备份 <code>data.key</code> 与完整数据目录；首个 Beta 仅支持 <code>linux/amd64</code>。
 
-<a href="https://github.com/cpamp-hq/cpamp/blob/v2.0.0-beta.1/docs/release-notes/v2.0.0-beta.1-zh.md">查看完整更新说明</a> · <a href="https://cpamp-docs.seakee.dev/next/">v2 部署与升级文档</a>
+<b>反馈与交流</b>
+• Bug 反馈：<a href="https://github.com/cpamp-hq/cpamp/issues">GitHub Issues</a>
+• Telegram 群：<a href="https://t.me/cpa_mp">https://t.me/cpa_mp</a>
+• QQ 群：<a href="https://qm.qq.com/q/p75iBd47Xc">https://qm.qq.com/q/p75iBd47Xc</a>
+
+<a href="https://github.com/cpamp-hq/cpamp/blob/v2.0.0-beta.1/docs/release-notes/v2.0.0-beta.1-zh.md">中文说明</a> · <a href="https://github.com/cpamp-hq/cpamp/blob/v2.0.0-beta.1/docs/release-notes/v2.0.0-beta.1-en.md">English</a> · <a href="https://github.com/cpamp-hq/cpamp/blob/v2.0.0-beta.1/docs/release-notes/v2.0.0-beta.1-ja.md">日本語</a> · <a href="https://cpamp-docs.seakee.dev/next/">v2 文档</a>

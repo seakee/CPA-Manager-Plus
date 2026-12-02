@@ -163,6 +163,8 @@ describe('update contract', () => {
     expect(info.content.notes.en).toBe(
       'https://github.com/seakee/CPA-Manager-Plus/blob/v1.14.11/docs/release-notes/v1.14.11-en.md'
     );
+    expect(Object.keys(info.content.notes)).toEqual(['zh', 'en']);
+    expect(info.content.notes.ja).toBeUndefined();
     expect(() =>
       generateReleaseInfo(
         'v1.14.11',
@@ -238,6 +240,7 @@ const v2Notes = (overrides = {}) =>
     summary: {
       zh: '首个 v2 Beta：单镜像双变体（slim/full）、Full Web/API 配对与 linux/amd64 Native 包。',
       en: 'First v2 Beta: single-image dual-variant (slim/full), Full Web/API pairing, and the linux/amd64 Native package.',
+      ja: '初の v2 Beta：単一イメージ二変種（slim/full）、Full Web/API ペアリング、linux/amd64 Native パッケージ。',
     },
     update: {
       breaking: false,
@@ -383,6 +386,16 @@ describe('v2 beta release contract', () => {
       compatibility: { minimum_cpa_version: 'v8.0.55' },
       supported_modes: ['docker', 'native', 'panel-only'],
       supported_platforms: { docker: ['linux/amd64'], native: ['linux/amd64'] },
+    });
+    expect(info.content.summary).toEqual({
+      zh: '首个 v2 Beta：单镜像双变体（slim/full）、Full Web/API 配对与 linux/amd64 Native 包。',
+      en: 'First v2 Beta: single-image dual-variant (slim/full), Full Web/API pairing, and the linux/amd64 Native package.',
+      ja: '初の v2 Beta：単一イメージ二変種（slim/full）、Full Web/API ペアリング、linux/amd64 Native パッケージ。',
+    });
+    expect(info.content.notes).toEqual({
+      zh: `https://github.com/cpamp-hq/cpamp/blob/${v2Tag}/docs/release-notes/${v2Tag}-zh.md`,
+      en: `https://github.com/cpamp-hq/cpamp/blob/${v2Tag}/docs/release-notes/${v2Tag}-en.md`,
+      ja: `https://github.com/cpamp-hq/cpamp/blob/${v2Tag}/docs/release-notes/${v2Tag}-ja.md`,
     });
     expect(info.distribution.docker.version_tag).toBe('2.0.0-beta.1');
     expect(info.distribution.native.assets).toEqual([v2NativeArchiveName(v2Tag)]);
@@ -639,6 +652,55 @@ describe('v2 beta release contract', () => {
         { dryRun: true, allowV2Beta: true, pairing: v2Pairing() }
       )
     ).toThrow(/must declare minimum_cpa_version/);
+  });
+
+  it('requires summary.ja and notes.ja in v2 metadata and schema-2 release-info', () => {
+    const withoutSummaryJa = v2Notes({
+      summary: {
+        zh: '中文摘要',
+        en: 'English summary',
+      },
+    });
+    expect(() =>
+      generateReleaseInfo(v2Tag, v2SourceCommit, withoutSummaryJa, {
+        dryRun: true,
+        allowV2Beta: true,
+        pairing: v2Pairing(),
+      })
+    ).toThrow(/Invalid v2 release content/);
+    expect(() =>
+      generateReleaseInfo(
+        v2Tag,
+        v2SourceCommit,
+        v2Notes({ summary: { zh: '中文摘要', en: 'English summary', ja: '   ' } }),
+        { dryRun: true, allowV2Beta: true, pairing: v2Pairing() }
+      )
+    ).toThrow(/Invalid v2 release content/);
+    expect(() =>
+      generateReleaseInfo(
+        v2Tag,
+        v2SourceCommit,
+        v2Notes({ summary: { zh: '中文摘要', en: 'English summary', ja: 'あ'.repeat(1366) } }),
+        { dryRun: true, allowV2Beta: true, pairing: v2Pairing() }
+      )
+    ).toThrow(/Invalid v2 release content/);
+
+    const info = makeV2Info();
+    const missingSummaryJa = structuredClone(info);
+    delete missingSummaryJa.content.summary.ja;
+    expect(() => validateInfo(missingSummaryJa, v2Tag, { allowV2Beta: true })).toThrow(
+      /Invalid v2 release content/
+    );
+    const missingNotesJa = structuredClone(info);
+    delete missingNotesJa.content.notes.ja;
+    expect(() => validateInfo(missingNotesJa, v2Tag, { allowV2Beta: true })).toThrow(
+      /Invalid v2 release content/
+    );
+    const wrongNotesJa = structuredClone(info);
+    wrongNotesJa.content.notes.ja = `https://github.com/cpamp-hq/cpamp/blob/${v2Tag}/docs/release-notes/${v2Tag}-en.md`;
+    expect(() => validateInfo(wrongNotesJa, v2Tag, { allowV2Beta: true })).toThrow(
+      /Invalid v2 release content/
+    );
   });
 
   it('regenerates the shared consumer fixture from independent golden inputs', () => {

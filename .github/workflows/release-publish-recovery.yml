@@ -142,10 +142,15 @@ jobs:
             exit 1
           fi
 
-          for release_path in \
-            "docs/release-notes/${RELEASE_TAG}-zh.md" \
-            "docs/release-notes/${RELEASE_TAG}-en.md" \
-            "docs/release-posts/${RELEASE_TAG}-telegram.html"; do
+          release_paths=(
+            "docs/release-notes/${RELEASE_TAG}-zh.md"
+            "docs/release-notes/${RELEASE_TAG}-en.md"
+            "docs/release-posts/${RELEASE_TAG}-telegram.html"
+          )
+          if git cat-file -e "${release_sha}:docs/release-notes/${RELEASE_TAG}-ja.md" 2>/dev/null; then
+            release_paths+=("docs/release-notes/${RELEASE_TAG}-ja.md")
+          fi
+          for release_path in "${release_paths[@]}"; do
             if ! git diff --quiet "${release_sha}" origin/main -- "${release_path}"; then
               echo "Current main differs from the tagged release content at ${release_path}." >&2
               exit 1

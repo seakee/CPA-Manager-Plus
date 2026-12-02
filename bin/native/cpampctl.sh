@@ -3782,6 +3782,7 @@ upgrade_app() {
     cpamp.service
     README.md
     README_CN.md
+    README_JA.md
     LICENSE
     THIRD_PARTY_NOTICES.txt
   )

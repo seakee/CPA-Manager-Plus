@@ -1015,13 +1015,22 @@ describe('GitHub Actions workflow integrity', () => {
     expect(ociScript).toContain('STOP: immutable tag ${dest} has ${actual}, expected ${digests[i]}');
     expect(ociScript).toContain('if [ "${post_latest_digest}" != "${pre_latest_digest}" ]; then');
 
-    // DockerHub overview update is a non-blocking leaf job that never strands release publication.
+    // DockerHub overview update is a non-blocking leaf job that never strands release publication
+    // and never routes secret-tainted dockerhub_image through build_and_push_docker outputs.
     expect(docker.find((step) => step.name === 'Update DockerHub overview')).toBeUndefined();
+    expect(jobs.build_and_push_docker.outputs?.dockerhub_image).toBeUndefined();
+    expect(jobs.build_and_push_docker.outputs?.dockerhub_enabled).toBe(
+      '${{ steps.docker_targets.outputs.dockerhub_enabled }}'
+    );
+    const dockerTargetsStep = docker.find((step) => step.id === 'docker_targets');
+    expect(dockerTargetsStep.run).not.toContain('echo "dockerhub_image=');
     const overviewJob = jobs.update_dockerhub_overview;
     expect(overviewJob.needs).toEqual(['preflight', 'build_and_push_docker']);
     const overviewStep = overviewJob.steps.find((step) => step.name === 'Update DockerHub overview');
     expect(overviewStep['continue-on-error']).toBe(true);
-    expect(overviewStep.with.repository).toBe('${{ needs.build_and_push_docker.outputs.dockerhub_image }}');
+    expect(overviewStep.with.repository).toBe(
+      "${{ secrets.DOCKERHUB_USERNAME }}/${{ needs.preflight.outputs.release_major == '2' && 'cpamp' || 'cpa-manager-plus' }}"
+    );
     for (const downstream of ['package_release_assets', 'publish_github_release', 'publish_update_index', 'reconcile_v2_beta_aliases', 'notify_telegram']) {
       const needs = jobs[downstream].needs ?? [];
       expect(Array.isArray(needs) ? needs : [needs]).not.toContain('update_dockerhub_overview');
@@ -1239,6 +1248,7 @@ describe('GitHub Actions workflow integrity', () => {
     expect(notifyJob).toContain('--dev-ref "${release_dev_sha}"');
     expect(notifyJob).toContain('--allow-v2-beta');
     expect(notifyJob).toContain('--allow-v2-ancestor');
+    expect(notifyJob).toContain('"docs/release-notes/${RELEASE_TAG}-ja.md"');
     expect(notifyJob).toContain('git show "${release_sha}:docs/release-posts/');
     expect(notifyJob).toContain('--mode metadata');
     expect(notifyJob).toContain('--dry-run false');

@@ -52,6 +52,7 @@ const triggersFrontend = (filePath) =>
   startsWithPath(filePath, 'tests') ||
   filePath === 'README.md' ||
   filePath === 'README_CN.md' ||
+  filePath === 'README_JA.md' ||
   filePath === 'package.json' ||
   filePath === 'package-lock.json' ||
   // The legacy Pages redirect site is covered by tests/pagesRedirect.test.mjs,

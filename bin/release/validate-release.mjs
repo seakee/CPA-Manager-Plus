@@ -7,6 +7,10 @@ import { assertSupportedVersion, assertV2Rehearsal } from './update-contract.mjs
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const repositoryUrl = 'https://github.com/cpamp-hq/cpamp';
+const githubIssuesUrl = `${repositoryUrl}/issues`;
+const telegramGroupUrl = 'https://t.me/cpa_mp';
+const qqGroupUrl = 'https://qm.qq.com/q/p75iBd47Xc';
+const relativeNoteLinkPattern = /\]\(\.\/?[^)]*release-notes/;
 const maximumTelegramCharacters = 3500;
 const prereleaseIdentifier = String.raw`(?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*)`;
 const releaseTagPattern = new RegExp(
@@ -21,9 +25,10 @@ const runGit = (args) =>
     stdio: ['ignore', 'pipe', 'pipe'],
   }).trim();
 
-const releasePaths = (tag) => ({
+const releasePaths = (tag, { includeJapanese = false } = {}) => ({
   chinese: `docs/release-notes/${tag}-zh.md`,
   english: `docs/release-notes/${tag}-en.md`,
+  ...(includeJapanese ? { japanese: `docs/release-notes/${tag}-ja.md` } : {}),
   telegram: `docs/release-posts/${tag}-telegram.html`,
 });
 
@@ -116,22 +121,81 @@ export const validateTelegramHtml = (body) => {
   return { characters: Array.from(body).length };
 };
 
-export const validateReleaseNotes = ({ tag, chinese, english }) => {
+export const validateReleaseNotes = ({
+  tag,
+  chinese,
+  english,
+  japanese,
+  enforceFeedbackChannels = false,
+}) => {
   parseReleaseTag(tag);
   if (typeof chinese !== 'string' || chinese.trim() === '') fail('Chinese release notes are empty');
   if (typeof english !== 'string' || english.trim() === '') fail('English release notes are empty');
+  const hasJapanese = japanese !== undefined;
+  if (hasJapanese && (typeof japanese !== 'string' || japanese.trim() === '')) {
+    fail('Japanese release notes are empty');
+  }
 
-  const englishLink = expectedLanguageLink(tag, 'en');
   const chineseLink = expectedLanguageLink(tag, 'zh');
+  const englishLink = expectedLanguageLink(tag, 'en');
   if (!chinese.includes(englishLink)) fail(`Chinese release notes must link to ${englishLink}`);
   if (!english.includes(chineseLink)) fail(`English release notes must link to ${chineseLink}`);
-  if (/\]\(\.\/?[^)]*release-notes/.test(chinese) || /\]\(\.\/?[^)]*release-notes/.test(english)) {
+  if (
+    relativeNoteLinkPattern.test(chinese) ||
+    relativeNoteLinkPattern.test(english) ||
+    (hasJapanese && relativeNoteLinkPattern.test(japanese))
+  ) {
     fail('Release note language links must be tag-pinned GitHub blob URLs');
+  }
+
+  if (hasJapanese) {
+    const japaneseLink = expectedLanguageLink(tag, 'ja');
+    if (!chinese.includes(japaneseLink)) fail(`Chinese release notes must link to ${japaneseLink}`);
+    if (!english.includes(japaneseLink)) fail(`English release notes must link to ${japaneseLink}`);
+    if (!japanese.includes(chineseLink)) fail(`Japanese release notes must link to ${chineseLink}`);
+    if (!japanese.includes(englishLink)) fail(`Japanese release notes must link to ${englishLink}`);
+  }
+
+  if (enforceFeedbackChannels) {
+    const prohibitedNonChineseFeedbackPattern =
+      /https?:\/\/(?:t\.me|telegram\.me|qm\.qq\.com)(?:\/|$)/i;
+    if (!chinese.includes(githubIssuesUrl)) {
+      fail(`Chinese release notes must include GitHub Issues feedback link ${githubIssuesUrl}`);
+    }
+    if (!chinese.includes(telegramGroupUrl)) {
+      fail(`Chinese release notes must include Telegram group feedback link ${telegramGroupUrl}`);
+    }
+    if (!chinese.includes(qqGroupUrl)) {
+      fail(`Chinese release notes must include QQ group feedback link ${qqGroupUrl}`);
+    }
+    if (!english.includes(githubIssuesUrl)) {
+      fail(`English release notes must include GitHub Issues feedback link ${githubIssuesUrl}`);
+    }
+    if (
+      english.includes(telegramGroupUrl) ||
+      english.includes(qqGroupUrl) ||
+      prohibitedNonChineseFeedbackPattern.test(english)
+    ) {
+      fail('English release notes must not include Chinese-only Telegram or QQ group links');
+    }
+    if (hasJapanese) {
+      if (!japanese.includes(githubIssuesUrl)) {
+        fail(`Japanese release notes must include GitHub Issues feedback link ${githubIssuesUrl}`);
+      }
+      if (
+        japanese.includes(telegramGroupUrl) ||
+        japanese.includes(qqGroupUrl) ||
+        prohibitedNonChineseFeedbackPattern.test(japanese)
+      ) {
+        fail('Japanese release notes must not include Chinese-only Telegram or QQ group links');
+      }
+    }
   }
 
   return {
     chineseCharacters: Array.from(chinese).length,
     englishCharacters: Array.from(english).length,
+    ...(hasJapanese ? { japaneseCharacters: Array.from(japanese).length } : {}),
   };
 };
 
@@ -147,7 +211,9 @@ export const validateReleaseContent = ({
   const options = { dryRun, allowV2Beta, allowEphemeralSlotKey };
   assertV2Rehearsal(tag, options);
   const version = assertSupportedVersion(tag, options);
-  const paths = releasePaths(tag);
+  const isV2 = version.core[0] === '2';
+  const japanesePath = `docs/release-notes/${tag}-ja.md`;
+  const paths = releasePaths(tag, { includeJapanese: isV2 });
   const missing = Object.values(paths).filter(
     (relativePath) => !fileExists(path.resolve(repoRoot, relativePath))
   );
@@ -155,12 +221,20 @@ export const validateReleaseContent = ({
 
   const chinese = readFile(path.resolve(repoRoot, paths.chinese));
   const english = readFile(path.resolve(repoRoot, paths.english));
+  const hasJapanese = isV2 || fileExists(path.resolve(repoRoot, japanesePath));
+  const japanese = hasJapanese ? readFile(path.resolve(repoRoot, japanesePath)) : undefined;
   const telegram = readFile(path.resolve(repoRoot, paths.telegram));
-  if (version.core[0] === '2') validateReleaseMetadata(tag, chinese, options);
+  if (isV2) validateReleaseMetadata(tag, chinese, options);
   else generateReleaseInfo(tag, '0'.repeat(40), chinese);
   return {
-    paths,
-    notes: validateReleaseNotes({ tag, chinese, english }),
+    paths: hasJapanese && !isV2 ? { ...paths, japanese: japanesePath } : paths,
+    notes: validateReleaseNotes({
+      tag,
+      chinese,
+      english,
+      ...(japanese !== undefined ? { japanese } : {}),
+      enforceFeedbackChannels: isV2,
+    }),
     telegram: validateTelegramHtml(telegram),
   };
 };
@@ -168,9 +242,9 @@ export const validateReleaseContent = ({
 const normalizeChangedPath = (filePath) =>
   filePath.replace(/\r$/, '').replaceAll('\\', '/').replace(/^\.\//, '');
 
-const releaseTagFromPath = (filePath) => {
+export const releaseTagFromPath = (filePath) => {
   const normalizedPath = normalizeChangedPath(filePath);
-  const noteMatch = /^docs\/release-notes\/(.+)-(?:zh|en)\.md$/.exec(normalizedPath);
+  const noteMatch = /^docs\/release-notes\/(.+)-(?:zh|en|ja)\.md$/.exec(normalizedPath);
   if (noteMatch) return noteMatch[1];
   const postMatch = /^docs\/release-posts\/(.+)-telegram\.html$/.exec(normalizedPath);
   if (postMatch) return postMatch[1];
@@ -291,9 +365,13 @@ export const validateReleaseTopology = ({
   const devParents = commitParents(git, devSha);
   if (devParents.length !== 2) fail(`Current dev ${devSha} must be the release PR merge commit`);
 
-  const expected = releasePaths(tag);
-  const expectedFiles = new Set(Object.values(expected));
   const changes = changedNames(git, devParents[0], devSha);
+  const includeJapanese = changes.some(
+    ({ status, path: filePath }) =>
+      status === 'A' && filePath === `docs/release-notes/${tag}-ja.md`
+  );
+  const expected = releasePaths(tag, { includeJapanese });
+  const expectedFiles = new Set(Object.values(expected));
   const changedFiles = new Set(changes.map(({ path: filePath }) => filePath));
   const invalidChanges = changes.filter(
     ({ status, path: filePath }) => status !== 'A' || !expectedFiles.has(filePath)

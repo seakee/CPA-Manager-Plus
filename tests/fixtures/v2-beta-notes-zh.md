@@ -4,7 +4,8 @@
 {
   "summary": {
     "zh": "CPAMP v2.0.0-beta.1 预发布版：单镜像双变体（slim/full）Docker、linux/amd64 Native 与 management.html Lite 面板。",
-    "en": "CPAMP v2.0.0-beta.1 prerelease: single-image dual-variant (slim/full) Docker, linux/amd64 Native, and management.html Lite panel."
+    "en": "CPAMP v2.0.0-beta.1 prerelease: single-image dual-variant (slim/full) Docker, linux/amd64 Native, and management.html Lite panel.",
+    "ja": "CPAMP v2.0.0-beta.1 プレリリース：単一イメージ二変種（slim/full）Docker、linux/amd64 Native、および management.html Lite パネル。"
   },
   "update": {
     "breaking": false,

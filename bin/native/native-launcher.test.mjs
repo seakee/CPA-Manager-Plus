@@ -2320,6 +2320,7 @@ describe('v2 Native linux/amd64 3-process launcher, ctl, and packaging', () => {
       'LICENSE',
       'README.md',
       'README_CN.md',
+      'README_JA.md',
       'data',
       'run',
       'logs',

@@ -586,7 +586,7 @@ describe('cpamp-slot-sign and package-cpamp-slot', () => {
       },
     };
     const notes = `<!-- cpamp-update\n${JSON.stringify({
-      summary: { zh: 'Beta 2', en: 'Beta 2' },
+      summary: { zh: 'Beta 2', en: 'Beta 2', ja: 'Beta 2' },
       update: {
         breaking: false,
         migration_required: false,
