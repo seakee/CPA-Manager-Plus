@@ -204,10 +204,19 @@ func runSimulatedManagerProcess() {
 	}
 
 	if len(args) >= 2 && args[0] == "upgrade" && args[1] == "worker" {
+		markerFile := strings.TrimSpace(os.Getenv("CPAMP_TEST_UPGRADE_REQUIRED_MARKER"))
 		if len(args) >= 3 && args[2] == "--check" {
 			if beh.FailUpgradeWorkerCheck {
 				fmt.Fprintln(os.Stderr, "simulated upgrade worker check failure")
 				os.Exit(1)
+			}
+			if markerFile != "" {
+				if _, err := os.Stat(markerFile); err == nil {
+					fmt.Fprintln(os.Stdout, `{"required":true}`)
+					os.Exit(0)
+				}
+				fmt.Fprintln(os.Stdout, `{"required":false}`)
+				os.Exit(0)
 			}
 			if beh.FailUpgradeWorkerDaemon {
 				fmt.Fprintln(os.Stdout, `{"required":true}`)
@@ -215,6 +224,10 @@ func runSimulatedManagerProcess() {
 			}
 			fmt.Fprintln(os.Stdout, `{"required":false}`)
 			os.Exit(0)
+		}
+		if markerFile != "" {
+			runSimulatedUpgradeWorkerProcess(markerFile)
+			return
 		}
 		fmt.Fprintln(os.Stderr, "simulated upgrade worker daemon startup failure")
 		os.Exit(1)
@@ -288,6 +301,7 @@ func runSimulatedManagerProcess() {
 			"trial_hold":              trialHoldActive.Load(),
 			"trial_hold_started_true": trialHoldStartedTrue,
 			"trial_release_calls":     releaseCount.Load(),
+			"upgrade_socket":          os.Getenv("CPAMP_UPGRADE_WORKER_SOCKET"),
 		})
 		if beh.CrashManagerDuringSoakAfterMS > 0 {
 			soakCrashOnce.Do(func() {
@@ -370,6 +384,63 @@ func runSimulatedManagerProcess() {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	_ = srv.Shutdown(ctx)
 	cancel()
+	os.Exit(0)
+}
+
+func runSimulatedUpgradeWorkerProcess(markerFile string) {
+	if got := strings.TrimSpace(os.Getenv("CPAMP_UPGRADE_RESTART_SIGNAL")); got != "SIGUSR1" {
+		fmt.Fprintf(os.Stderr, "simulated upgrade worker expected CPAMP_UPGRADE_RESTART_SIGNAL=SIGUSR1, got %q\n", got)
+		os.Exit(1)
+	}
+	socketPath := strings.TrimSpace(os.Getenv("CPAMP_UPGRADE_WORKER_SOCKET"))
+	if socketPath == "" {
+		fmt.Fprintln(os.Stderr, "simulated upgrade worker missing CPAMP_UPGRADE_WORKER_SOCKET")
+		os.Exit(1)
+	}
+	if err := os.MkdirAll(filepath.Dir(socketPath), 0o700); err != nil {
+		fmt.Fprintf(os.Stderr, "simulated upgrade worker mkdir: %v\n", err)
+		os.Exit(1)
+	}
+	_ = os.Remove(socketPath)
+	ln, err := net.Listen("unix", socketPath)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "simulated upgrade worker listen %s: %v\n", socketPath, err)
+		os.Exit(1)
+	}
+	defer func() {
+		_ = ln.Close()
+		_ = os.Remove(socketPath)
+	}()
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("/activate", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			w.WriteHeader(http.StatusMethodNotAllowed)
+			return
+		}
+		_ = os.Remove(markerFile)
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{"activated":true}`))
+		if fl, ok := w.(http.Flusher); ok {
+			fl.Flush()
+		}
+		go func() {
+			time.Sleep(25 * time.Millisecond)
+			_ = syscall.Kill(os.Getppid(), syscall.SIGUSR1)
+		}()
+	})
+	srv := &http.Server{Handler: mux}
+	go func() { _ = srv.Serve(ln) }()
+
+	sigCh := make(chan os.Signal, 2)
+	signal.Notify(sigCh, syscall.SIGTERM, syscall.SIGINT)
+	<-sigCh
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	_ = srv.Shutdown(ctx)
+	cancel()
+	_ = ln.Close()
+	_ = os.Remove(socketPath)
 	os.Exit(0)
 }
 
