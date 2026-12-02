@@ -241,13 +241,13 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 
 func writeUsage(w io.Writer) {
 	_, _ = fmt.Fprintln(w, "Usage: cpamp upgrade <subcommand>")
-	_, _ = fmt.Fprintln(w, "  worker [--check | --restart-parent]    serve the authenticated Linux Docker upgrade Unix socket")
-	_, _ = fmt.Fprintln(w, "  preflight --legacy <dir> [--source-version <vX.Y.Z>] [--target-dir DIR] [--scratch-dir DIR] [--json]")
+	_, _ = fmt.Fprintln(w, "  worker [--check | --restart-parent]    serve the authenticated Linux upgrade Unix socket")
+	_, _ = fmt.Fprintln(w, "  preflight --legacy <dir> [--cpa-dir <dir>] [--source-version <vX.Y.Z>] [--target-dir DIR] [--scratch-dir DIR] [--json]")
 	_, _ = fmt.Fprintln(w, "                                      inspect a stopped 1.x source; writes nothing")
 	_, _ = fmt.Fprintln(w, "                                      --target-dir is required when the Manager database path cannot be derived")
-	_, _ = fmt.Fprintln(w, "  run --legacy <dir> [--source-version <vX.Y.Z>] [--target <dir>] [--bundle <dir>] [--scratch-dir DIR] [--json]")
+	_, _ = fmt.Fprintln(w, "  run --legacy <dir> [--cpa-dir <dir>] [--source-version <vX.Y.Z>] [--target <dir>] [--bundle <dir>] [--scratch-dir DIR] [--json]")
 	_, _ = fmt.Fprintln(w, "                                      back up and copy a stopped 1.x source into the v2 data root")
-	_, _ = fmt.Fprintln(w, "  reconcile --legacy <dir> [--source-version <vX.Y.Z>] [--target <dir>] [--bundle <dir>] [--scratch-dir DIR] [--json]")
+	_, _ = fmt.Fprintln(w, "  reconcile --legacy <dir> [--cpa-dir <dir>] [--source-version <vX.Y.Z>] [--target <dir>] [--bundle <dir>] [--scratch-dir DIR] [--json]")
 	_, _ = fmt.Fprintln(w, "            [--acknowledge <YYYY-MM-DD>]... [--acknowledge-parity-gaps]")
 	_, _ = fmt.Fprintln(w, "                                      compare the copied store with the 1.x source and mark")
 	_, _ = fmt.Fprintln(w, "                                      the days that can never be completed again")
@@ -279,6 +279,7 @@ func runPreflight(ctx context.Context, args []string, stdout, stderr io.Writer) 
 	flags := flag.NewFlagSet("upgrade preflight", flag.ContinueOnError)
 	flags.SetOutput(stderr)
 	legacy := flags.String("legacy", "", "1.x source data directory (usage.sqlite, data.key, usage-archives/)")
+	cpaDir := flags.String("cpa-dir", "", "optional stopped 1.x managed CPA directory containing config.yaml")
 	sourceVersion := flags.String("source-version", "", "optional observed 1.x release; the source schema remains the qualification authority")
 	targetDir := flags.String("target-dir", "", "directory on the volume that will receive the upgrade copy; defaults to the Manager data directory")
 	bundle := flags.String("bundle", "", "backup destination when placed outside <target-dir>/upgrade-backup")
@@ -308,6 +309,7 @@ func runPreflight(ctx context.Context, args []string, stdout, stderr io.Writer) 
 	}
 	report, err := upgradeservice.Preflight(ctx, upgradeservice.Options{
 		LegacyRoot:      *legacy,
+		CPADir:          strings.TrimSpace(*cpaDir),
 		DeclaredVersion: strings.TrimSpace(*sourceVersion),
 		TargetDir:       *targetDir,
 		BundleDir:       bundleDir,
@@ -521,6 +523,7 @@ func runCopyIn(ctx context.Context, args []string, stdout, stderr io.Writer) err
 	flags := flag.NewFlagSet("upgrade run", flag.ContinueOnError)
 	flags.SetOutput(stderr)
 	legacy := flags.String("legacy", "", "1.x source data directory (usage.sqlite, data.key, usage-archives/)")
+	cpaDir := flags.String("cpa-dir", "", "optional stopped 1.x managed CPA directory containing config.yaml")
 	sourceVersion := flags.String("source-version", "", "optional observed 1.x release; the source schema remains the qualification authority")
 	target := flags.String("target", "", "v2 data directory; defaults to the Manager data directory when every target member lands there")
 	bundle := flags.String("bundle", "", "backup destination; defaults to <target>/upgrade-backup")
@@ -574,6 +577,7 @@ func runCopyIn(ctx context.Context, args []string, stdout, stderr io.Writer) err
 	declaredVersion := strings.TrimSpace(*sourceVersion)
 	report, err := upgradeservice.Preflight(ctx, upgradeservice.Options{
 		LegacyRoot:      legacyRoot,
+		CPADir:          strings.TrimSpace(*cpaDir),
 		DeclaredVersion: declaredVersion,
 		TargetDir:       targetRoot,
 		BundleDir:       bundleDir,
@@ -600,6 +604,7 @@ func runCopyIn(ctx context.Context, args []string, stdout, stderr io.Writer) err
 	defer func() { _ = lock.Close() }()
 	result, err := upgradeservice.CopyIn(ctx, upgradeservice.Options{
 		LegacyRoot:      legacyRoot,
+		CPADir:          strings.TrimSpace(*cpaDir),
 		DeclaredVersion: declaredVersion,
 		TargetRoot:      targetRoot,
 		BundleDir:       bundleDir,
@@ -613,7 +618,7 @@ func runCopyIn(ctx context.Context, args []string, stdout, stderr io.Writer) err
 	// The run stops at the copy-in by contract: reconciliation is a separate,
 	// authorized step, so the exact command to continue is printed rather than
 	// executed.
-	output.Next = nextReconcileCommand(legacyRoot, targetRoot, bundleDir, strings.TrimSpace(*sourceVersion), bundleOverride != "")
+	output.Next = nextReconcileCommand(legacyRoot, targetRoot, bundleDir, strings.TrimSpace(*sourceVersion), bundleOverride != "", strings.TrimSpace(*cpaDir))
 	writeRunOutput(stdout, *asJSON, output)
 	return nil
 }
@@ -669,6 +674,7 @@ func runReconcile(ctx context.Context, args []string, stdout, stderr io.Writer) 
 	flags := flag.NewFlagSet("upgrade reconcile", flag.ContinueOnError)
 	flags.SetOutput(stderr)
 	legacy := flags.String("legacy", "", "1.x source data directory (usage.sqlite, data.key, usage-archives/)")
+	cpaDir := flags.String("cpa-dir", "", "optional stopped 1.x managed CPA directory containing config.yaml")
 	sourceVersion := flags.String("source-version", "", "optional observed 1.x release; the source schema remains the qualification authority")
 	target := flags.String("target", "", "v2 data directory; defaults to the Manager data directory")
 	bundle := flags.String("bundle", "", "backup destination of the recorded copy-in; defaults to <target>/upgrade-backup")
@@ -739,6 +745,7 @@ func runReconcile(ctx context.Context, args []string, stdout, stderr io.Writer) 
 	}
 	report, err := upgradeservice.Preflight(ctx, upgradeservice.Options{
 		LegacyRoot:           legacyRoot,
+		CPADir:               strings.TrimSpace(*cpaDir),
 		DeclaredVersion:      strings.TrimSpace(*sourceVersion),
 		TargetDir:            targetRoot,
 		BundleDir:            bundleDir,
@@ -776,6 +783,7 @@ func runReconcile(ctx context.Context, args []string, stdout, stderr io.Writer) 
 	defer func() { _ = targetLock.Close() }()
 	reconcileReport, err := upgradeservice.Reconcile(ctx, upgradeservice.Options{
 		LegacyRoot:            legacyRoot,
+		CPADir:                strings.TrimSpace(*cpaDir),
 		DeclaredVersion:       strings.TrimSpace(*sourceVersion),
 		TargetRoot:            targetRoot,
 		BundleDir:             bundleDir,
@@ -833,9 +841,14 @@ func stagePastCopyIn(stage model.UpgradeStage) bool {
 // copy-in. It is printed, never executed: reconciliation is its own step. Every
 // argument is quoted for the shell, not for Go: the operator pastes this line,
 // so a path containing `$` or backticks must reach the command unchanged.
-func nextReconcileCommand(legacyRoot, targetRoot, bundleDir string, declaredVersion string, explicitBundle bool) string {
+func nextReconcileCommand(legacyRoot, targetRoot, bundleDir string, declaredVersion string, explicitBundle bool, cpaDirs ...string) string {
 	command := fmt.Sprintf("cpamp upgrade reconcile --legacy %s --target %s",
 		upgradeservice.ShellQuote(legacyRoot), upgradeservice.ShellQuote(targetRoot))
+	if len(cpaDirs) > 0 {
+		if trimmedCPA := strings.TrimSpace(cpaDirs[0]); trimmedCPA != "" {
+			command += fmt.Sprintf(" --cpa-dir %s", upgradeservice.ShellQuote(trimmedCPA))
+		}
+	}
 	if trimmed := strings.TrimSpace(declaredVersion); trimmed != "" {
 		command += fmt.Sprintf(" --source-version %s", upgradeservice.ShellQuote(trimmed))
 	}

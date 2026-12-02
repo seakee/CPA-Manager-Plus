@@ -59,11 +59,25 @@ func withSocketPeerEnforcement(ctx context.Context, allowed bool) context.Contex
 	return context.WithValue(ctx, peerContextKey{}, peerState{enforced: true, allowed: allowed})
 }
 
-func Serve(context.Context, string, http.Handler) error {
+func Serve(ctx context.Context, socketPath string, handler http.Handler) error {
+	return ServeWithIdentity(ctx, socketPath, handler, DefaultManagerIdentity())
+}
+
+func ServeWithIdentity(_ context.Context, _ string, _ http.Handler, identity ManagerIdentity) error {
+	if err := identity.Validate(); err != nil {
+		return err
+	}
 	return errors.New("upgrade_worker_requires_linux_docker")
 }
 
 func RepairTargetOwnership(targetRoot string) error {
+	return RepairTargetOwnershipFor(targetRoot, ManagerUID, ManagerGID)
+}
+
+func RepairTargetOwnershipFor(targetRoot string, uid, gid int) error {
+	if err := (ManagerIdentity{UID: uid, GID: gid}).Validate(); err != nil {
+		return err
+	}
 	if err := walkTargetOwnership(targetRoot, nil); err != nil {
 		return err
 	}
@@ -76,6 +90,13 @@ type ParentRestart struct {
 	Close    func()
 }
 
-func BindLauncherParentRestart(time.Duration) (ParentRestart, error) {
+func BindLauncherParentRestart(delay time.Duration) (ParentRestart, error) {
+	return BindLauncherParentRestartWithSignal(delay, RestartSignalSIGTERM)
+}
+
+func BindLauncherParentRestartWithSignal(_ time.Duration, signalName string) (ParentRestart, error) {
+	if _, err := ParseRestartSignal(signalName); err != nil {
+		return ParentRestart{}, err
+	}
 	return ParentRestart{}, errors.New("upgrade_worker_requires_linux_docker")
 }

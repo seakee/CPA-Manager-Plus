@@ -35,18 +35,46 @@ import (
 )
 
 const (
-	SourceEnvironment     = "CPAMP_UPGRADE_SOURCE_ROOT"
-	CPARootEnvironment    = "CPAMP_UPGRADE_CPA_ROOT"
-	CPAAuthEnvironment    = "CPAMP_UPGRADE_CPA_AUTH_ROOT"
-	CPAVersionEnvironment = "CPAMP_UPGRADE_CPA_VERSION"
-	BundleDirectory       = "/upgrade/backup/bundle"
-	ManagerUID            = 10002
-	ManagerGID            = 10002
-	defaultJobTimeout     = 30 * time.Minute
+	SourceEnvironment        = "CPAMP_UPGRADE_SOURCE_ROOT"
+	CPARootEnvironment       = "CPAMP_UPGRADE_CPA_ROOT"
+	CPAAuthEnvironment       = "CPAMP_UPGRADE_CPA_AUTH_ROOT"
+	CPAVersionEnvironment    = "CPAMP_UPGRADE_CPA_VERSION"
+	BundleDirEnvironment     = "CPAMP_UPGRADE_BUNDLE_DIR"
+	ManagerUIDEnvironment    = "CPAMP_UPGRADE_MANAGER_UID"
+	ManagerGIDEnvironment    = "CPAMP_UPGRADE_MANAGER_GID"
+	RestartSignalEnvironment = "CPAMP_UPGRADE_RESTART_SIGNAL"
+	RestartSignalSIGTERM     = "SIGTERM"
+	RestartSignalSIGUSR1     = "SIGUSR1"
+	BundleDirectory          = "/upgrade/backup/bundle"
+	ManagerUID               = 10002
+	ManagerGID               = 10002
+	defaultJobTimeout        = 30 * time.Minute
 )
 
 var errAdminStoreUnavailable = errors.New("upgrade_store_unavailable")
 var readReconcilePostRunSnapshot = upgrade.ReadRecordFromSnapshot
+var errRestartSignalInvalid = errors.New("upgrade_restart_signal_invalid")
+
+// ParseRestartSignal validates the optional parent-restart signal name. Empty
+// defaults to SIGTERM (Docker); only SIGTERM and SIGUSR1 (Native activation
+// re-exec) are accepted.
+func ParseRestartSignal(raw string) (string, error) {
+	switch strings.TrimSpace(raw) {
+	case "", RestartSignalSIGTERM:
+		return RestartSignalSIGTERM, nil
+	case RestartSignalSIGUSR1:
+		return RestartSignalSIGUSR1, nil
+	default:
+		return "", fmt.Errorf("%w: unsupported %s (allowed: %s, %s)",
+			errRestartSignalInvalid, RestartSignalEnvironment, RestartSignalSIGTERM, RestartSignalSIGUSR1)
+	}
+}
+
+// ResolveRestartSignalFromEnv reads and validates CPAMP_UPGRADE_RESTART_SIGNAL
+// from the process environment, defaulting to SIGTERM when unset.
+func ResolveRestartSignalFromEnv() (string, error) {
+	return ParseRestartSignal(os.Getenv(RestartSignalEnvironment))
+}
 
 type Options struct {
 	Config          config.Config
@@ -60,9 +88,10 @@ type Options struct {
 	ValidateRestart func() error
 	ImportRuntime   upgrade.CPAImportRuntime
 	VerifyRuntime   upgrade.VerifyRuntime
+	BundleDir       string
+	ManagerOwner    *ManagerIdentity
 
 	// Test seams (nil/empty in production; worker CLI never exposes these to callers).
-	BundleDir                  string
 	JobTimeout                 time.Duration
 	RepairOwnership            func(string) error
 	BeforeExternalSettingsSync func()
@@ -82,11 +111,30 @@ func (o Options) jobTimeout() time.Duration {
 	return defaultJobTimeout
 }
 
+func (o Options) managerIdentity() (ManagerIdentity, error) {
+	if o.ManagerOwner == nil {
+		return DefaultManagerIdentity(), nil
+	}
+	if err := o.ManagerOwner.Validate(); err != nil {
+		return ManagerIdentity{}, err
+	}
+	return *o.ManagerOwner, nil
+}
+
+func (o Options) cpaDir() string {
+	_, dir := cpaConfigPath(o.CPARoot)
+	return dir
+}
+
 func (o Options) repairTarget() error {
 	if o.RepairOwnership != nil {
 		return o.RepairOwnership(o.TargetRoot)
 	}
-	return RepairTargetOwnership(o.TargetRoot)
+	identity, err := o.managerIdentity()
+	if err != nil {
+		return err
+	}
+	return RepairTargetOwnershipFor(o.TargetRoot, identity.UID, identity.GID)
 }
 
 func (o Options) dataKeyPath() string {
@@ -229,6 +277,9 @@ func New(ctx context.Context, options Options) (*Service, error) {
 	if strings.TrimSpace(options.TargetRoot) == "" || strings.TrimSpace(options.SourceRoot) == "" {
 		return nil, errors.New("upgrade_worker_roots_required")
 	}
+	if _, err := options.managerIdentity(); err != nil {
+		return nil, err
+	}
 	options.TargetRoot = filepath.Clean(strings.TrimSpace(options.TargetRoot))
 	options.SourceRoot = filepath.Clean(strings.TrimSpace(options.SourceRoot))
 	if err := upgrade.RefuseOverlappingRoots(options.SourceRoot, options.TargetRoot, options.bundleDir()); err != nil {
@@ -320,6 +371,7 @@ func New(ctx context.Context, options Options) (*Service, error) {
 		initialDays = normalizeDays(op.PendingReconcileDays)
 		if report, preErr := upgrade.Preflight(ctx, upgrade.Options{
 			LegacyRoot:           options.SourceRoot,
+			CPADir:               options.cpaDir(),
 			TargetDir:            options.TargetRoot,
 			ReconcileTargetReady: true,
 		}); preErr == nil && len(report.ParityGaps.AffectedDates) > 0 {
@@ -328,6 +380,7 @@ func New(ctx context.Context, options Options) (*Service, error) {
 	} else if op.Stage == model.UpgradeStageCopyIn && op.HasDomain(model.UpgradeDomainSourceCopy) {
 		if report, preErr := upgrade.Preflight(ctx, upgrade.Options{
 			LegacyRoot:           options.SourceRoot,
+			CPADir:               options.cpaDir(),
 			TargetDir:            options.TargetRoot,
 			ReconcileTargetReady: true,
 		}); preErr == nil && len(report.ParityGaps.AffectedDates) > 0 {
@@ -784,6 +837,7 @@ func (s *Service) sourceMatchesRecordedFingerprint(ctx context.Context) (bool, e
 	}
 	report, err := upgrade.Preflight(ctx, upgrade.Options{
 		LegacyRoot:           s.options.SourceRoot,
+		CPADir:               s.options.cpaDir(),
 		TargetDir:            s.options.TargetRoot,
 		ReconcileTargetReady: true,
 	})
@@ -1166,10 +1220,10 @@ func (s *Service) serveExecute(w http.ResponseWriter, r *http.Request) {
 			flusher.Flush()
 		}
 		// The Content-Length response is flushed before triggering controlled
-		// parent shutdown. An explicit operator retry re-invokes RestartParent,
-		// which coalesces during an active timer window and re-delivers SIGTERM
-		// to the same startup-validated launcher parent only after the prior
-		// timer completed.
+		// parent restart. An explicit operator retry re-invokes RestartParent,
+		// which coalesces during an active timer window and re-delivers the
+		// configured restart signal to the same startup-validated launcher
+		// parent only after the prior timer completed.
 		if err := s.options.RestartParent(); err != nil {
 			s.activationRequested = false
 			s.mu.Lock()
@@ -1332,6 +1386,7 @@ func (s *Service) run(ctx context.Context, request Request) error {
 		}
 		report, err := upgrade.Preflight(ctx, upgrade.Options{
 			LegacyRoot:           o.SourceRoot,
+			CPADir:               o.cpaDir(),
 			TargetDir:            o.TargetRoot,
 			ReconcileTargetReady: true,
 		})

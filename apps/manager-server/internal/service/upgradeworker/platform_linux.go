@@ -45,26 +45,28 @@ func withSocketPeerEnforcement(ctx context.Context, allowed bool) context.Contex
 	return context.WithValue(ctx, peerContextKey{}, peerState{enforced: true, allowed: allowed})
 }
 
-func connectionContext(ctx context.Context, conn net.Conn) context.Context {
-	unixConn, ok := conn.(*net.UnixConn)
-	if !ok {
-		return withSocketPeerEnforcement(ctx, false)
+func connectionContextFor(identity ManagerIdentity) func(context.Context, net.Conn) context.Context {
+	return func(ctx context.Context, conn net.Conn) context.Context {
+		unixConn, ok := conn.(*net.UnixConn)
+		if !ok {
+			return withSocketPeerEnforcement(ctx, false)
+		}
+		raw, err := unixConn.SyscallConn()
+		if err != nil {
+			return withSocketPeerEnforcement(ctx, false)
+		}
+		var (
+			peer    *unix.Ucred
+			credErr error
+		)
+		if err := raw.Control(func(fd uintptr) {
+			peer, credErr = unix.GetsockoptUcred(int(fd), unix.SOL_SOCKET, unix.SO_PEERCRED)
+		}); err != nil || credErr != nil || peer == nil {
+			return withSocketPeerEnforcement(ctx, false)
+		}
+		allowed := peerMatchesPolicy(peer.Pid, peer.Uid, peer.Gid, identity)
+		return withSocketPeerEnforcement(ctx, allowed)
 	}
-	raw, err := unixConn.SyscallConn()
-	if err != nil {
-		return withSocketPeerEnforcement(ctx, false)
-	}
-	var (
-		peer    *unix.Ucred
-		credErr error
-	)
-	if err := raw.Control(func(fd uintptr) {
-		peer, credErr = unix.GetsockoptUcred(int(fd), unix.SOL_SOCKET, unix.SO_PEERCRED)
-	}); err != nil || credErr != nil || peer == nil {
-		return withSocketPeerEnforcement(ctx, false)
-	}
-	allowed := peer.Pid > 0 && (peer.Uid == 0 || peer.Uid == ManagerUID)
-	return withSocketPeerEnforcement(ctx, allowed)
 }
 
 func isArtifactUploadPut(r *http.Request) bool {
@@ -77,6 +79,13 @@ func isArtifactUploadPut(r *http.Request) bool {
 }
 
 func Serve(ctx context.Context, socketPath string, handler http.Handler) error {
+	return ServeWithIdentity(ctx, socketPath, handler, DefaultManagerIdentity())
+}
+
+func ServeWithIdentity(ctx context.Context, socketPath string, handler http.Handler, identity ManagerIdentity) error {
+	if err := identity.Validate(); err != nil {
+		return err
+	}
 	if os.Geteuid() != 0 {
 		return errors.New("upgrade_worker_requires_root")
 	}
@@ -84,8 +93,9 @@ func Serve(ctx context.Context, socketPath string, handler http.Handler) error {
 	if !filepath.IsAbs(cleaned) {
 		return errors.New("upgrade_worker_socket_invalid")
 	}
+	dirMode, sockMode := socketPermissionsForGID(identity.GID)
 	dir := filepath.Dir(cleaned)
-	if err := ensurePrivateDir(dir); err != nil {
+	if err := ensurePrivateDirFor(dir, identity.GID, dirMode); err != nil {
 		return err
 	}
 	if info, err := os.Lstat(cleaned); err == nil {
@@ -108,10 +118,10 @@ func Serve(ctx context.Context, socketPath string, handler http.Handler) error {
 		_ = listener.Close()
 		_ = os.Remove(cleaned)
 	}()
-	if err := os.Chown(cleaned, 0, ManagerGID); err != nil {
+	if err := os.Chown(cleaned, 0, identity.GID); err != nil {
 		return err
 	}
-	if err := os.Chmod(cleaned, 0o660); err != nil {
+	if err := os.Chmod(cleaned, sockMode); err != nil {
 		return err
 	}
 	wrapped := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -131,7 +141,7 @@ func Serve(ctx context.Context, socketPath string, handler http.Handler) error {
 	})
 	server := &http.Server{
 		Handler:           wrapped,
-		ConnContext:       connectionContext,
+		ConnContext:       connectionContextFor(identity),
 		ReadHeaderTimeout: 5 * time.Second,
 		IdleTimeout:       30 * time.Second,
 		MaxHeaderBytes:    16 * 1024,
@@ -164,22 +174,22 @@ func serveHTTPOnListener(ctx context.Context, listener net.Listener, server *htt
 	return err
 }
 
-func ensurePrivateDir(dir string) error {
+func ensurePrivateDirFor(dir string, managerGID int, dirMode os.FileMode) error {
 	parent := filepath.Dir(dir)
 	if info, err := os.Lstat(parent); err != nil || info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
 		return errors.New("upgrade_worker_socket_parent_invalid")
 	}
-	if err := os.MkdirAll(dir, 0o750); err != nil {
+	if err := os.MkdirAll(dir, dirMode); err != nil {
 		return err
 	}
 	info, err := os.Lstat(dir)
 	if err != nil || info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
 		return errors.New("upgrade_worker_socket_dir_invalid")
 	}
-	if err := os.Chown(dir, 0, ManagerGID); err != nil {
+	if err := os.Chown(dir, 0, managerGID); err != nil {
 		return err
 	}
-	return os.Chmod(dir, 0o750)
+	return os.Chmod(dir, dirMode)
 }
 
 // RepairTargetOwnership hands Manager-owned files inside targetRoot (/data) to
@@ -187,8 +197,18 @@ func ensurePrivateDir(dir string) error {
 // targetRoot itself (preserving launcher 0:10002 sticky 01771), runtime-secret,
 // or /runtime.
 func RepairTargetOwnership(targetRoot string) error {
+	return RepairTargetOwnershipFor(targetRoot, ManagerUID, ManagerGID)
+}
+
+// RepairTargetOwnershipFor hands Manager-owned files inside targetRoot to
+// uid:gid using O_NOFOLLOW descriptors without touching targetRoot itself,
+// runtime-secret, or /runtime.
+func RepairTargetOwnershipFor(targetRoot string, uid, gid int) error {
+	if err := (ManagerIdentity{UID: uid, GID: gid}).Validate(); err != nil {
+		return err
+	}
 	return repairTargetOwnershipFD(targetRoot, func(fd int, _ string) error {
-		return unix.Fchownat(fd, "", ManagerUID, ManagerGID, unix.AT_EMPTY_PATH|unix.AT_SYMLINK_NOFOLLOW)
+		return unix.Fchownat(fd, "", uid, gid, unix.AT_EMPTY_PATH|unix.AT_SYMLINK_NOFOLLOW)
 	})
 }
 
@@ -305,11 +325,38 @@ type ParentRestart struct {
 	Close    func()
 }
 
+func resolveUnixRestartSignal(raw string) (unix.Signal, error) {
+	normalized, err := ParseRestartSignal(raw)
+	if err != nil {
+		return 0, err
+	}
+	switch normalized {
+	case RestartSignalSIGTERM:
+		return unix.SIGTERM, nil
+	case RestartSignalSIGUSR1:
+		return unix.SIGUSR1, nil
+	default:
+		return 0, fmt.Errorf("%w: unsupported %s", errRestartSignalInvalid, RestartSignalEnvironment)
+	}
+}
+
 // BindLauncherParentRestart binds controlled SIGTERM delivery to the worker's
 // own launcher parent without accepting any caller-supplied PID or signal.
 // Every parent PID (PID 1 or > 1) must prove it is cpamp-launcher; host init,
 // shells, docker exec, or arbitrary supervisors are refused fail-closed.
 func BindLauncherParentRestart(delay time.Duration) (ParentRestart, error) {
+	return BindLauncherParentRestartWithSignal(delay, RestartSignalSIGTERM)
+}
+
+// BindLauncherParentRestartWithSignal binds controlled signal delivery
+// (restricted to SIGTERM or SIGUSR1) to the worker's own launcher parent.
+// Every parent PID (PID 1 or > 1) must prove it is cpamp-launcher; host init,
+// shells, docker exec, or arbitrary supervisors are refused fail-closed.
+func BindLauncherParentRestartWithSignal(delay time.Duration, signalName string) (ParentRestart, error) {
+	sig, err := resolveUnixRestartSignal(signalName)
+	if err != nil {
+		return ParentRestart{}, err
+	}
 	parent := os.Getppid()
 	if parent < 1 {
 		return ParentRestart{}, errors.New("upgrade worker: --restart-parent requires a valid launcher parent")
@@ -324,12 +371,13 @@ func BindLauncherParentRestart(delay time.Duration) (ParentRestart, error) {
 	return bindLauncherParentRestartWithPidfd(
 		parent,
 		delay,
+		sig,
 		os.Getppid,
 		procStartTimeTicks,
 		isTrustedLauncherPID,
 		unix.PidfdOpen,
-		func(fd int, sig unix.Signal) error {
-			return unix.PidfdSendSignal(fd, sig, nil, 0)
+		func(fd int, s unix.Signal) error {
+			return unix.PidfdSendSignal(fd, s, nil, 0)
 		},
 		unix.Kill,
 		unix.Close,
@@ -339,6 +387,7 @@ func BindLauncherParentRestart(delay time.Duration) (ParentRestart, error) {
 func bindLauncherParentRestartWithPidfd(
 	parent int,
 	delay time.Duration,
+	sig unix.Signal,
 	currentPPID func() int,
 	readStartTicks func(int) (string, error),
 	trustedLauncher func(int) bool,
@@ -347,6 +396,9 @@ func bindLauncherParentRestartWithPidfd(
 	killFn func(pid int, sig unix.Signal) error,
 	closeFn func(fd int) error,
 ) (ParentRestart, error) {
+	if sig != unix.SIGTERM && sig != unix.SIGUSR1 {
+		return ParentRestart{}, fmt.Errorf("%w: unsupported parent restart signal", errRestartSignalInvalid)
+	}
 	pidfd, pidfdErr := openParentPidfd(parent, openFn)
 	if pidfdErr != nil {
 		return ParentRestart{}, pidfdErr
@@ -363,7 +415,7 @@ func bindLauncherParentRestartWithPidfd(
 		trustedLauncher,
 		func() error {
 			if pidfd >= 0 {
-				err := pidfdSignalFn(pidfd, unix.SIGTERM)
+				err := pidfdSignalFn(pidfd, sig)
 				if err == nil {
 					return nil
 				}
@@ -376,7 +428,7 @@ func bindLauncherParentRestartWithPidfd(
 			}
 			// Older kernels or seccomp profiles blocking pidfd_open/pidfd_send_signal
 			// re-verify parent identity before falling back to kill(2).
-			return killFn(parent, unix.SIGTERM)
+			return killFn(parent, sig)
 		},
 		func() {
 			if pidfd >= 0 {

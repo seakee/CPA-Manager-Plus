@@ -369,6 +369,7 @@ func TestParentRestartPidfdSendSignalFallbackAndFailClosed(t *testing.T) {
 		pr, err := bindLauncherParentRestartWithPidfd(
 			77,
 			0,
+			unix.SIGTERM,
 			func() int { return 77 },
 			func(int) (string, error) { return "55555", nil },
 			func(int) bool { return true },
@@ -404,6 +405,7 @@ func TestParentRestartPidfdSendSignalFallbackAndFailClosed(t *testing.T) {
 	prDrift, err := bindLauncherParentRestartWithPidfd(
 		77,
 		0,
+		unix.SIGTERM,
 		func() int { return 77 },
 		func(int) (string, error) { return driftedTicks.Load().(string), nil },
 		func(int) bool { return true },
@@ -437,6 +439,7 @@ func TestParentRestartPidfdSendSignalFallbackAndFailClosed(t *testing.T) {
 		prHard, err := bindLauncherParentRestartWithPidfd(
 			77,
 			0,
+			unix.SIGTERM,
 			func() int { return 77 },
 			func(int) (string, error) { return "55555", nil },
 			func(int) bool { return true },
@@ -459,6 +462,124 @@ func TestParentRestartPidfdSendSignalFallbackAndFailClosed(t *testing.T) {
 		if got := kills.Load(); got != 0 {
 			t.Fatalf("kills for %v = %d, want 0", hardErr, got)
 		}
+	}
+}
+
+func TestParentRestartSignalSelectionSupportsSIGUSR1AndFailsClosed(t *testing.T) {
+	openTempFD := func(t *testing.T) int {
+		t.Helper()
+		f, err := os.CreateTemp(t.TempDir(), "pidfd-sig-*")
+		if err != nil {
+			t.Fatalf("create temp file: %v", err)
+		}
+		dupFD, err := unix.Dup(int(f.Fd()))
+		_ = f.Close()
+		if err != nil {
+			t.Fatalf("dup fd: %v", err)
+		}
+		return dupFD
+	}
+
+	for _, tc := range []struct {
+		raw  string
+		want unix.Signal
+	}{
+		{"", unix.SIGTERM},
+		{"SIGTERM", unix.SIGTERM},
+		{" SIGUSR1 ", unix.SIGUSR1},
+	} {
+		got, err := resolveUnixRestartSignal(tc.raw)
+		if err != nil || got != tc.want {
+			t.Fatalf("resolveUnixRestartSignal(%q) = (%v, %v), want (%v, nil)", tc.raw, got, err, tc.want)
+		}
+	}
+	for _, bad := range []string{"SIGKILL", "SIGINT", "SIGUSR2", "SIGHUP", "sigusr1", "10"} {
+		if _, err := resolveUnixRestartSignal(bad); !errors.Is(err, errRestartSignalInvalid) {
+			t.Fatalf("resolveUnixRestartSignal(%q) err = %v, want %v", bad, err, errRestartSignalInvalid)
+		}
+	}
+	if _, err := BindLauncherParentRestartWithSignal(0, "SIGKILL"); !errors.Is(err, errRestartSignalInvalid) {
+		t.Fatalf("BindLauncherParentRestartWithSignal(SIGKILL) err = %v, want %v", err, errRestartSignalInvalid)
+	}
+	if _, err := bindLauncherParentRestartWithPidfd(
+		77,
+		0,
+		unix.SIGKILL,
+		func() int { return 77 },
+		func(int) (string, error) { return "55555", nil },
+		func(int) bool { return true },
+		func(int, int) (int, error) { t.Fatal("unexpected pidfd open for rejected signal"); return -1, nil },
+		func(int, unix.Signal) error { t.Fatal("unexpected pidfd signal for rejected signal"); return nil },
+		func(int, unix.Signal) error { t.Fatal("unexpected kill for rejected signal"); return nil },
+		unix.Close,
+	); !errors.Is(err, errRestartSignalInvalid) {
+		t.Fatalf("bindLauncherParentRestartWithPidfd(SIGKILL) err = %v, want %v", err, errRestartSignalInvalid)
+	}
+
+	// SIGUSR1 delivered via pidfd_send_signal.
+	var pidfdGot unix.Signal
+	dupFD := openTempFD(t)
+	prPidfd, err := bindLauncherParentRestartWithPidfd(
+		77,
+		0,
+		unix.SIGUSR1,
+		func() int { return 77 },
+		func(int) (string, error) { return "55555", nil },
+		func(int) bool { return true },
+		func(int, int) (int, error) { return dupFD, nil },
+		func(_ int, sig unix.Signal) error {
+			pidfdGot = sig
+			return nil
+		},
+		func(int, unix.Signal) error {
+			t.Fatal("unexpected kill fallback when pidfd succeeded")
+			return nil
+		},
+		unix.Close,
+	)
+	if err != nil {
+		t.Fatalf("bind SIGUSR1 pidfd: %v", err)
+	}
+	if err := prPidfd.Restart(); err != nil {
+		prPidfd.Close()
+		t.Fatalf("SIGUSR1 pidfd Restart: %v", err)
+	}
+	prPidfd.Close()
+	if pidfdGot != unix.SIGUSR1 {
+		t.Fatalf("pidfd delivered %v, want SIGUSR1", pidfdGot)
+	}
+
+	// SIGUSR1 delivered via kill(2) fallback when pidfd_send_signal returns ENOSYS.
+	var killGot unix.Signal
+	fallbackFD := openTempFD(t)
+	prFallback, err := bindLauncherParentRestartWithPidfd(
+		77,
+		0,
+		unix.SIGUSR1,
+		func() int { return 77 },
+		func(int) (string, error) { return "55555", nil },
+		func(int) bool { return true },
+		func(int, int) (int, error) { return fallbackFD, nil },
+		func(int, unix.Signal) error { return unix.ENOSYS },
+		func(pid int, sig unix.Signal) error {
+			if pid != 77 {
+				t.Fatalf("kill pid = %d, want 77", pid)
+			}
+			killGot = sig
+			return nil
+		},
+		unix.Close,
+	)
+	if err != nil {
+		t.Fatalf("bind SIGUSR1 fallback: %v", err)
+	}
+	if err := prFallback.Restart(); err != nil {
+		prFallback.Close()
+		t.Fatalf("SIGUSR1 fallback Restart: %v", err)
+	}
+	prFallback.Close()
+	if killGot != unix.SIGUSR1 {
+		t.Fatalf("kill fallback delivered %v, want SIGUSR1", killGot)
 	}
 }
 
@@ -494,5 +615,53 @@ func TestIsLauncherProcessAtUsesReadableExeAuthoritatively(t *testing.T) {
 	}
 	if !isLauncherProcessAt(procRoot, 43) {
 		t.Fatal("expected readable cpamp-launcher exe to succeed")
+	}
+}
+
+func TestRepairTargetOwnershipForNon10002IdentityPreservesInvariants(t *testing.T) {
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatalf("resolve root: %v", err)
+	}
+	for _, name := range []string{"usage.sqlite", "data.key", "runtime-secret"} {
+		if err := os.WriteFile(filepath.Join(root, name), []byte("x"), 0o600); err != nil {
+			t.Fatalf("write %s: %v", name, err)
+		}
+	}
+	if os.Geteuid() == 0 {
+		for _, identity := range []ManagerIdentity{{UID: 0, GID: 0}, {UID: 10005, GID: 10006}} {
+			if err := RepairTargetOwnershipFor(root, identity.UID, identity.GID); err != nil {
+				t.Fatalf("RepairTargetOwnershipFor(%+v): %v", identity, err)
+			}
+			for _, check := range []struct {
+				path     string
+				uid, gid uint32
+			}{
+				{root, 0, uint32(os.Getegid())},
+				{filepath.Join(root, "usage.sqlite"), uint32(identity.UID), uint32(identity.GID)},
+				{filepath.Join(root, "data.key"), uint32(identity.UID), uint32(identity.GID)},
+				{filepath.Join(root, "runtime-secret"), 0, uint32(os.Getegid())},
+			} {
+				info, statErr := os.Stat(check.path)
+				if statErr != nil {
+					t.Fatalf("stat %s: %v", check.path, statErr)
+				}
+				st := info.Sys().(*syscall.Stat_t)
+				if st.Uid != check.uid || st.Gid != check.gid {
+					t.Fatalf("%s owned by %d:%d, want %d:%d", check.path, st.Uid, st.Gid, check.uid, check.gid)
+				}
+			}
+		}
+		return
+	}
+	// Unprivileged test: self-ownership succeeds while symlinks still fail closed.
+	if err := RepairTargetOwnershipFor(root, os.Geteuid(), os.Getegid()); err != nil {
+		t.Fatalf("unprivileged RepairTargetOwnershipFor(euid:egid): %v", err)
+	}
+	if err := os.Symlink(filepath.Join(root, "runtime-secret"), filepath.Join(root, "usage.sqlite-wal")); err != nil {
+		t.Fatalf("symlink wal: %v", err)
+	}
+	if err := RepairTargetOwnershipFor(root, os.Geteuid(), os.Getegid()); !errors.Is(err, errTargetOwnershipSymlink) {
+		t.Fatalf("symlink wal error = %v, want %v", err, errTargetOwnershipSymlink)
 	}
 }

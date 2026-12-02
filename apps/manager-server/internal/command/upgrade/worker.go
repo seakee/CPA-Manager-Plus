@@ -70,6 +70,14 @@ func runWorker(ctx context.Context, args []string, stdout, stderr io.Writer) err
 		artifactClient = runtimeservice.NewArtifactClientWithTokenSource(cfg.RuntimeURL, tokenSource)
 	}
 
+	managerIdentity, err := upgradeworker.ResolveManagerIdentityFromEnv()
+	if err != nil {
+		return fmt.Errorf("%w: %v", ErrUsage, err)
+	}
+	restartSignal, err := upgradeworker.ResolveRestartSignalFromEnv()
+	if err != nil {
+		return fmt.Errorf("%w: %v", ErrUsage, err)
+	}
 	options := upgradeworker.Options{
 		Config:        cfg,
 		TargetRoot:    target,
@@ -78,11 +86,13 @@ func runWorker(ctx context.Context, args []string, stdout, stderr io.Writer) err
 		CPAAuthRoot:   strings.TrimSpace(os.Getenv(upgradeworker.CPAAuthEnvironment)),
 		CPAVersion:    strings.TrimSpace(os.Getenv(upgradeworker.CPAVersionEnvironment)),
 		PublicOrigin:  strings.TrimSpace(os.Getenv("CPAMP_PUBLIC_ORIGIN")),
+		BundleDir:     strings.TrimSpace(os.Getenv(upgradeworker.BundleDirEnvironment)),
+		ManagerOwner:  &managerIdentity,
 		ImportRuntime: importRuntime,
 		VerifyRuntime: runtimeClient,
 	}
 	if *restart {
-		parentRestart, bindErr := upgradeworker.BindLauncherParentRestart(workerParentRestartDelay)
+		parentRestart, bindErr := upgradeworker.BindLauncherParentRestartWithSignal(workerParentRestartDelay, restartSignal)
 		if bindErr != nil {
 			return bindErr
 		}
@@ -108,7 +118,7 @@ func runWorker(ctx context.Context, args []string, stdout, stderr io.Writer) err
 		Artifact:                    artifactClient,
 		PreserveManagerStore:        true,
 	})
-	err = upgradeworker.Serve(ctx, socket, worker)
+	err = upgradeworker.ServeWithIdentity(ctx, socket, worker, managerIdentity)
 	cancel()
 	worker.Wait()
 	return err
