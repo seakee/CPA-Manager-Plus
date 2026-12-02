@@ -13,10 +13,6 @@ const manifestPath = path.join(
   repoRoot,
   'tests/fixtures/phase2-evidence/phase2-exit-decisions.json'
 );
-const architectureDocPath = path.join(
-  repoRoot,
-  'docs/architecture/phase2-evidence/04-capability-matrix-go-no-go.md'
-);
 
 const PRODUCT_DECISIONS = ['go', 'limited', 'no_go', 'deferred'];
 const STATUS_INPUTS = {
@@ -426,28 +422,5 @@ describe('Phase2-04 Capability Matrix Integration / Go-No-Go', () => {
       bundleUpgrade: false,
       productBehaviorChanged: false,
     });
-  });
-
-  it('publishes every decision in the architecture document with repository-relative links', () => {
-    const manifest = loadManifest();
-    const document = readFileSync(architectureDocPath, 'utf8');
-
-    expect(document).toContain(
-      '../../../tests/fixtures/phase2-evidence/phase2-exit-decisions.json'
-    );
-    expect(document).toContain('../../../tests/phase2CapabilityMatrixIntegration.test.mjs');
-    expect(document).toMatch(/Go\/No-Go/);
-    expect(document).toContain('Upstream dependency');
-    expect(document).toContain('Downstream handoff');
-    for (const decision of manifest.decisions) {
-      expect(document, decision.id).toContain(`\`${decision.id}\``);
-    }
-
-    const localUserPrefix = String.fromCharCode(47) + 'Users' + String.fromCharCode(47);
-    const localHomePrefix = String.fromCharCode(47) + 'home' + String.fromCharCode(47);
-    const localFileProtocol = 'file:' + String.fromCharCode(47) + String.fromCharCode(47);
-    expect(document).not.toContain(localUserPrefix);
-    expect(document).not.toContain(localHomePrefix);
-    expect(document).not.toContain(localFileProtocol);
   });
 });

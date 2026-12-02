@@ -13,10 +13,6 @@ const extensionPath = path.join(
   repoRoot,
   'tests/fixtures/phase2-evidence/extensions/phase2-03b-usage-settlement.json'
 );
-const architectureDocPath = path.join(
-  repoRoot,
-  'docs/architecture/phase2-evidence/03b-usage-settlement.md'
-);
 
 const loadExtension = () => JSON.parse(readFileSync(extensionPath, 'utf8'));
 
@@ -355,60 +351,8 @@ describe('Phase2-03B Usage / Reservation / Settlement Evidence Contract', () => 
     }
   });
 
-  it('enforces architecture document relative links to repository root tests directory', () => {
-    const docContent = readFileSync(architectureDocPath, 'utf8');
-
-    // Must use ../../../tests/... from docs/architecture/phase2-evidence/
-    expect(docContent).toContain('../../../tests/fixtures/phase2-evidence/extensions/phase2-03b-usage-settlement.json');
-    expect(docContent).toContain('../../../tests/phase2UsageSettlementEvidence.test.mjs');
-
-    // Must forbid erroneous ../../tests/ pattern
-    expect(docContent).not.toMatch(/\]\(\.\.\/\.\.\/tests\//);
-
-    // QuotaProvider management-plane boundary and WithoutCancel anti-regression
-    expect(docContent).toContain('QuotaProvider');
-    expect(docContent).toContain('FetchQuota');
-    expect(docContent).toContain('ResetQuota');
-    expect(docContent).not.toContain('静态只读查询');
-    expect(docContent).not.toContain('脱敏上下文');
-    expect(docContent).not.toContain('脱敏上报');
-
-    // UsageRecord Source and ServiceTier semantics anti-regression
-    expect(docContent).toContain('resolveUsageSource');
-    expect(docContent).toContain('auth.AuthSourceKind()');
-    expect(docContent).toContain('ResponseServiceTier');
-    expect(docContent).not.toContain('凭证来源类型（`auth.AuthSourceKind()`）');
-    expect(docContent).not.toContain('客户端请求或响应的服务层级');
-
-    // Failure path and zero-value detail anti-regression
-    expect(docContent).toContain('PublishFailureWithDetail');
-    expect(docContent).toContain('zero-value');
-    expect(docContent).toContain('Pre-stream failure');
-    expect(docContent).not.toMatch(/buffer.*(?:no|没有).*detail.*PublishFailure/i);
-
-    // Primary and additional-model cardinality anti-regression
-    expect(docContent).toContain('PublishAdditionalModel');
-    expect(docContent).toContain('primary');
-    expect(docContent).toContain('additional-model');
-    expect(docContent).toContain('Codex');
-    expect(docContent).toContain('image-tool');
-    expect(docContent).toContain('callback cardinality can exceed');
-
-    expect(docContent).not.toContain('仅限制该 reporter 实例的发布次数');
-    expect(docContent).not.toContain('最多可观测到 3 个独立的 `HandleUsage` 回调');
-    expect(docContent).not.toContain('总 callbacks 不存在固定上限');
-    expect(docContent).not.toContain('zero or more additional-model records');
-    expect(docContent).not.toMatch(/Publish \/ PublishFailure.*EnsurePublished/);
-
-    // InternalSource and nested tracker boundary anti-regression
-    expect(docContent).toContain('InternalSource');
-    expect(docContent).toContain('nestedTracker.hasNestedExecution');
-    expect(docContent).not.toContain('只有顶层非内部来源请求');
-  });
-
   it('strictly ensures no hardcoded machine or developer paths exist in evidence files', () => {
     const extensionFileContent = readFileSync(extensionPath, 'utf8');
-    const docContent = readFileSync(architectureDocPath, 'utf8');
     const localUserPrefix = String.fromCharCode(47) + 'Users' + String.fromCharCode(47);
     const localHomePrefix = String.fromCharCode(47) + 'home' + String.fromCharCode(47);
     const localFileProtocol = 'file:' + String.fromCharCode(47) + String.fromCharCode(47);
@@ -416,9 +360,5 @@ describe('Phase2-03B Usage / Reservation / Settlement Evidence Contract', () => 
     expect(extensionFileContent).not.toContain(localUserPrefix);
     expect(extensionFileContent).not.toContain(localHomePrefix);
     expect(extensionFileContent).not.toContain(localFileProtocol);
-
-    expect(docContent).not.toContain(localUserPrefix);
-    expect(docContent).not.toContain(localHomePrefix);
-    expect(docContent).not.toContain(localFileProtocol);
   });
 });

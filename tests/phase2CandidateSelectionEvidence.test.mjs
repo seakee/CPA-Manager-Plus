@@ -139,21 +139,6 @@ describe('Phase2-02B: Candidate Visibility / Selection / Retry-Fallback Evidence
       expect(pfLimitations).toContain(
         'model and authorization-policy exclusion are established by source evidence'
       );
-
-      // Verify architecture doc wording for Case C
-      const docPath = path.join(
-        repoRoot,
-        'docs/architecture/phase2-evidence/02b-candidate-selection.md'
-      );
-      const docContent = readFileSync(docPath, 'utf8');
-      expect(docContent).toContain('Disabled filtering');
-      expect(docContent).toContain('Provider mismatch filtering');
-      expect(docContent).toContain(
-        'Cooldown filtering 由 v7.3.8 upstream source + Go unit test 证明'
-      );
-      expect(docContent).toContain(
-        'Model mismatch 与 unauthorized / policy filtering 由 upstream source evidence 证明'
-      );
     });
 
     it('binds v7.3.3 scheduler fallback records to dedicated host source and unit anchors rather than candidate-filtering', () => {

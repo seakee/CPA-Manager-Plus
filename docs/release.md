@@ -10,9 +10,10 @@ installed as a global cross-project skill.
 `docs/release-notes/` is reserved for versioned release note files only. Do not
 place process documentation or README files inside that directory.
 
-Formal release notes are technical release records. Community-facing release
-copy is authored separately so it can prioritize user value and readability
-without weakening the technical notes.
+Formal release notes and community-facing release posts are both written for
+real users and operators: prioritize clear user outcomes, accurate commands and
+boundaries, and natural, plain language rather than internal implementation
+jargon.
 
 ## Release Branch Flow
 
@@ -129,6 +130,29 @@ channel rules enforced by `validate-release.mjs`:
 - **Chinese notes (`zh`)**: direct users to GitHub Issues
   (`https://github.com/cpamp-hq/cpamp/issues`), the Telegram group
   (`https://t.me/cpa_mp`), and the QQ group (`https://qm.qq.com/q/p75iBd47Xc`).
+
+### Writing Style (User-Facing, Plain-Language)
+
+Write all release notes (`zh`, `en`, `ja`) and community release posts for real
+users and operators rather than code reviewers:
+
+- **Outcome first, natural prose**: Explain what users can now do, what pain
+  points are fixed, and what action (if any) is required when upgrading. Use
+  clear, natural, idiomatic wording in each language rather than stiff
+  literal translations or internal engineering jargon.
+- **No internal implementation jargon**: Avoid dumping internal function,
+  struct, constant, or component names (for example internal Go symbols,
+  unexposed private API routes, parser/algorithm mechanics, cryptographic salt
+  or key-derivation internals, database query implementation details, or
+  internal error/state codes unless users directly see and act on them).
+- **Keep operational facts 100% exact**: Plain language must never blur real
+  technical contracts. Preserve exact image repositories and tags, CLI
+  commands and flags, environment variable names, version bounds, backup
+  requirements, and rollback caveats.
+- **Keep structure scannable**: Put upgrade safety and key highlights up front,
+  group related fixes into coherent user-facing topics instead of listing raw
+  commit logs, and keep copy-paste quick-start / migration commands clean and
+  directly runnable.
 
 ### Release Metadata Block (`cpamp-update`)
 
