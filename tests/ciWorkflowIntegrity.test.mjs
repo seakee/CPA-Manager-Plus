@@ -1040,7 +1040,7 @@ describe('GitHub Actions workflow integrity', () => {
     expect(pack).toContain('--mode draft');
 
     expect(jobs.publish_github_release.if).toContain("needs.preflight.outputs.dry_run != 'true'");
-    expect(jobs.publish_github_release.if).toContain('always()');
+    expect(jobs.publish_github_release.if).toContain('!cancelled()');
     expect(jobs.publish_update_index.with.allow_v2_beta).toBe("${{ needs.preflight.outputs.release_major == '2' }}");
     expect(jobs.reconcile_v2_beta_aliases.needs).toEqual(['preflight', 'publish_github_release', 'publish_update_index']);
     expect(jobs.reconcile_v2_beta_aliases.if).toBe("needs.preflight.outputs.release_major == '2' && needs.preflight.outputs.dry_run != 'true'");

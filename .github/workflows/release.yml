@@ -1239,7 +1239,7 @@ jobs:
       - inspect_github_release
       - build_and_push_docker
       - package_release_assets
-    if: ${{ always() && needs.preflight.result == 'success' && needs.preflight.outputs.dry_run != 'true' && needs.inspect_github_release.result == 'success' && needs.build_and_push_docker.result == 'success' && (needs.preflight.outputs.release_major == '1' || needs.package_release_assets.result == 'success') }}
+    if: ${{ !cancelled() && needs.preflight.result == 'success' && needs.preflight.outputs.dry_run != 'true' && needs.inspect_github_release.result == 'success' && needs.build_and_push_docker.result == 'success' && (needs.preflight.outputs.release_major == '1' || needs.package_release_assets.result == 'success') }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -1466,7 +1466,7 @@ jobs:
   notify_telegram:
     name: Notify Telegram
     needs: [preflight, publish_github_release, publish_update_index, reconcile_v2_beta_aliases]
-    if: ${{ always() && needs.preflight.result == 'success' && needs.preflight.outputs.dry_run != 'true' && github.run_attempt == 1 && needs.publish_github_release.result == 'success' && needs.publish_update_index.result == 'success' && (needs.preflight.outputs.release_major == '1' || needs.reconcile_v2_beta_aliases.result == 'success') }}
+    if: ${{ !cancelled() && needs.preflight.result == 'success' && needs.preflight.outputs.dry_run != 'true' && github.run_attempt == 1 && needs.publish_github_release.result == 'success' && needs.publish_update_index.result == 'success' && (needs.preflight.outputs.release_major == '1' || needs.reconcile_v2_beta_aliases.result == 'success') }}
     runs-on: ubuntu-latest
     permissions:
       contents: read

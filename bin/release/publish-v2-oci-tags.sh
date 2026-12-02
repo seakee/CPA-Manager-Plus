@@ -13,6 +13,7 @@ set -euo pipefail
 : "${GITHUB_REPOSITORY:?GITHUB_REPOSITORY is required}"
 : "${RUNNER_TEMP:?RUNNER_TEMP is required}"
 : "${REGISTRY_OPERATION:?REGISTRY_OPERATION is required}"
+: "${GHCR_TOKEN:?GHCR_TOKEN is required}"
 
 if ! [[ "${VERSION_TAG}" =~ ^2\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)-beta\.(0|[1-9][0-9]*)$ ]] ||
    [ "v${VERSION_TAG}" != "${RELEASE_TAG}" ]; then
@@ -130,17 +131,19 @@ PY
 # Return 3 only for an explicit registry MANIFEST_UNKNOWN response. Auth,
 # network and other lookup errors must never be treated as a missing tag.
 remote_digest() {
-  local ref="$1" error sha
+  local ref="$1" error lower_error sha
   if error="$(skopeo --override-os linux --override-arch amd64 inspect \
-    --authfile "${authfile}" --raw "docker://${ref}" 2>&1 > "${manifest}")"; then
+    --retry-times 3 --authfile "${authfile}" --raw "docker://${ref}" 2>&1 > "${manifest}")"; then
     test -s "${manifest}" || return 1
     sha="$(sha256sum "${manifest}")" || return 1
     printf 'sha256:%s\n' "${sha%% *}"
-  elif [[ "${error}" == *'manifest unknown'* || "${error}" == *'MANIFEST_UNKNOWN'* ]] &&
-       [[ "${error}" != *'unauthorized'* && "${error}" != *'denied'* ]]; then
-    echo "Registry manifest not found: ${ref}" >&2
-    return 3
   else
+    lower_error="${error,,}"
+    if [[ "${lower_error}" == *'manifest unknown'* || "${lower_error}" == *'manifest_unknown'* ]] &&
+       [[ "${lower_error}" != *'unauthorized'* && "${lower_error}" != *'denied'* ]]; then
+      echo "Registry manifest not found: ${ref}" >&2
+      return 3
+    fi
     printf '%s\n' "${error}" >&2
     return 1
   fi
@@ -206,7 +209,7 @@ legacy_latest_ref=docker.io/seakee/cpa-manager-plus:latest
 pre_latest_digest="$(remote_digest "${legacy_latest_ref}")"
 for i in "${writes[@]}"; do
   echo "Copying verified digest ${digests[i]} to ${targets[i]}"
-  skopeo --override-os linux --override-arch amd64 copy --authfile "${authfile}" \
+  skopeo --override-os linux --override-arch amd64 copy --retry-times 3 --authfile "${authfile}" \
     --preserve-digests "${sources[i]}" "docker://${targets[i]}"
 done
 for i in "${!targets[@]}"; do

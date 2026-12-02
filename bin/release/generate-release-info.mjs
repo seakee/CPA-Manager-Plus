@@ -642,14 +642,24 @@ const parseCliArguments = (argumentsList) => {
     const argument = argumentsList[index];
     if (argument === '--dry-run') {
       const next = argumentsList[index + 1];
-      options.dryRun = options.explicitDryRun = next !== 'false';
-      if (next === 'true' || next === 'false') index += 1;
+      if (next === 'true' || next === 'false') {
+        options.dryRun = options.explicitDryRun = next === 'true';
+        index += 1;
+      } else if (next === '' || /^(?:0|1|true|false|yes|no)$/i.test(next ?? '')) {
+        throw new Error(`Invalid boolean value for --dry-run: ${JSON.stringify(next)}`);
+      } else {
+        options.dryRun = options.explicitDryRun = true;
+      }
     } else if (argument === '--allow-v2-beta') options.allowV2Beta = true;
     else if (argument === '--allow-ephemeral-slot-key') {
       const next = argumentsList[index + 1];
       if (next === 'true' || next === 'false') {
         options.allowEphemeralSlotKey = next === 'true';
         index += 1;
+      } else if (next === '' || /^(?:0|1|true|false|yes|no)$/i.test(next ?? '')) {
+        throw new Error(
+          `Invalid boolean value for --allow-ephemeral-slot-key: ${JSON.stringify(next)}`
+        );
       } else {
         options.allowEphemeralSlotKey = true;
       }
@@ -682,6 +692,9 @@ const parseCliArguments = (argumentsList) => {
   }
   if (options.slotPublicKey !== undefined) {
     options.slotPublicKeyHex = resolveSlotPublicKeyHex(options.slotPublicKey);
+  }
+  if (positional.length > 3) {
+    throw new Error(`Unexpected positional arguments: ${positional.slice(3).join(', ')}`);
   }
   return { options, positional };
 };
