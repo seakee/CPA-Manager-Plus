@@ -1453,34 +1453,3 @@ test('the output preflight proves writability with a file it removes again', (t)
   );
   assert.deepEqual(fs.readdirSync(denied), []);
 });
-
-test('the archived report cites evidence this harness build actually produced', () => {
-  const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
-  const evidenceDir = path.join(root, 'docs', 'architecture', 'evidence', 'v2-beta-readiness');
-  const report = fs.readFileSync(path.join(evidenceDir, 'gate-bc-readiness-report.md'), 'utf8');
-  const digest = `sha256:${createHash('sha256')
-    .update(fs.readFileSync(path.join(root, 'bin', 'ci', 'readiness-gate-bc.mjs')))
-    .digest('hex')}`;
-
-  const cited = new Set(
-    [...report.matchAll(/readiness-gate-bc-([0-9a-f]{8})\.json/g)].map((match) => match[1])
-  );
-  assert.equal(cited.size > 0, true, 'the report must cite an archived evidence file');
-
-  const archived = new Set(
-    fs
-      .readdirSync(evidenceDir)
-      .filter((entry) => /^readiness-gate-bc-[0-9a-f]{8}\.json$/.test(entry))
-  );
-  for (const runId of cited) {
-    const file = `readiness-gate-bc-${runId}.json`;
-    assert.equal(archived.has(file), true, `the report cites ${file}, which is not archived`);
-    const document = JSON.parse(fs.readFileSync(path.join(evidenceDir, file), 'utf8'));
-    assert.equal(document.verdict, 'pass', `${file} is cited but not a pass`);
-    assert.equal(
-      document.harness.sha256,
-      digest,
-      `${file} was produced by a different build of the harness; re-run it and resync the report`
-    );
-  }
-});

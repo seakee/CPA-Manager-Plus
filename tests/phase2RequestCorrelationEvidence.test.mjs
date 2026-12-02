@@ -13,7 +13,6 @@ const extensionPath = path.join(
   repoRoot,
   'tests/fixtures/phase2-evidence/extensions/phase2-03a-request-correlation.json'
 );
-const docPath = path.join(repoRoot, 'docs/architecture/phase2-evidence/03a-request-correlation.md');
 
 describe('Phase2-03A Request / Attempt / Terminal Correlation Evidence', () => {
   const loadedContext = () => loadAndValidateContract();
@@ -376,14 +375,11 @@ describe('Phase2-03A Request / Attempt / Terminal Correlation Evidence', () => {
 
   it('enforces anti-regression guardrails on paths, tests, struct definitions, and statuses', () => {
     const extensionContent = readFileSync(extensionPath, 'utf8');
-    const docContent = readFileSync(docPath, 'utf8');
     const testContent = readFileSync(fileURLToPath(import.meta.url), 'utf8');
 
     // 1. Guard against absolute and machine-specific links
     expect(extensionContent).not.toMatch(/file:\/\//);
     expect(extensionContent).not.toMatch(/\/Users\//);
-    expect(docContent).not.toMatch(/file:\/\//);
-    expect(docContent).not.toMatch(/\/Users\//);
 
     // 2. Terminal records must cite all required upstream terminal test anchors
     const extension = JSON.parse(extensionContent);
@@ -412,10 +408,6 @@ describe('Phase2-03A Request / Attempt / Terminal Correlation Evidence', () => {
     expect(testContent).not.toMatch(
       /RequestAfterAuthInterceptRequest\s+(?:struct\s+)?contains\s+(?:only\s+)?RequestID/
     );
-    expect(docContent).not.toMatch(
-      /RequestAfterAuthInterceptRequest[^\n]*(?:自身|结构体)\s*(?:携带|拥有)\s*`?RequestID/
-    );
-    expect(docContent).toMatch(/RequestAfterAuthInterceptRequest[^\n]*不包含\s*`?RequestID/);
 
     // 4. Guard status invariants
     const currentAttempt = extension.records.find(

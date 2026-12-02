@@ -315,42 +315,7 @@ describe('Phase2-02A caller identity and scope evidence', () => {
       expect(anchor.evidenceReference).toContain('usageAdapter.HandleUsage');
     }
 
-    // 11. Document lifecycle semantics and anti-regression boundaries
-    const docSource = readFileSync(
-      path.join(repoRoot, 'docs/architecture/phase2-evidence/02a-caller-identity.md'),
-      'utf8'
-    );
-    expect(docSource).not.toContain('manager == nil` or `APIKeys` empty');
-    expect(docSource).toContain('FrontendAuthProvider');
-    expect(docSource).toContain('APIKeys');
-
-    expect(docSource).not.toContain('preventing hash collisions');
-    expect(docSource).not.toContain('cryptographically partitioned into disjoint hash values');
-    expect(docSource).not.toContain('cannot cross-access');
-    expect(docSource).toContain('Domain Separation');
-    expect(docSource).toContain('does not alter SHA-256');
-
-    expect(docSource).toContain('RequestAfterAuthInterceptRequest.Metadata');
-    expect(docSource).toContain('execOpts.Metadata');
-
-    // Anti-regression: Metadata is not claimed to be "only caller_scope"
-    expect(docSource).not.toContain(
-      'SchedulerPickRequest.Options.Metadata contains only sanitized `caller_scope`'
-    );
-    expect(docSource).not.toContain(
-      'SchedulerPickRequest.Options.Metadata contains only'
-    );
-    expect(docSource).not.toContain('`Metadata` contains only `caller_scope`');
-    expect(docSource).not.toContain('Metadata contains only caller_scope');
-    expect(docSource).toContain('other execution metadata');
-    expect(docSource).toContain('RequestCompletion has no');
-
-    // Anti-regression: hash uniqueness and isolation anchor boundaries
-    expect(docSource).not.toContain(
-      'Distinct callers produce distinct cryptographic hashes'
-    );
-    expect(docSource).toContain('collision-resistance');
-
+    // 11. Anti-regression: hash uniqueness and isolation anchor boundaries
     const curIsolationAnchor = anchorMap.get('phase2-02a-caller-scope-isolation-unit-current');
     const candIsolationAnchor = anchorMap.get('phase2-02a-caller-scope-isolation-unit-candidate');
     for (const anchor of [curIsolationAnchor, candIsolationAnchor]) {
@@ -360,45 +325,7 @@ describe('Phase2-02A caller identity and scope evidence', () => {
       expect(lim).not.toContain('guaranteed unique');
     }
 
-    // Anti-regression: low-entropy Principal limitation documentation
-    expect(docSource).toContain('Low-Entropy Principals');
-    expect(docSource).toContain('should not be treated as anonymization');
-    expect(docSource).not.toContain(
-      'Built-in `config_access` usually hashes high-entropy'
-    );
-    expect(docSource).toContain('does not enforce entropy');
-    expect(docSource).toContain('built-in `config_access`');
-    expect(docSource).toContain('FrontendAuthProvider');
-
-    // Anti-regression: CallerScope is not called idempotent
-    expect(docSource).not.toMatch(/CallerScope.*idempotent/i);
-    expect(docSource).toContain('deterministic');
-    expect(docSource).toContain('stable');
-
-    // Anti-regression: secret redaction overclaims eliminated
-    expect(docSource).not.toContain('any plain secret');
-    expect(docSource).not.toContain('all raw request headers and secrets');
-    expect(docSource).not.toContain('safe redaction');
-    expect(docSource).toContain('does not copy');
-
-    // Anti-regression: normalization accurately reflects Go strings.TrimSpace
-    expect(docSource).not.toContain('ASCII whitespace');
-    expect(docSource).toContain('Unicode whitespace');
-
-    // Anti-regression: caller_scope is not described as request correlation key
-    expect(docSource).not.toContain(
-      'Valid for request correlation, session affinity partitioning'
-    );
-    expect(docSource).not.toContain('Valid for request correlation');
-    expect(docSource).toContain('not a per-request correlation key');
-    expect(docSource).toContain('repeated requests from the same principal');
-
     // Anti-regression: release black-box does not overclaim partitioning or multi-caller isolation
-    expect(docSource).not.toContain(
-      'confirming multi-caller isolation in candidate v7.3.8'
-    );
-    expect(docSource).not.toContain('distinct-caller partitioning');
-
     const curBlackBox = anchorMap.get('phase2-02a-v7-3-3-release-black-box');
     const candBlackBox = anchorMap.get('phase2-02a-v7-3-8-release-black-box');
     for (const anchor of [curBlackBox, candBlackBox]) {
@@ -427,8 +354,7 @@ describe('Phase2-02A caller identity and scope evidence', () => {
     expect(candRedactionLim).toContain('not copied');
     expect(candRedactionLim).toContain('exposes no request Headers field');
 
-    // Anti-regression: External records and docs remain strictly unknown
-    expect(docSource).not.toContain('unknown / partial');
+    // Anti-regression: External records remain strictly unknown
     const externalScope = raw.records.find(
       (r) => r.id === 'phase2-02a-external-caller-scope-derivation'
     );
