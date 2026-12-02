@@ -98,6 +98,26 @@ const SELF_UPDATE_ERROR_KEYS: Record<
     key: 'manager_updates.slot_error_slot_conflict',
     suggestManualUpgrade: false,
   },
+  download_failed: {
+    key: 'manager_updates.slot_error_download_failed',
+    suggestManualUpgrade: false,
+  },
+  archive_invalid: {
+    key: 'manager_updates.slot_error_archive_invalid',
+    suggestManualUpgrade: false,
+  },
+  sha256_mismatch: {
+    key: 'manager_updates.slot_error_sha256_mismatch',
+    suggestManualUpgrade: false,
+  },
+  archive_too_large: {
+    key: 'manager_updates.slot_error_archive_too_large',
+    suggestManualUpgrade: false,
+  },
+  slot_busy: {
+    key: 'manager_updates.slot_error_slot_busy',
+    suggestManualUpgrade: false,
+  },
 };
 
 export function resolveSelfUpdateErrorGuidance(
@@ -106,12 +126,23 @@ export function resolveSelfUpdateErrorGuidance(
   t: TranslateFn
 ): SelfUpdateErrorGuidance {
   const normalizedCode = code.trim() || 'request_failed';
-  const normalizedMessage = message.trim() || normalizedCode || t('common.unknown_error');
-  const mapped = SELF_UPDATE_ERROR_KEYS[normalizedCode];
+  const trimmedMessage = message.trim();
+  const normalizedMessage = trimmedMessage || normalizedCode || t('common.unknown_error');
+  const mapped = Object.prototype.hasOwnProperty.call(SELF_UPDATE_ERROR_KEYS, normalizedCode)
+    ? SELF_UPDATE_ERROR_KEYS[normalizedCode]
+    : undefined;
   if (mapped) {
     return {
       text: t(mapped.key, { code: normalizedCode, message: normalizedMessage }),
       suggestManualUpgrade: mapped.suggestManualUpgrade,
+    };
+  }
+  if (!trimmedMessage || trimmedMessage === normalizedCode) {
+    return {
+      text: t('manager_updates.slot_error_failed_code_only', {
+        code: normalizedCode,
+      }),
+      suggestManualUpgrade: false,
     };
   }
   return {
