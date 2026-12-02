@@ -41,8 +41,8 @@ jobs:
             echo "Telegram recovery requires explicit resend confirmation." >&2
             exit 1
           fi
-          if [ "${EVENT_REF}" != "refs/heads/main" ]; then
-            echo "Telegram recovery must be dispatched from main; received ${EVENT_REF}." >&2
+          if [ "${EVENT_REF}" != "refs/heads/main" ] && [ "${EVENT_REF}" != "refs/heads/v2" ]; then
+            echo "Telegram recovery must be dispatched from main (1.x) or v2 (v2 Beta); received ${EVENT_REF}." >&2
             exit 1
           fi
 
@@ -61,73 +61,118 @@ jobs:
       - name: Resolve immutable release source
         id: release_source
         shell: bash
+        env:
+          EVENT_REF: ${{ github.ref }}
         run: |
           set -euo pipefail
 
-          prerelease="$(node --input-type=module - "${RELEASE_TAG}" <<'NODE'
+          release_meta="$(node --input-type=module - "${RELEASE_TAG}" "${EVENT_REF}" <<'NODE'
+          import { assertSupportedVersion, parseVersion } from './bin/release/update-contract.mjs';
           import { parseReleaseTag } from './bin/release/validate-release.mjs';
 
-          try {
-            process.stdout.write(String(parseReleaseTag(process.argv[2]).prerelease));
-          } catch (error) {
-            console.error(error instanceof Error ? error.message : String(error));
-            process.exit(1);
+          const tag = process.argv[2];
+          const eventRef = process.argv[3];
+          const parsed = parseReleaseTag(tag);
+          const version = parseVersion(tag);
+          const major = version.core[0];
+          if (major === '2') {
+            assertSupportedVersion(tag, { allowV2Beta: true });
+            if (eventRef !== 'refs/heads/v2') {
+              throw new Error(`v2 Beta Telegram recovery must be dispatched from v2; received ${eventRef}.`);
+            }
+          } else if (eventRef !== 'refs/heads/main') {
+            throw new Error(`1.x Telegram recovery must be dispatched from main; received ${eventRef}.`);
           }
+          process.stdout.write(`${major} ${String(parsed.prerelease)}`);
           NODE
           )"
+          read -r release_major prerelease <<<"${release_meta}"
 
           release_sha="$(git rev-parse --verify "refs/tags/${RELEASE_TAG}^{commit}")"
           release_body="${RUNNER_TEMP}/${RELEASE_TAG}-release-notes.md"
           release_post="${RUNNER_TEMP}/${RELEASE_TAG}-telegram.html"
           git show "${release_sha}:docs/release-notes/${RELEASE_TAG}-zh.md" > "${release_body}"
           git show "${release_sha}:docs/release-posts/${RELEASE_TAG}-telegram.html" > "${release_post}"
+          echo "release_major=${release_major}" >> "${GITHUB_OUTPUT}"
           echo "release_sha=${release_sha}" >> "${GITHUB_OUTPUT}"
           echo "prerelease=${prerelease}" >> "${GITHUB_OUTPUT}"
           echo "release_body=${release_body}" >> "${GITHUB_OUTPUT}"
           echo "release_post=${release_post}" >> "${GITHUB_OUTPUT}"
 
       - name: Fetch protected branch refs
+        env:
+          RELEASE_MAJOR: ${{ steps.release_source.outputs.release_major }}
         run: |
           set -euo pipefail
-          git fetch --no-tags origin \
-            +refs/heads/main:refs/remotes/origin/main \
-            +refs/heads/dev:refs/remotes/origin/dev
+          if [ "${RELEASE_MAJOR}" = "2" ]; then
+            git fetch --no-tags origin +refs/heads/v2:refs/remotes/origin/v2
+          else
+            git fetch --no-tags origin \
+              +refs/heads/main:refs/remotes/origin/main \
+              +refs/heads/dev:refs/remotes/origin/dev
+          fi
 
       - name: Validate tagged release provenance
         env:
+          RELEASE_MAJOR: ${{ steps.release_source.outputs.release_major }}
           RELEASE_SHA: ${{ steps.release_source.outputs.release_sha }}
         run: |
           set -euo pipefail
 
-          release_dev_sha="$(git rev-parse --verify "${RELEASE_SHA}^2")"
-          if ! git merge-base --is-ancestor "${RELEASE_SHA}" origin/main; then
-            echo "Tagged release ${RELEASE_SHA} is no longer contained in origin/main." >&2
-            exit 1
-          fi
-          if ! git merge-base --is-ancestor "${release_dev_sha}" origin/dev; then
-            echo "Tagged release dev commit ${release_dev_sha} is no longer contained in origin/dev." >&2
-            exit 1
-          fi
-
-          for release_path in \
-            "docs/release-notes/${RELEASE_TAG}-zh.md" \
-            "docs/release-notes/${RELEASE_TAG}-en.md" \
-            "docs/release-posts/${RELEASE_TAG}-telegram.html"; do
-            if ! git diff --quiet "${RELEASE_SHA}" -- "${release_path}"; then
-              echo "Current main differs from the tagged release content at ${release_path}." >&2
+          if [ "${RELEASE_MAJOR}" = "2" ]; then
+            if ! git merge-base --is-ancestor "${RELEASE_SHA}" origin/v2; then
+              echo "Tagged v2 Beta release ${RELEASE_SHA} is no longer contained in origin/v2." >&2
               exit 1
             fi
-          done
 
-          npm run --silent release:validate -- \
-            --tag "${RELEASE_TAG}" \
-            --sha "${RELEASE_SHA}" \
-            --main-ref "${RELEASE_SHA}" \
-            --dev-ref "${release_dev_sha}"
+            for release_path in \
+              "docs/release-notes/${RELEASE_TAG}-zh.md" \
+              "docs/release-notes/${RELEASE_TAG}-en.md" \
+              "docs/release-posts/${RELEASE_TAG}-telegram.html"; do
+              if ! git diff --quiet "${RELEASE_SHA}" -- "${release_path}"; then
+                echo "Current v2 differs from the tagged release content at ${release_path}." >&2
+                exit 1
+              fi
+            done
+
+            npm run --silent release:validate -- \
+              --tag "${RELEASE_TAG}" \
+              --sha "${RELEASE_SHA}" \
+              --allow-v2-beta \
+              --allow-v2-ancestor \
+              --v2-ref origin/v2
+          else
+            release_dev_sha="$(git rev-parse --verify "${RELEASE_SHA}^2")"
+            if ! git merge-base --is-ancestor "${RELEASE_SHA}" origin/main; then
+              echo "Tagged release ${RELEASE_SHA} is no longer contained in origin/main." >&2
+              exit 1
+            fi
+            if ! git merge-base --is-ancestor "${release_dev_sha}" origin/dev; then
+              echo "Tagged release dev commit ${release_dev_sha} is no longer contained in origin/dev." >&2
+              exit 1
+            fi
+
+            for release_path in \
+              "docs/release-notes/${RELEASE_TAG}-zh.md" \
+              "docs/release-notes/${RELEASE_TAG}-en.md" \
+              "docs/release-posts/${RELEASE_TAG}-telegram.html"; do
+              if ! git diff --quiet "${RELEASE_SHA}" -- "${release_path}"; then
+                echo "Current main differs from the tagged release content at ${release_path}." >&2
+                exit 1
+              fi
+            done
+
+            npm run --silent release:validate -- \
+              --tag "${RELEASE_TAG}" \
+              --sha "${RELEASE_SHA}" \
+              --main-ref "${RELEASE_SHA}" \
+              --dev-ref "${release_dev_sha}"
+          fi
 
       - name: Require an existing published GitHub Release
         shell: bash
         env:
+          RELEASE_MAJOR: ${{ steps.release_source.outputs.release_major }}
           EXPECTED_PRERELEASE: ${{ steps.release_source.outputs.prerelease }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           RELEASE_BODY: ${{ steps.release_source.outputs.release_body }}
@@ -149,12 +194,19 @@ jobs:
             exit 1
           fi
 
+          v2_args=()
+          if [ "${RELEASE_MAJOR}" = "2" ]; then
+            v2_args+=(--allow-v2-beta true)
+          fi
+
           node bin/release/verify-published-release.mjs \
             --mode metadata \
+            --dry-run false \
             --tag "${RELEASE_TAG}" \
             --body-path "${RELEASE_BODY}" \
             --release-json "${release_json}" \
-            --prerelease "${EXPECTED_PRERELEASE}"
+            --prerelease "${EXPECTED_PRERELEASE}" \
+            ${v2_args[@]+"${v2_args[@]}"}
 
       - name: Send Telegram release notification
         shell: bash

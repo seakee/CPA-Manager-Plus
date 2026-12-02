@@ -1253,6 +1253,7 @@ export function verifyEmbeddedReleaseArtifacts({
   evidence,
   composeText,
   pairing,
+  expectedVersion = undefined,
   evidenceDir = null,
   roleOciPaths = null,
   apiContractPath = null,
@@ -1267,7 +1268,16 @@ export function verifyEmbeddedReleaseArtifacts({
   if (pairing.schema_version !== 1) {
     fail(`unsupported pairing schema_version: ${String(pairing.schema_version)}`);
   }
+  // Node --verify --version checks pairing version and tag consistency. Full
+  // OCI label, provenance, candidateVersionClaim and Go linker buildinfo
+  // stamping against VERSION_TAG is enforced by verify-embedded-candidate.py.
   const version = validateVersionTag(pairing.version);
+  if (expectedVersion !== undefined) {
+    const checkedExpected = validateVersionTag(expectedVersion);
+    if (version !== checkedExpected) {
+      fail(`pairing version (${version}) differs from expected version (${checkedExpected})`);
+    }
+  }
   if (pairing.source_commit !== evidence.sourceCommitClaim) {
     fail(
       `pairing source_commit (${String(pairing.source_commit)}) differs from candidate evidence (${evidence.sourceCommitClaim})`
@@ -1610,6 +1620,7 @@ export function runCli(argv = process.argv.slice(2)) {
       evidence,
       composeText,
       pairing,
+      expectedVersion: cli.version,
       evidenceDir,
       roleOciPaths: Object.keys(cli.roleOciPaths).length ? cli.roleOciPaths : null,
     });

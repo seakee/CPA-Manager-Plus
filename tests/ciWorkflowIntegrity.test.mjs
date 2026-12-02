@@ -901,19 +901,21 @@ describe('GitHub Actions workflow integrity', () => {
   });
 
   it('serializes every publishing stage behind release preflight', () => {
-    const workflow = readWorkflow('release.yml');
+    const workflow = parseYaml(readWorkflow('release.yml'));
     for (const jobName of [
       'build_release_assets',
       'inspect_github_release',
       'build_and_push_docker',
+      'update_dockerhub_overview',
+      'package_release_assets',
       'publish_github_release',
+      'publish_update_index',
+      'reconcile_v2_beta_aliases',
       'notify_telegram',
     ]) {
-      const job = jobBlock(workflow, jobName);
-      expect(
-        /needs:\s*preflight|needs:[\s\S]*?\n\s+- preflight/.test(job),
-        `${jobName} must depend on preflight`
-      ).toBe(true);
+      const needs = workflow.jobs[jobName]?.needs;
+      const list = Array.isArray(needs) ? needs : needs ? [needs] : [];
+      expect(list, `${jobName} must depend on preflight`).toContain('preflight');
     }
   });
 
@@ -941,7 +943,9 @@ describe('GitHub Actions workflow integrity', () => {
     ['workflow_dispatch', 'refs/heads/main', 'v1.14.11', 'true', true],
     ['workflow_dispatch', 'refs/heads/main', 'v2.0.0-beta.1', 'false', false],
     ['workflow_dispatch', 'refs/heads/v2', 'v2.0.0-beta.1', 'false', false],
-    ['push', 'refs/tags/v2.0.0-beta.1', 'v2.0.0-beta.1', '', false],
+    ['push', 'refs/tags/v2.0.0-beta.1', 'v2.0.0-beta.1', '', true],
+    ['push', 'refs/tags/v2.0.0', 'v2.0.0', '', false],
+    ['push', 'refs/tags/v2.0.0-rc.1', 'v2.0.0-rc.1', '', false],
     ['workflow_dispatch', 'refs/heads/v2', 'v2.0.0', 'true', false],
     ['workflow_dispatch', 'refs/heads/v2', 'v2.0.0-rc.1', 'true', false],
   ])('enforces release context gates: %s %s %s dry=%s', (event, ref, tag, dryRun, accepted) => {
@@ -956,37 +960,98 @@ describe('GitHub Actions workflow integrity', () => {
         },
       });
       expect(result.status === 0, result.stderr).toBe(accepted);
-      if (tag.startsWith('v2.') && (event === 'push' || dryRun === 'false'))
-        expect(result.stderr).toContain('v2 real release publishing requires explicit maintainer gate unlock');
-      if (accepted && tag.startsWith('v2.'))
-        expect(readFileSync(path.join(scratch, 'output'), 'utf8')).toContain('release_major=2');
+      if (tag === 'v2.0.0' || tag === 'v2.0.0-rc.1') {
+        expect(result.stderr).toContain('v2 Stable and RC remain fail-closed');
+      } else if (tag.startsWith('v2.') && event === 'workflow_dispatch' && dryRun === 'false') {
+        expect(result.stderr).toContain('v2 Beta workflow_dispatch only allows dry_run=true');
+      }
+      if (accepted && tag.startsWith('v2.')) {
+        const output = readFileSync(path.join(scratch, 'output'), 'utf8');
+        expect(output).toContain('release_major=2');
+        expect(output).toContain(`version_tag=${tag.slice(1)}`);
+        expect(output).toContain('prerelease=true');
+        expect(output).toContain('channel=beta');
+        expect(output).toContain(`dry_run=${event === 'push' ? 'false' : 'true'}`);
+      }
     } finally { rmSync(scratch, { recursive: true, force: true }); }
   });
 
-  it('keeps the v2 candidate and six-asset rehearsal separate from the 1.x producers', () => {
-    const workflow = parseYaml(readWorkflow('release.yml'));
+  it('keeps v2 Beta candidate build push-free, publishes immutable tags safely, reconciles aliases post-publication, and guards 1.x latest', () => {
+    const rawWorkflow = readWorkflow('release.yml');
+    const workflow = parseYaml(rawWorkflow);
     const jobs = workflow.jobs;
-    const build = jobBlock(readWorkflow('release.yml'), 'build_release_assets');
+    const ociScript = readFileSync(
+      path.join(repoRoot, 'bin', 'release', 'publish-v2-oci-tags.sh'),
+      'utf8'
+    );
+    const build = jobBlock(rawWorkflow, 'build_release_assets');
     expect(build).toContain("PACKAGE_MODE: ${{ needs.preflight.outputs.release_major == '2' && 'v2' || 'v1' }}");
     expect(build).toContain('cpamp-native-v2_${RELEASE_TAG}_linux_amd64.tar.gz');
+    expect(build).toContain('cpamp-slot_${RELEASE_TAG}_linux_amd64.tar.gz');
+    expect(build).toContain('CPAMP_SLOT_SIGNING_PRIVATE_KEY secret is required to package ${RELEASE_TAG} slot archive.');
+
     const docker = jobs.build_and_push_docker.steps;
+    expect(jobs.build_and_push_docker.env.REGISTRY_OPERATION).toBe(
+      "${{ needs.inspect_github_release.outputs.state == 'artifact' && 'reuse' || 'publish' }}"
+    );
     expect(docker.find((step) => step.name === 'Build and publish Manager Server image').if).toBe("env.RELEASE_MAJOR == '1'");
     const candidate = docker.find((step) => step.name === 'Build and verify Embedded OCI candidate without publication');
-    expect(candidate.if).toBe("env.RELEASE_MAJOR == '2' && env.DRY_RUN == 'true'");
-    for (const script of ['build-embedded-candidate.sh', 'verify-embedded-candidate.py', 'render-embedded-compose.mjs'])
+    expect(candidate.if).toBe("env.RELEASE_MAJOR == '2' && (env.DRY_RUN == 'true' || needs.inspect_github_release.outputs.state != 'artifact')");
+    for (const script of ['build-embedded-candidate.sh --version "${VERSION_TAG}"', 'verify-embedded-candidate.py', 'render-embedded-compose.mjs'])
       expect(candidate.run).toContain(script);
     expect(candidate.env.CPAMP_CANDIDATE_LOAD).toBe('0');
-    expect(candidate.run).not.toMatch(/--push|docker push/);
-    expect(jobs.package_release_assets.if).toBe("needs.preflight.outputs.release_major == '2' && needs.preflight.outputs.dry_run == 'true'");
-    const pack = jobBlock(readWorkflow('release.yml'), 'package_release_assets');
+    expect(candidate.run).not.toMatch(/--push|docker push|skopeo/);
+
+    const immutablePush = docker.find((step) => step.name === 'Publish or reuse immutable v2 Beta image tags');
+    expect(immutablePush.if).toBe("env.RELEASE_MAJOR == '2' && env.DRY_RUN != 'true'");
+    expect(immutablePush.run).toContain('bash bin/release/publish-v2-oci-tags.sh');
+    expect(ociScript).toContain('docker.io/seakee/cpa-manager-plus:latest');
+    expect(ociScript).toContain('skopeo --override-os linux --override-arch amd64 copy');
+    expect(ociScript).toContain('--preserve-digests');
+    expect(ociScript).toContain('ghcr.io/cpamp-hq/cpamp');
+    expect(ociScript).toContain('docker.io/seakee/cpamp');
+    expect(ociScript).toContain('docker.io/seakee/cpa-manager-plus');
+    expect(ociScript).toContain('contents/update-index-v2.json?ref=update-channel');
+    expect(ociScript).toContain('STOP: immutable tag ${dest} has ${actual}, expected ${digests[i]}');
+    expect(ociScript).toContain('if [ "${post_latest_digest}" != "${pre_latest_digest}" ]; then');
+
+    // DockerHub overview update is a non-blocking leaf job that never strands release publication.
+    expect(docker.find((step) => step.name === 'Update DockerHub overview')).toBeUndefined();
+    const overviewJob = jobs.update_dockerhub_overview;
+    expect(overviewJob.needs).toEqual(['preflight', 'build_and_push_docker']);
+    const overviewStep = overviewJob.steps.find((step) => step.name === 'Update DockerHub overview');
+    expect(overviewStep['continue-on-error']).toBe(true);
+    expect(overviewStep.with.repository).toBe('${{ needs.build_and_push_docker.outputs.dockerhub_image }}');
+    for (const downstream of ['package_release_assets', 'publish_github_release', 'publish_update_index', 'reconcile_v2_beta_aliases', 'notify_telegram']) {
+      const needs = jobs[downstream].needs ?? [];
+      expect(Array.isArray(needs) ? needs : [needs]).not.toContain('update_dockerhub_overview');
+    }
+
+    expect(jobs.package_release_assets.if).toBe("needs.preflight.outputs.release_major == '2'");
+    const pack = jobBlock(rawWorkflow, 'package_release_assets');
     expect(pack).toContain('--mode assets');
     expect(pack).toContain('--dry-run --allow-v2-beta');
     expect(pack).toContain('--dry-run --allow-v2-beta-dry-run');
-    expect(pack).toContain('versions.json');
-    expect(jobs.publish_github_release.if).toBe("needs.preflight.outputs.dry_run != 'true'");
+    expect(pack).toContain('mv "dist/release/native/cpamp-native-v2_${RELEASE_TAG}_linux_amd64.tar.gz" dist/release/');
+    expect(pack).toContain('test -s "${RUNNER_TEMP}/v2-asset-verification.json"');
+    expect(pack).toContain('test -s "${RUNNER_TEMP}/versions.json"');
+    expect(pack).toContain('Create or update v2 draft GitHub Release');
+    expect(pack).toContain('make_latest: false');
+    expect(pack).toContain('--mode draft');
+
+    expect(jobs.publish_github_release.if).toContain("needs.preflight.outputs.dry_run != 'true'");
+    expect(jobs.publish_github_release.if).toContain('!cancelled()');
+    expect(jobs.publish_update_index.with.allow_v2_beta).toBe("${{ needs.preflight.outputs.release_major == '2' }}");
+    expect(jobs.reconcile_v2_beta_aliases.needs).toEqual(['preflight', 'publish_github_release', 'publish_update_index']);
+    expect(jobs.reconcile_v2_beta_aliases.if).toBe("needs.preflight.outputs.release_major == '2' && needs.preflight.outputs.dry_run != 'true'");
+    expect(jobs.reconcile_v2_beta_aliases.env.REGISTRY_OPERATION).toBe('aliases');
     expect(jobs.notify_telegram.if).toContain("needs.preflight.outputs.dry_run != 'true'");
+    expect(jobs.notify_telegram.if).toContain("needs.reconcile_v2_beta_aliases.result == 'success'");
     for (const step of jobs.inspect_github_release.steps.filter((step) => step.uses?.startsWith('softprops/')))
       expect(step.if).toContain("env.DRY_RUN != 'true'");
+    for (const step of jobs.package_release_assets.steps.filter((step) => step.uses?.startsWith('softprops/')))
+      expect(step.if).toContain("env.DRY_RUN != 'true'");
+
     // Walk every dependency, rejecting a cycle before it can strand artifacts.
     const visit = (name, ancestors = []) => {
       expect(ancestors, name).not.toContain(name);
@@ -996,13 +1061,47 @@ describe('GitHub Actions workflow integrity', () => {
     for (const name of Object.keys(jobs)) visit(name);
   });
 
-  it('defaults manual update channel publication to a write-free dry-run', () => {
+  it('parses every Bash step across release workflows with bash -n and forbids GitHub-unsupported YAML anchors', () => {
+    for (const name of ['release.yml', 'update-index-publish.yml', 'release-telegram-recovery.yml']) {
+      const raw = readWorkflow(name);
+      for (const [index, line] of raw.split('\n').entries()) {
+        expect(
+          /:\s+[&*][A-Za-z_][A-Za-z0-9_-]*(\s|$)/.test(line),
+          `${name}:${index + 1} must not use YAML anchor/alias syntax: ${line}`
+        ).toBe(false);
+      }
+      const doc = parseYaml(raw);
+      let checked = 0;
+      for (const [jobName, job] of Object.entries(doc.jobs ?? {})) {
+        for (const step of job.steps ?? []) {
+          if (typeof step.run !== 'string') continue;
+          if (step.shell && step.shell !== 'bash') continue;
+          checked += 1;
+          const check = spawnSync('bash', ['-n'], { input: step.run, encoding: 'utf8' });
+          expect(check.status, `${name} :: ${jobName} :: ${step.name}: ${check.stderr}`).toBe(0);
+        }
+      }
+      expect(checked).toBeGreaterThan(0);
+    }
+    for (const script of ['build-embedded-candidate.sh', 'package-native.sh', 'publish-v2-oci-tags.sh']) {
+      const check = spawnSync('bash', ['-n', path.join(repoRoot, 'bin', 'release', script)], {
+        encoding: 'utf8',
+      });
+      expect(check.status, `${script}: ${check.stderr}`).toBe(0);
+    }
+  });
+
+  it('defaults manual update channel publication to a write-free dry-run and forwards allow_v2_beta', () => {
     const workflow = parseYaml(readWorkflow('update-index-publish.yml'));
     expect(workflow.on.workflow_dispatch.inputs.dry_run).toMatchObject({ type: 'boolean', default: true });
+    expect(workflow.on.workflow_dispatch.inputs.allow_v2_beta).toMatchObject({ type: 'boolean', default: false });
     expect(workflow.on.workflow_call.inputs.dry_run.default).toBe(false);
+    expect(workflow.on.workflow_call.inputs.allow_v2_beta).toMatchObject({ type: 'boolean', default: false });
     const step = workflow.jobs.publish.steps.find((step) => step.name === 'Reconcile aliases and publish index last');
     expect(step.env.DRY_RUN).toBe('${{ inputs.dry_run }}');
+    expect(step.env.ALLOW_V2_BETA).toBe('${{ inputs.allow_v2_beta }}');
     expect(step.run).toContain('if [ "${DRY_RUN}" = "true" ]; then args+=(--dry-run); fi');
+    expect(step.run).toContain('if [ "${ALLOW_V2_BETA}" = "true" ]; then args+=(--allow-v2-beta); fi');
     expect(step.run).toContain('publish-update-index.mjs "${args[@]}"');
   });
 
@@ -1023,6 +1122,7 @@ describe('GitHub Actions workflow integrity', () => {
     const workflow = readWorkflow('release.yml');
     const inspectJob = jobBlock(workflow, 'inspect_github_release');
     const dockerJob = jobBlock(workflow, 'build_and_push_docker');
+    const packageJob = jobBlock(workflow, 'package_release_assets');
     const publishJob = jobBlock(workflow, 'publish_github_release');
 
     expect(inspectJob).toContain('name: Resolve GitHub Release state');
@@ -1032,17 +1132,24 @@ describe('GitHub Actions workflow integrity', () => {
     expect(inspectJob).toContain('matching_release_count');
     expect(inspectJob).toContain('multiple entries for ${RELEASE_TAG}');
     expect(dockerJob).toContain('- inspect_github_release');
+    expect(packageJob).toContain('- inspect_github_release');
+    expect(packageJob).toContain('- build_and_push_docker');
     expect(publishJob).toContain('- inspect_github_release');
-    expect(publishJob).toContain("if: needs.inspect_github_release.outputs.publish == 'true'");
+    expect(publishJob).toContain('- package_release_assets');
+    expect(publishJob).toContain("V1_PUBLISH: ${{ needs.inspect_github_release.outputs.publish }}");
+    expect(publishJob).toContain("V2_PUBLISH: ${{ needs.package_release_assets.outputs.publish }}");
+    expect(publishJob).toContain("if: steps.target.outputs.publish == 'true'");
     expect(workflow.indexOf('  inspect_github_release:')).toBeLessThan(
       workflow.indexOf('  build_and_push_docker:')
     );
     expect(inspectJob).toContain('overwrite_files: false');
+    expect(packageJob).toContain('overwrite_files: false');
   });
 
   it('uploads every new Release as a draft and publishes only after verification', () => {
     const workflow = readWorkflow('release.yml');
     const inspectJob = jobBlock(workflow, 'inspect_github_release');
+    const packageJob = jobBlock(workflow, 'package_release_assets');
     const publishJob = jobBlock(workflow, 'publish_github_release');
 
     expect(inspectJob).toContain('contents: write');
@@ -1052,19 +1159,23 @@ describe('GitHub Actions workflow integrity', () => {
     expect(inspectJob).toContain('release_id: ${{ steps.prepared_release.outputs.release_id }}');
     expect(inspectJob).toContain('Verify prepared draft Release');
     expect(inspectJob).toContain('/releases/${RELEASE_ID}');
+    expect(packageJob).toContain('contents: write');
+    expect(packageJob).toContain('draft: true');
+    expect(packageJob).toContain('Verify prepared v2 draft Release');
     expect(publishJob).toContain('Publish verified draft GitHub Release');
     expect(publishJob).toContain(
-      "if: needs.inspect_github_release.outputs.publish == 'true' && needs.inspect_github_release.outputs.finalize == 'true'"
+      "if: steps.target.outputs.publish == 'true' && steps.target.outputs.finalize == 'true'"
     );
     expect(publishJob).toContain('--request PATCH');
     expect(publishJob).toContain(
-      'RELEASE_ID: ${{ needs.inspect_github_release.outputs.release_id }}'
+      'RELEASE_ID: ${{ steps.target.outputs.release_id }}'
     );
     expect(publishJob).toContain(
       '"${GITHUB_API_URL}/repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}"'
     );
     expect(publishJob).not.toContain('/releases/tags/${RELEASE_TAG}');
     expect(publishJob).toContain('draft: false');
+    expect(publishJob).toContain('--mode published');
     expect(publishJob).toContain(
       'Verified draft GitHub Release published after all assets were uploaded.'
     );
@@ -1118,14 +1229,19 @@ describe('GitHub Actions workflow integrity', () => {
     expect(workflow).toContain('confirm_resend:');
     expect(workflow).toContain('type: boolean');
     expect(notifyJob).toContain('refs/heads/main');
+    expect(notifyJob).toContain('refs/heads/v2');
     expect(notifyJob).toContain('name: Validate tagged release provenance');
     expect(notifyJob).not.toContain('git checkout --detach');
     expect(notifyJob).toContain('git merge-base --is-ancestor "${RELEASE_SHA}" origin/main');
     expect(notifyJob).toContain('git merge-base --is-ancestor "${release_dev_sha}" origin/dev');
+    expect(notifyJob).toContain('git merge-base --is-ancestor "${RELEASE_SHA}" origin/v2');
     expect(notifyJob).toContain('--main-ref "${RELEASE_SHA}"');
     expect(notifyJob).toContain('--dev-ref "${release_dev_sha}"');
+    expect(notifyJob).toContain('--allow-v2-beta');
+    expect(notifyJob).toContain('--allow-v2-ancestor');
     expect(notifyJob).toContain('git show "${release_sha}:docs/release-posts/');
     expect(notifyJob).toContain('--mode metadata');
+    expect(notifyJob).toContain('--dry-run false');
     expect(jobConfiguration).not.toContain('TELEGRAM_BOT_TOKEN');
     expect(jobConfiguration).not.toContain('TELEGRAM_CHAT_ID');
     expect(deliveryStep).toContain("TELEGRAM_STRICT: 'true'");

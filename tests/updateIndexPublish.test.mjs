@@ -688,6 +688,13 @@ describe('v2 beta update index rehearsal', () => {
     }
   );
 
+  it('requires an explicit CLI --dry-run for --allow-ephemeral-slot-key even when DRY_RUN=true is in env', () => {
+    for (const DRY_RUN of ['false', 'true']) {
+      const result = runCli({ DRY_RUN }, '--allow-v2-beta', '--allow-ephemeral-slot-key');
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain('--allow-ephemeral-slot-key requires --dry-run');
+    }
+  });
   it.each(['candidateAssetsDir', 'candidateInfoPath'])(
     'rejects local %s in live v2 mode before GitHub or registry calls', async (input) => {
       const directory = makeCandidateDirectory(makeV2Info());
@@ -920,6 +927,26 @@ describe('v2 beta update index rehearsal', () => {
     await expect(
       v2Scenario({ candidate: false, extraRelease: stableV2Release }).run()
     ).rejects.toThrow(/v2 Embedded/);
+    const rcPayload = v2StablePayload('v2.0.0-rc.1');
+    await expect(
+      v2Scenario({
+        candidate: false,
+        extraRelease: {
+          ...stableV2Release,
+          id: 778,
+          tag_name: 'v2.0.0-rc.1',
+          prerelease: true,
+          assets: [
+            {
+              name: 'release-info.json',
+              state: 'uploaded',
+              size: Buffer.byteLength(rcPayload),
+              digest: sha256Of(rcPayload),
+            },
+          ],
+        },
+      }).run()
+    ).rejects.toThrow(/only v2\.x\.y-beta\.N is enabled/);
   });
 
   it('fails before IO for legacy opt-in without dry-run or a candidate without opt-in', async () => {

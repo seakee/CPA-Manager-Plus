@@ -1315,4 +1315,92 @@ describe('cpamp-slot-sign and package-cpamp-slot', () => {
       )
     ).toThrow(/invalid tar header checksum/);
   });
+
+  it('stages public-api-transport-contract.json in package-native.sh so extracted Native roots package directly into signed slots', () => {
+    const nativeScriptPath = fileURLToPath(
+      new URL('../bin/release/package-native.sh', import.meta.url)
+    );
+    const nativeScript = readFileSync(nativeScriptPath, 'utf8');
+    expect(nativeScript).toContain('tests/fixtures/r1-embedded-api-transport.json');
+    expect(nativeScript).toContain(
+      '"${package_dir}/share/cpamp/release/public-api-transport-contract.json"'
+    );
+    expect(nativeScript).toContain(
+      'chmod 0444 "${package_dir}/share/cpamp/release/public-api-transport-contract.json"'
+    );
+
+    // Simulate the exact layout emitted by package_v2_linux_amd64 (using the real repo fixture bytes)
+    // and confirm packageSlotArchive succeeds end-to-end with zero hand-injected contract files.
+    const workdir = mkdtempSync(path.join(tmpdir(), 'cpamp-native-to-slot-'));
+    try {
+      const nativeRoot = path.join(workdir, 'extracted-native');
+      for (const dir of [
+        'bin',
+        'share/cpamp/release',
+        'share/cpamp/runtime',
+        'share/licenses/cpamp',
+        'share/licenses/cli-proxy-api',
+      ]) {
+        mkdirSync(path.join(nativeRoot, dir), { recursive: true });
+      }
+      const writeFile = (rel, content, mode = 0o644) => {
+        const full = path.join(nativeRoot, rel);
+        writeFileSync(full, content);
+        chmodSync(full, mode);
+      };
+      writeFile('bin/cpamp', Buffer.from('manager-bin'), 0o755);
+      writeFile('bin/cpamp-ingress', Buffer.from('ingress-bin'), 0o755);
+      writeFile('bin/cpamp-runtime-supervisor', Buffer.from('supervisor-bin'), 0o755);
+      writeFile('bin/cpamp-launcher', Buffer.from('launcher-bin'), 0o755);
+      writeFile('bin/cpamp-native-launcher', Buffer.from('#!/bin/sh\n'), 0o755);
+      writeFile('cpamp-native-launcher', Buffer.from('#!/bin/sh\n'), 0o755);
+      writeFile('cpampctl', Buffer.from('#!/bin/sh\n'), 0o755);
+      writeFile('cpamp.service', Buffer.from('[Unit]\n'), 0o644);
+      writeFile('share/cpamp/release/fullweb-manifest.json', Buffer.from('{"assets":{}}\n'), 0o444);
+      const contractBytes = readFileSync(
+        new URL('./fixtures/r1-embedded-api-transport.json', import.meta.url)
+      );
+      writeFile('share/cpamp/release/public-api-transport-contract.json', contractBytes, 0o444);
+      writeFile(
+        'share/cpamp/release/base-abi.json',
+        Buffer.from('{"schema_version":1,"base_epoch":1,"platform":"linux/amd64"}\n'),
+        0o444
+      );
+      writeFile(
+        'share/cpamp/runtime/cpa-artifact.json',
+        Buffer.from('{"schemaVersion":1,"engine":"cpa","version":"8.0.55"}\n'),
+        0o444
+      );
+      writeFile('share/cpamp/runtime/config.seed.yaml', Buffer.from('port: 8317\n'), 0o644);
+      writeFile('share/cpamp/runtime/seed-lineage.json', Buffer.from('{"schema_version":1}\n'), 0o644);
+      writeFile('share/licenses/cpamp/LICENSE', Buffer.from('MIT\n'), 0o444);
+      writeFile('share/licenses/cli-proxy-api/LICENSE', Buffer.from('MIT\n'), 0o444);
+
+      const keypair = generateSlotKeypair('cpamp-dry-run-2026');
+      const outArchive = path.join(workdir, 'cpamp-slot_v2.0.0-beta.1_linux_amd64.tar.gz');
+      const packaged = packageSlotArchive({
+        root: nativeRoot,
+        version: 'v2.0.0-beta.1',
+        sourceCommit: 'a'.repeat(40),
+        platform: 'linux/amd64',
+        minBaseEpoch: 1,
+        schemaGeneration: 1,
+        privateKey: keypair.privateKeyPem,
+        publicKeyHex: keypair.publicKeyHex,
+        keyId: 'cpamp-dry-run-2026',
+        allowEphemeralSlotKey: true,
+        out: outArchive,
+      });
+      expect(existsSync(outArchive)).toBe(true);
+      expect(packaged.manifest.version).toBe('v2.0.0-beta.1');
+      const meta = extractSlotMetadataFromArchive(outArchive, 'v2.0.0-beta.1', {
+        dryRun: true,
+        allowEphemeralSlotKey: true,
+        publicKeyHex: keypair.publicKeyHex,
+      });
+      expect(meta.name).toBe('cpamp-slot_v2.0.0-beta.1_linux_amd64.tar.gz');
+    } finally {
+      rmSync(workdir, { recursive: true, force: true });
+    }
+  });
 });

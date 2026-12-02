@@ -1021,4 +1021,29 @@ describe('Immutable v2 Embedded compose and pairing contracts', () => {
       ]);
     }
   });
+
+  it('enforces explicit expectedVersion matching in verifyEmbeddedReleaseArtifacts', () => {
+    const evidence = makeCandidateEvidence();
+    const { composeYaml, pairing } = renderEmbeddedReleaseArtifacts(evidence, {
+      version: '2.0.0-beta.1',
+    });
+
+    expect(() =>
+      verifyEmbeddedReleaseArtifacts({
+        evidence,
+        composeText: composeYaml,
+        pairing,
+        expectedVersion: '2.0.0-beta.1',
+      })
+    ).not.toThrow();
+
+    expect(() =>
+      verifyEmbeddedReleaseArtifacts({
+        evidence,
+        composeText: composeYaml,
+        pairing,
+        expectedVersion: '2.0.0-beta.2',
+      })
+    ).toThrow(/pairing version \(2\.0\.0-beta\.1\) differs from expected version \(2\.0\.0-beta\.2\)/);
+  });
 });

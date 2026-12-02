@@ -139,11 +139,12 @@ export const validateReleaseContent = ({
   tag,
   dryRun = false,
   allowV2Beta = false,
+  allowEphemeralSlotKey = false,
   readFile = (filePath) => readFileSync(filePath, 'utf8'),
   fileExists = (filePath) => existsSync(filePath),
 }) => {
   parseReleaseTag(tag);
-  const options = { dryRun, allowV2Beta };
+  const options = { dryRun, allowV2Beta, allowEphemeralSlotKey };
   assertV2Rehearsal(tag, options);
   const version = assertSupportedVersion(tag, options);
   const paths = releasePaths(tag);
@@ -230,29 +231,42 @@ export const validateReleaseTopology = ({
   mainRef = 'origin/main',
   devRef = 'origin/dev',
   v2Ref,
+  allowV2Ancestor = false,
   dryRun = false,
   allowV2Beta = false,
+  allowEphemeralSlotKey = false,
   requireTagRef = true,
   git = runGit,
 }) => {
   parseReleaseTag(tag);
-  const options = { dryRun, allowV2Beta };
+  const options = { dryRun, allowV2Beta, allowEphemeralSlotKey };
   assertV2Rehearsal(tag, options);
   const version = assertSupportedVersion(tag, options);
   const candidateSha = sha || resolveCommit(git, 'HEAD');
   if (version.core[0] === '2') {
-    const sourceRef = v2Ref || mainRef;
+    if (!dryRun && requireTagRef && resolveCommit(git, `refs/tags/${tag}`) !== candidateSha) {
+      fail(`Tag ${tag} does not point to the candidate release commit ${candidateSha}`);
+    }
+    const sourceRef = v2Ref || 'origin/v2';
     const sourceSha = resolveCommit(git, sourceRef);
-    if (candidateSha !== sourceSha)
+    if (allowV2Ancestor) {
+      try {
+        git(['merge-base', '--is-ancestor', candidateSha, sourceSha]);
+      } catch (error) {
+        fail(`Cannot verify candidate ${candidateSha} is an ancestor of ${sourceRef} ${sourceSha}: ${error.message}`);
+      }
+    } else if (candidateSha !== sourceSha) {
       fail(`Candidate ${candidateSha} is not the current ${sourceRef} ${sourceSha}`);
-    // Rehearsal binds the selected ref's committed content, not a 1.x
-    // dev/main promotion topology or package.json's still-1.x version.
+    }
+    // Binds the selected v2 ref's committed content without requiring 1.x
+    // dev/main two-parent promotion topology or package.json's 1.x version.
     const content = validateReleaseContent({
-      tag, ...options,
+      tag,
+      ...options,
       fileExists: () => true,
       readFile: (filePath) => git(['show', `${candidateSha}:${path.relative(repoRoot, filePath)}`]),
     });
-    return { tag, candidateSha, sourceRef, sourceSha, dryRun: true, content };
+    return { tag, candidateSha, sourceRef, sourceSha, dryRun: Boolean(dryRun), content };
   }
   const mainSha = resolveCommit(git, mainRef);
   const devSha = resolveCommit(git, devRef);
@@ -313,6 +327,7 @@ const parseArguments = (argv) => {
     if (argument === '--content-only') options.contentOnly = true;
     else if (argument === '--dry-run') options.dryRun = true;
     else if (argument === '--allow-v2-beta') options.allowV2Beta = true;
+    else if (argument === '--allow-v2-ancestor') options.allowV2Ancestor = true;
     else if (argument === '--changed-content') options.changedContent = true;
     else if (argument === '--null') options.null = true;
     else if (argument.startsWith('--')) {
@@ -345,6 +360,7 @@ const runCli = () => {
           mainRef: options.mainRef || 'origin/main',
           devRef: options.devRef || 'origin/dev',
           v2Ref: options.v2Ref,
+          allowV2Ancestor: options.allowV2Ancestor === true,
           dryRun: options.dryRun,
           allowV2Beta: options.allowV2Beta,
           requireTagRef: !options.dryRun,

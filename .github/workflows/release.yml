@@ -11,7 +11,7 @@ on:
         required: true
         type: string
       dry_run:
-        description: 'Rehearse without publishing (v2 Beta requires true)'
+        description: 'Rehearse without publishing (workflow_dispatch on v2 requires true; real v2 Beta publishes require pushing a v2.x.y-beta.N tag)'
         required: true
         type: boolean
         default: true
@@ -31,6 +31,7 @@ jobs:
       contents: read
     outputs:
       release_tag: ${{ steps.context.outputs.release_tag }}
+      version_tag: ${{ steps.context.outputs.version_tag }}
       dry_run: ${{ steps.context.outputs.dry_run }}
       prerelease: ${{ steps.context.outputs.prerelease }}
       release_major: ${{ steps.context.outputs.release_major }}
@@ -61,6 +62,10 @@ jobs:
             dry_run=true
             if [ "${INPUT_DRY_RUN}" != "true" ]; then dry_run=false; fi
           else
+            if [[ "${EVENT_REF}" != refs/tags/* ]]; then
+              echo "Release push requires a refs/tags/v* ref, got ${EVENT_REF}" >&2
+              exit 1
+            fi
             release_tag="${EVENT_REF_NAME}"
             dry_run=false
           fi
@@ -71,15 +76,19 @@ jobs:
           process.stdout.write(process.argv[2].slice(1).split('.')[0]);
           NODE
           )"
-          channel=stable
-          if [[ "${release_tag}" =~ -beta\.[0-9]+$ ]]; then channel=beta;
-          elif [[ "${release_tag}" == *-* ]]; then channel=rc; fi
-          if [ "${release_major}" = "2" ] && [ "${dry_run}" != "true" ]; then
-            echo "v2 real release publishing requires explicit maintainer gate unlock" >&2
+          if [ "${release_major}" != "1" ] && [ "${release_major}" != "2" ]; then
+            echo "Unsupported release major version: ${release_major}" >&2
             exit 1
           fi
+          channel=stable
+          if [[ "${release_tag}" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)-beta\.(0|[1-9][0-9]*)$ ]]; then channel=beta;
+          elif [[ "${release_tag}" == *-* ]]; then channel=rc; fi
           if [ "${release_major}" = "2" ] && [ "${channel}" != "beta" ]; then
-            echo "v2 rehearsal requires a v2.x.y-beta.N tag" >&2
+            echo "v2 release publishing only allows v2.x.y-beta.N tags; v2 Stable and RC remain fail-closed" >&2
+            exit 1
+          fi
+          if [ "${EVENT_NAME}" = "workflow_dispatch" ] && [ "${release_major}" = "2" ] && [ "${dry_run}" != "true" ]; then
+            echo "v2 Beta workflow_dispatch only allows dry_run=true; real v2 Beta publishes require pushing a protected v2.x.y-beta.N tag" >&2
             exit 1
           fi
           if [ "${EVENT_NAME}" = "workflow_dispatch" ] && [ "${EVENT_REF}" != "refs/heads/main" ]; then
@@ -88,7 +97,7 @@ jobs:
               exit 1
             fi
           fi
-
+          version_tag="${release_tag#v}"
           prerelease="$(node --input-type=module - "${release_tag}" <<'NODE'
           import { parseReleaseTag } from './bin/release/validate-release.mjs';
 
@@ -102,6 +111,7 @@ jobs:
           )"
 
           echo "release_tag=${release_tag}" >> "${GITHUB_OUTPUT}"
+          echo "version_tag=${version_tag}" >> "${GITHUB_OUTPUT}"
           echo "dry_run=${dry_run}" >> "${GITHUB_OUTPUT}"
           echo "prerelease=${prerelease}" >> "${GITHUB_OUTPUT}"
           echo "release_major=${release_major}" >> "${GITHUB_OUTPUT}"
@@ -112,7 +122,8 @@ jobs:
           set -euo pipefail
           git fetch --no-tags origin \
             +refs/heads/main:refs/remotes/origin/main \
-            +refs/heads/dev:refs/remotes/origin/dev
+            +refs/heads/dev:refs/remotes/origin/dev \
+            +refs/heads/v2:refs/remotes/origin/v2
 
       - name: Validate release content and provenance
         env:
@@ -120,6 +131,7 @@ jobs:
           RELEASE_SHA: ${{ github.sha }}
           DRY_RUN: ${{ steps.context.outputs.dry_run }}
           RELEASE_MAJOR: ${{ steps.context.outputs.release_major }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
         run: |
           set -euo pipefail
           validation_args=(
@@ -130,12 +142,14 @@ jobs:
           )
           if [ "${DRY_RUN}" = "true" ]; then
             validation_args+=(--dry-run)
-            if [ "${RELEASE_MAJOR}" = "2" ]; then
-              validation_args+=(--allow-v2-beta --v2-ref "${RELEASE_SHA}")
+          fi
+          if [ "${RELEASE_MAJOR}" = "2" ]; then
+            validation_args+=(--allow-v2-beta --v2-ref origin/v2)
+            if [ "${DRY_RUN}" != "true" ] && [ "${RUN_ATTEMPT}" -gt 1 ]; then
+              validation_args+=(--allow-v2-ancestor)
             fi
           fi
           npm run --silent release:validate -- "${validation_args[@]}"
-
   build_release_assets:
     name: Build release assets
     needs: preflight
@@ -172,17 +186,28 @@ jobs:
       - name: Build all-in-one HTML
         # Fail before building if the reviewed release metadata is absent.
         run: |
+          set -euo pipefail
           if [ "${RELEASE_MAJOR}" = "1" ]; then
             node bin/release/generate-release-info.mjs "${RELEASE_TAG}"
           else
-            node bin/release/validate-release.mjs --tag "${RELEASE_TAG}" --mode notes --dry-run --allow-v2-beta
+            notes_args=(--tag "${RELEASE_TAG}" --mode notes --allow-v2-beta)
+            if [ "${DRY_RUN}" = "true" ]; then
+              notes_args+=(--dry-run)
+            fi
+            node bin/release/validate-release.mjs "${notes_args[@]}"
           fi
           npm run build
         env:
           VERSION: ${{ needs.preflight.outputs.release_tag }}
-
+          DRY_RUN: ${{ needs.preflight.outputs.dry_run }}
       - name: Build native release packages
-        run: bin/release/package-native.sh
+        run: |
+          set -euo pipefail
+          if [ "${RELEASE_MAJOR}" = "2" ]; then
+            BUILD_DATE="$(date -u -d "@$(git show -s --format=%ct HEAD)" +%Y-%m-%dT%H:%M:%SZ)"
+            export BUILD_DATE
+          fi
+          bin/release/package-native.sh
         env:
           VERSION: ${{ needs.preflight.outputs.release_tag }}
           PACKAGE_MODE: ${{ needs.preflight.outputs.release_major == '2' && 'v2' || 'v1' }}
@@ -200,50 +225,44 @@ jobs:
           cp apps/web/dist/panel/management.html dist/release/management.html
           if [ "${RELEASE_MAJOR}" = "2" ]; then
             cp "dist/native/cpamp-native-v2_${RELEASE_TAG}_linux_amd64.tar.gz" dist/release/native/
-            slot_required="$(node --input-type=module -e '
-              import { v2SlotRequiresAsset } from "./bin/release/update-contract.mjs";
-              process.stdout.write(String(v2SlotRequiresAsset(process.argv[1])));
-            ' "${RELEASE_TAG}")"
             used_ephemeral_slot_key="false"
-            if [ "${slot_required}" = "true" ] || [ -n "${CPAMP_SLOT_SIGNING_PRIVATE_KEY:-}" ]; then
-              slot_stage="${RUNNER_TEMP}/cpamp-slot-stage"
-              rm -rf "${slot_stage}"
-              mkdir -p "${slot_stage}"
-              tar -xzf "dist/release/native/cpamp-native-v2_${RELEASE_TAG}_linux_amd64.tar.gz" \
-                --strip-components=1 -C "${slot_stage}"
-              rm -f "${slot_stage}/share/cpamp/provenance.json"
-              slot_key_args=()
-              if [ -n "${CPAMP_SLOT_SIGNING_PRIVATE_KEY:-}" ]; then
-                slot_key_args+=(
-                  --private-key "env:CPAMP_SLOT_SIGNING_PRIVATE_KEY"
-                  --key-id "${CPAMP_SLOT_SIGNING_KEY_ID:-cpamp-root-2026-01}"
-                )
-              elif [ "${DRY_RUN}" = "true" ]; then
-                slot_dry_keys="${RUNNER_TEMP}/cpamp-slot-dryrun-keys"
-                node bin/release/cpamp-slot-sign.mjs keygen --key-id cpamp-dry-run-2026 --out-dir "${slot_dry_keys}"
-                slot_key_args+=(
-                  --private-key "${slot_dry_keys}/cpamp-dry-run-2026.priv.pem"
-                  --public-key "${slot_dry_keys}/cpamp-dry-run-2026.pub.json"
-                  --key-id cpamp-dry-run-2026
-                  --allow-ephemeral-slot-key
-                )
-                used_ephemeral_slot_key="true"
-              else
-                echo "CPAMP_SLOT_SIGNING_PRIVATE_KEY secret is required to package ${RELEASE_TAG} slot archive." >&2
-                exit 1
-              fi
-              node bin/release/package-cpamp-slot.mjs \
-                --root "${slot_stage}" \
-                --version "${RELEASE_TAG}" \
-                --source-commit "${GITHUB_SHA}" \
-                --platform linux/amd64 \
-                --min-base-epoch 1 \
-                --schema-generation 1 \
-                "${slot_key_args[@]}" \
-                --out "dist/release/cpamp-slot_${RELEASE_TAG}_linux_amd64.tar.gz"
-              if [ "${used_ephemeral_slot_key}" = "true" ]; then
-                cp "${slot_dry_keys}/cpamp-dry-run-2026.pub.json" "dist/release/ephemeral-slot-signing-key.pub.json"
-              fi
+            slot_stage="${RUNNER_TEMP}/cpamp-slot-stage"
+            rm -rf "${slot_stage}"
+            mkdir -p "${slot_stage}"
+            tar -xzf "dist/release/native/cpamp-native-v2_${RELEASE_TAG}_linux_amd64.tar.gz" \
+              --strip-components=1 -C "${slot_stage}"
+            rm -f "${slot_stage}/share/cpamp/provenance.json"
+            slot_key_args=()
+            if [ -n "${CPAMP_SLOT_SIGNING_PRIVATE_KEY:-}" ]; then
+              slot_key_args+=(
+                --private-key "env:CPAMP_SLOT_SIGNING_PRIVATE_KEY"
+                --key-id "${CPAMP_SLOT_SIGNING_KEY_ID:-cpamp-root-2026-01}"
+              )
+            elif [ "${DRY_RUN}" = "true" ]; then
+              slot_dry_keys="${RUNNER_TEMP}/cpamp-slot-dryrun-keys"
+              node bin/release/cpamp-slot-sign.mjs keygen --key-id cpamp-dry-run-2026 --out-dir "${slot_dry_keys}"
+              slot_key_args+=(
+                --private-key "${slot_dry_keys}/cpamp-dry-run-2026.priv.pem"
+                --public-key "${slot_dry_keys}/cpamp-dry-run-2026.pub.json"
+                --key-id cpamp-dry-run-2026
+                --allow-ephemeral-slot-key
+              )
+              used_ephemeral_slot_key="true"
+            else
+              echo "CPAMP_SLOT_SIGNING_PRIVATE_KEY secret is required to package ${RELEASE_TAG} slot archive." >&2
+              exit 1
+            fi
+            node bin/release/package-cpamp-slot.mjs \
+              --root "${slot_stage}" \
+              --version "${RELEASE_TAG}" \
+              --source-commit "${GITHUB_SHA}" \
+              --platform linux/amd64 \
+              --min-base-epoch 1 \
+              --schema-generation 1 \
+              "${slot_key_args[@]}" \
+              --out "dist/release/cpamp-slot_${RELEASE_TAG}_linux_amd64.tar.gz"
+            if [ "${used_ephemeral_slot_key}" = "true" ]; then
+              cp "${slot_dry_keys}/cpamp-dry-run-2026.pub.json" "dist/release/ephemeral-slot-signing-key.pub.json"
             fi
             echo "ephemeral_slot_key=${used_ephemeral_slot_key}" >> "${GITHUB_OUTPUT}"
           else
@@ -261,6 +280,7 @@ jobs:
           name: release-assets-${{ needs.preflight.outputs.release_tag }}
           path: dist/release
           if-no-files-found: error
+          overwrite: ${{ needs.preflight.outputs.release_major == '2' }}
           retention-days: 7
 
   inspect_github_release:
@@ -280,7 +300,7 @@ jobs:
     env:
       RELEASE_TAG: ${{ needs.preflight.outputs.release_tag }}
       DRY_RUN: ${{ needs.preflight.outputs.dry_run }}
-
+      RELEASE_MAJOR: ${{ needs.preflight.outputs.release_major }}
     steps:
       - name: Checkout release source
         if: env.DRY_RUN != 'true'
@@ -315,13 +335,6 @@ jobs:
             exit 0
           fi
 
-          all_upload_files="$(node --input-type=module - "${RELEASE_TAG}" <<'NODE'
-          import { buildExpectedReleaseAssets } from './bin/release/verify-published-release.mjs';
-
-          const assets = buildExpectedReleaseAssets('dist/release', process.argv[2]);
-          process.stdout.write(assets.map(({ filePath }) => filePath).join('\n'));
-          NODE
-          )"
           write_upload_files() {
             {
               echo "upload_files<<EOF"
@@ -330,6 +343,17 @@ jobs:
             } >> "${GITHUB_OUTPUT}"
           }
 
+          if [ "${RELEASE_MAJOR}" = "1" ]; then
+            all_upload_files="$(node --input-type=module - "${RELEASE_TAG}" <<'NODE'
+          import { buildExpectedReleaseAssets } from './bin/release/verify-published-release.mjs';
+
+          const assets = buildExpectedReleaseAssets('dist/release', process.argv[2]);
+          process.stdout.write(assets.map(({ filePath }) => filePath).join('\n'));
+          NODE
+            )"
+          else
+            all_upload_files=""
+          fi
           release_json="${RUNNER_TEMP}/existing-release.json"
           http_code="$(curl \
             --silent \
@@ -384,62 +408,107 @@ jobs:
               fi
               echo "release_id=${release_id}" >> "${GITHUB_OUTPUT}"
               is_draft="$(jq -r '.draft' "${release_json}")"
-              verification_mode=artifact
-              if [ "${is_draft}" = "true" ]; then
-                verification_mode=draft
-              elif [ "${is_draft}" != "false" ]; then
+              if [ "${is_draft}" != "true" ] && [ "${is_draft}" != "false" ]; then
                 echo "GitHub Release response has an invalid draft value: ${is_draft}." >&2
                 exit 1
               fi
-              allow_missing=false
-              if [ "${verification_mode}" = "draft" ] || [ "${RUN_ATTEMPT}" -gt 1 ]; then
-                allow_missing=true
-              fi
-              verification_json="${RUNNER_TEMP}/release-verification.json"
-              node bin/release/verify-published-release.mjs \
-                --tag "${RELEASE_TAG}" \
-                --assets-dir dist/release \
-                --body-path dist/release/release-notes.md \
-                --release-json "${release_json}" \
-                --prerelease "${EXPECTED_PRERELEASE}" \
-                --mode "${verification_mode}" \
-                --allow-missing-assets "${allow_missing}" \
-                --result-path "${verification_json}"
-              complete="$(node --input-type=module -e '
-                import { readFileSync } from "node:fs";
-
-                const result = JSON.parse(readFileSync(process.argv[1], "utf8"));
-                process.stdout.write(String(result.complete));
-              ' "${verification_json}")"
-              echo "state=${verification_mode}" >> "${GITHUB_OUTPUT}"
-              if [ "${verification_mode}" = "draft" ]; then
-                echo "finalize=true" >> "${GITHUB_OUTPUT}"
-              else
-                echo "finalize=false" >> "${GITHUB_OUTPUT}"
-              fi
-              if [ "${complete}" = "true" ]; then
-                if [ "${verification_mode}" = "draft" ]; then
+              if [ "${RELEASE_MAJOR}" = "2" ]; then
+                node --input-type=module - "${release_json}" "${RELEASE_TAG}" dist/release/release-notes.md <<'NODE'
+          import { readFileSync } from 'node:fs';
+          const release = JSON.parse(readFileSync(process.argv[2], 'utf8'));
+          const tag = process.argv[3];
+          const expectedBody = readFileSync(process.argv[4], 'utf8').replace(/\r\n/g, '\n').trimEnd();
+          const actualBody = String(release.body ?? '').replace(/\r\n/g, '\n').trimEnd();
+          if (release.tag_name !== tag) {
+            throw new Error(`Existing GitHub Release tag mismatch: expected ${tag}, received ${release.tag_name}`);
+          }
+          if (release.prerelease !== true || release.make_latest === true || release.make_latest === 'true') {
+            throw new Error(`Existing v2 Beta GitHub Release ${tag} must be a non-Latest Prerelease`);
+          }
+          if (actualBody !== expectedBody) {
+            throw new Error(`Existing GitHub Release ${tag} body differs from checked release notes`);
+          }
+          NODE
+                if [ "${is_draft}" = "true" ]; then
+                  echo "state=draft" >> "${GITHUB_OUTPUT}"
+                  echo "finalize=true" >> "${GITHUB_OUTPUT}"
                   echo "publish=true" >> "${GITHUB_OUTPUT}"
                   echo "upload_files=" >> "${GITHUB_OUTPUT}"
-                  echo "A complete draft GitHub Release is ready for publication." >> "${GITHUB_STEP_SUMMARY}"
-                else
+                  echo "Existing matching v2 Beta draft Release found; asset upload will resume in package_release_assets." >> "${GITHUB_STEP_SUMMARY}"
+                elif [ "${RUN_ATTEMPT}" -gt 1 ]; then
+                  node bin/release/verify-published-release.mjs \
+                    --dry-run false \
+                    --tag "${RELEASE_TAG}" \
+                    --body-path dist/release/release-notes.md \
+                    --release-json "${release_json}" \
+                    --prerelease "${EXPECTED_PRERELEASE}" \
+                    --mode metadata \
+                    --allow-v2-beta true
+                  echo "state=artifact" >> "${GITHUB_OUTPUT}"
+                  echo "finalize=false" >> "${GITHUB_OUTPUT}"
                   echo "publish=false" >> "${GITHUB_OUTPUT}"
                   echo "upload_files=" >> "${GITHUB_OUTPUT}"
-                  echo "Existing GitHub Release matches the checked payload; upload skipped." >> "${GITHUB_STEP_SUMMARY}"
+                  echo "Existing published v2 Beta Release passed metadata precheck on rerun; full asset check runs in package_release_assets." >> "${GITHUB_STEP_SUMMARY}"
+                else
+                  echo "Published GitHub Release already exists for ${RELEASE_TAG}; refusing to overwrite." >&2
+                  exit 1
                 fi
               else
-                missing_upload_files="$(node --input-type=module -e '
+                verification_mode=artifact
+                if [ "${is_draft}" = "true" ]; then
+                  verification_mode=draft
+                fi
+                allow_missing=false
+                if [ "${verification_mode}" = "draft" ] || [ "${RUN_ATTEMPT}" -gt 1 ]; then
+                  allow_missing=true
+                fi
+                verification_json="${RUNNER_TEMP}/release-verification.json"
+                node bin/release/verify-published-release.mjs \
+                  --dry-run false \
+                  --tag "${RELEASE_TAG}" \
+                  --assets-dir dist/release \
+                  --body-path dist/release/release-notes.md \
+                  --release-json "${release_json}" \
+                  --prerelease "${EXPECTED_PRERELEASE}" \
+                  --mode "${verification_mode}" \
+                  --allow-missing-assets "${allow_missing}" \
+                  --result-path "${verification_json}"
+                complete="$(node --input-type=module -e '
                   import { readFileSync } from "node:fs";
 
                   const result = JSON.parse(readFileSync(process.argv[1], "utf8"));
-                  process.stdout.write(result.missingAssets.map(({ filePath }) => filePath).join("\n"));
+                  process.stdout.write(String(result.complete));
                 ' "${verification_json}")"
-                echo "publish=true" >> "${GITHUB_OUTPUT}"
-                write_upload_files "${missing_upload_files}"
+                echo "state=${verification_mode}" >> "${GITHUB_OUTPUT}"
                 if [ "${verification_mode}" = "draft" ]; then
-                  echo "Existing draft assets will be preserved; only missing assets will be uploaded before publication." >> "${GITHUB_STEP_SUMMARY}"
+                  echo "finalize=true" >> "${GITHUB_OUTPUT}"
                 else
-                  echo "Existing matching assets will be preserved; only missing assets will be uploaded." >> "${GITHUB_STEP_SUMMARY}"
+                  echo "finalize=false" >> "${GITHUB_OUTPUT}"
+                fi
+                if [ "${complete}" = "true" ]; then
+                  if [ "${verification_mode}" = "draft" ]; then
+                    echo "publish=true" >> "${GITHUB_OUTPUT}"
+                    echo "upload_files=" >> "${GITHUB_OUTPUT}"
+                    echo "A complete draft GitHub Release is ready for publication." >> "${GITHUB_STEP_SUMMARY}"
+                  else
+                    echo "publish=false" >> "${GITHUB_OUTPUT}"
+                    echo "upload_files=" >> "${GITHUB_OUTPUT}"
+                    echo "Existing GitHub Release matches the checked payload; upload skipped." >> "${GITHUB_STEP_SUMMARY}"
+                  fi
+                else
+                  missing_upload_files="$(node --input-type=module -e '
+                    import { readFileSync } from "node:fs";
+
+                    const result = JSON.parse(readFileSync(process.argv[1], "utf8"));
+                    process.stdout.write(result.missingAssets.map(({ filePath }) => filePath).join("\n"));
+                  ' "${verification_json}")"
+                  echo "publish=true" >> "${GITHUB_OUTPUT}"
+                  write_upload_files "${missing_upload_files}"
+                  if [ "${verification_mode}" = "draft" ]; then
+                    echo "Existing draft assets will be preserved; only missing assets will be uploaded before publication." >> "${GITHUB_STEP_SUMMARY}"
+                  else
+                    echo "Existing matching assets will be preserved; only missing assets will be uploaded." >> "${GITHUB_STEP_SUMMARY}"
+                  fi
                 fi
               fi
               ;;
@@ -448,7 +517,11 @@ jobs:
               echo "finalize=true" >> "${GITHUB_OUTPUT}"
               echo "release_id=" >> "${GITHUB_OUTPUT}"
               echo "state=missing" >> "${GITHUB_OUTPUT}"
-              write_upload_files "${all_upload_files}"
+              if [ "${RELEASE_MAJOR}" = "1" ]; then
+                write_upload_files "${all_upload_files}"
+              else
+                echo "upload_files=" >> "${GITHUB_OUTPUT}"
+              fi
               ;;
             *)
               echo "GitHub Release lookup failed with HTTP ${http_code}." >&2
@@ -458,7 +531,7 @@ jobs:
 
       - name: Create or update draft GitHub Release
         id: draft_release
-        if: env.DRY_RUN != 'true' && steps.release_state.outputs.finalize == 'true' && steps.release_state.outputs.upload_files != ''
+        if: env.DRY_RUN != 'true' && env.RELEASE_MAJOR == '1' && steps.release_state.outputs.finalize == 'true' && steps.release_state.outputs.upload_files != ''
         uses: softprops/action-gh-release@3d0d9888cb7fd7b750713d6e236d1fcb99157228 # v3.0.2
         with:
           tag_name: ${{ needs.preflight.outputs.release_tag }}
@@ -473,7 +546,7 @@ jobs:
 
       - name: Upload missing assets to existing mutable Release
         id: published_release
-        if: env.DRY_RUN != 'true' && steps.release_state.outputs.state == 'artifact' && steps.release_state.outputs.upload_files != ''
+        if: env.DRY_RUN != 'true' && env.RELEASE_MAJOR == '1' && steps.release_state.outputs.state == 'artifact' && steps.release_state.outputs.upload_files != ''
         uses: softprops/action-gh-release@3d0d9888cb7fd7b750713d6e236d1fcb99157228 # v3.0.2
         with:
           tag_name: ${{ needs.preflight.outputs.release_tag }}
@@ -511,15 +584,14 @@ jobs:
             fi
             release_id="${candidate}"
           done
-          if [ -z "${release_id}" ]; then
+          if [ -z "${release_id}" ] && [ "${RELEASE_MAJOR}" = "1" ]; then
             echo "Prepared GitHub Release id is missing." >&2
             exit 1
           fi
           echo "release_id=${release_id}" >> "${GITHUB_OUTPUT}"
 
       - name: Verify prepared draft Release
-        if: env.DRY_RUN != 'true' && steps.release_state.outputs.finalize == 'true'
-        shell: bash
+        if: env.DRY_RUN != 'true' && env.RELEASE_MAJOR == '1' && steps.release_state.outputs.finalize == 'true'
         env:
           EXPECTED_PRERELEASE: ${{ needs.preflight.outputs.prerelease }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -541,6 +613,7 @@ jobs:
             exit 1
           fi
           node bin/release/verify-published-release.mjs \
+            --dry-run false \
             --tag "${RELEASE_TAG}" \
             --assets-dir dist/release \
             --body-path dist/release/release-notes.md \
@@ -550,8 +623,7 @@ jobs:
             --allow-missing-assets false
 
       - name: Verify completed mutable Release upload
-        if: env.DRY_RUN != 'true' && steps.release_state.outputs.state == 'artifact' && steps.release_state.outputs.upload_files != ''
-        shell: bash
+        if: env.DRY_RUN != 'true' && env.RELEASE_MAJOR == '1' && steps.release_state.outputs.state == 'artifact' && steps.release_state.outputs.upload_files != ''
         env:
           EXPECTED_PRERELEASE: ${{ needs.preflight.outputs.prerelease }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -573,6 +645,7 @@ jobs:
             exit 1
           fi
           node bin/release/verify-published-release.mjs \
+            --dry-run false \
             --tag "${RELEASE_TAG}" \
             --assets-dir dist/release \
             --body-path dist/release/release-notes.md \
@@ -590,11 +663,15 @@ jobs:
     permissions:
       contents: read
       packages: write
+    outputs:
+      dockerhub_enabled: ${{ steps.docker_targets.outputs.dockerhub_enabled }}
+      dockerhub_image: ${{ steps.docker_targets.outputs.dockerhub_image }}
     env:
       RELEASE_TAG: ${{ needs.preflight.outputs.release_tag }}
+      VERSION_TAG: ${{ needs.preflight.outputs.version_tag }}
       DRY_RUN: ${{ needs.preflight.outputs.dry_run }}
       RELEASE_MAJOR: ${{ needs.preflight.outputs.release_major }}
-
+      REGISTRY_OPERATION: ${{ needs.inspect_github_release.outputs.state == 'artifact' && 'reuse' || 'publish' }}
     steps:
       - name: Checkout release source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -602,9 +679,11 @@ jobs:
           ref: ${{ github.sha }}
 
       - name: Set up QEMU
+        if: env.RELEASE_MAJOR == '1'
         uses: docker/setup-qemu-action@96fe6ef7f33517b61c61be40b68a1882f3264fb8 # v4.2.0
 
       - name: Set up Docker Buildx
+        if: env.RELEASE_MAJOR == '1' || env.DRY_RUN == 'true' || needs.inspect_github_release.outputs.state != 'artifact'
         uses: docker/setup-buildx-action@37fe631027851001ddb9b187196cc803df7f5f0e # v4.3.0
 
       - name: Prepare Docker publish targets
@@ -629,10 +708,12 @@ jobs:
           if [ "${DRY_RUN}" != "true" ] && [ -n "${DOCKERHUB_USERNAME}" ] && [ -n "${DOCKERHUB_TOKEN}" ]; then
             images="${images}"$'\n'"${dockerhub_image}"
             dockerhub_enabled=true
+          elif [ "${DRY_RUN}" != "true" ] && [ "${RELEASE_MAJOR}" = "2" ]; then
+            echo "DockerHub credentials (DOCKERHUB_USERNAME and DOCKERHUB_TOKEN) are required for v2 Beta dual-track publication." >&2
+            exit 1
           elif [ "${DRY_RUN}" != "true" ]; then
             echo "::warning::DockerHub credentials are not both configured; DockerHub publish will be skipped."
           fi
-
           {
             echo "images<<EOF"
             echo "${images}"
@@ -642,7 +723,7 @@ jobs:
           } >> "${GITHUB_OUTPUT}"
 
       - name: Login to GitHub Container Registry
-        if: env.DRY_RUN != 'true'
+        if: env.RELEASE_MAJOR == '1' && env.DRY_RUN != 'true'
         uses: docker/login-action@dbcb813823bdd20940b903addbd779551569679f # v4.6.0
         with:
           registry: ghcr.io
@@ -650,7 +731,7 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Login to Docker Hub
-        if: env.DRY_RUN != 'true' && steps.docker_targets.outputs.dockerhub_enabled == 'true'
+        if: env.RELEASE_MAJOR == '1' && env.DRY_RUN != 'true' && steps.docker_targets.outputs.dockerhub_enabled == 'true'
         uses: docker/login-action@dbcb813823bdd20940b903addbd779551569679f # v4.6.0
         with:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
@@ -695,61 +776,107 @@ jobs:
           node-version: '24.22.1'
 
       - name: Setup candidate Go
-        if: env.RELEASE_MAJOR == '2'
+        if: env.RELEASE_MAJOR == '2' && (env.DRY_RUN == 'true' || needs.inspect_github_release.outputs.state != 'artifact')
         uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
           go-version-file: apps/manager-server/go.mod
 
       - name: Build and verify Embedded OCI candidate without publication
-        if: env.RELEASE_MAJOR == '2' && env.DRY_RUN == 'true'
+        if: env.RELEASE_MAJOR == '2' && (env.DRY_RUN == 'true' || needs.inspect_github_release.outputs.state != 'artifact')
         env:
           CPAMP_CANDIDATE_LOAD: '0'
         run: |
           set -euo pipefail
           npm ci
           candidate_dir="${RUNNER_TEMP}/v2-embedded-candidate"
-          bash bin/release/build-embedded-candidate.sh "${candidate_dir}"
+          bash bin/release/build-embedded-candidate.sh --version "${VERSION_TAG}" "${candidate_dir}"
           node bin/release/render-embedded-compose.mjs \
             --evidence "${candidate_dir}/candidate-evidence.json" \
-            --version "${RELEASE_TAG}" \
+            --version "${VERSION_TAG}" \
             --compose-out "${candidate_dir}/docker-compose.v2-embedded.yml" \
             --pairing-out "${candidate_dir}/embedded-release-pairing.json"
           python3 bin/release/verify-embedded-candidate.py \
+            --version "${VERSION_TAG}" \
             --evidence "${candidate_dir}/candidate-evidence.json" \
             --slim "${candidate_dir}/slim.oci.tar" \
             --full "${candidate_dir}/full.oci.tar" \
             --verify-compose "${candidate_dir}/docker-compose.v2-embedded.yml" \
             --verify-pairing "${candidate_dir}/embedded-release-pairing.json"
 
+      - name: Publish or reuse immutable v2 Beta image tags
+        if: env.RELEASE_MAJOR == '2' && env.DRY_RUN != 'true'
+        shell: bash
+        env:
+          GHCR_USERNAME: ${{ github.actor }}
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+        run: bash bin/release/publish-v2-oci-tags.sh
+
       - name: Upload Embedded candidate evidence
-        if: env.RELEASE_MAJOR == '2' && env.DRY_RUN == 'true'
+        if: env.RELEASE_MAJOR == '2' && (env.DRY_RUN == 'true' || needs.inspect_github_release.outputs.state != 'artifact')
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: embedded-candidate-${{ needs.preflight.outputs.release_tag }}
-          path: ${{ runner.temp }}/v2-embedded-candidate
+          path: |
+            ${{ runner.temp }}/v2-embedded-candidate/candidate-evidence.json
+            ${{ runner.temp }}/v2-embedded-candidate/docker-compose.v2-embedded.yml
+            ${{ runner.temp }}/v2-embedded-candidate/embedded-release-pairing.json
           if-no-files-found: error
+          overwrite: true
           retention-days: 7
 
+      - name: Upload reused Embedded release pairing
+        if: env.RELEASE_MAJOR == '2' && env.DRY_RUN != 'true' && needs.inspect_github_release.outputs.state == 'artifact'
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: embedded-candidate-${{ needs.preflight.outputs.release_tag }}
+          path: |
+            ${{ runner.temp }}/v2-embedded-candidate/docker-compose.v2-embedded.yml
+            ${{ runner.temp }}/v2-embedded-candidate/embedded-release-pairing.json
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 7
+
+  update_dockerhub_overview:
+    name: Update DockerHub overview
+    needs: [preflight, build_and_push_docker]
+    if: needs.preflight.outputs.dry_run != 'true' && needs.build_and_push_docker.outputs.dockerhub_enabled == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout release source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+
       - name: Update DockerHub overview
-        if: env.DRY_RUN != 'true' && steps.docker_targets.outputs.dockerhub_enabled == 'true'
+        continue-on-error: true
         uses: peter-evans/dockerhub-description@1b9a80c056b620d92cedb9d9b5a223409c68ddfa # v5.0.0
         with:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
-          repository: ${{ steps.docker_targets.outputs.dockerhub_image }}
+          repository: ${{ needs.build_and_push_docker.outputs.dockerhub_image }}
           short-description: CPAMP with Dockerized Manager Server
           readme-filepath: ./README.md
 
   package_release_assets:
-    name: Package v2 dry-run release assets
+    name: Package v2 release assets
     needs:
       - preflight
       - build_release_assets
+      - inspect_github_release
       - build_and_push_docker
-    if: needs.preflight.outputs.release_major == '2' && needs.preflight.outputs.dry_run == 'true'
+    if: needs.preflight.outputs.release_major == '2'
     runs-on: ubuntu-latest
     permissions:
-      contents: read
+      contents: write
+    outputs:
+      release_id: ${{ steps.v2_prepared_release.outputs.release_id }}
+      publish: ${{ steps.v2_release_state.outputs.publish }}
+      finalize: ${{ steps.v2_release_state.outputs.finalize }}
+      state: ${{ steps.v2_release_state.outputs.state }}
     env:
       RELEASE_TAG: ${{ needs.preflight.outputs.release_tag }}
       DRY_RUN: ${{ needs.preflight.outputs.dry_run }}
@@ -777,9 +904,13 @@ jobs:
           name: embedded-candidate-${{ needs.preflight.outputs.release_tag }}
           path: ${{ runner.temp }}/v2-embedded-candidate
 
-      - name: Generate and verify exact six-asset v2 bundle
+      - name: Generate and verify v2 release bundle
         run: |
           set -euo pipefail
+          if [ "${DRY_RUN}" != "true" ] && { [ "${EPHEMERAL_SLOT_KEY:-false}" = "true" ] || [ -f "dist/release/ephemeral-slot-signing-key.pub.json" ]; }; then
+            echo "STOP: ephemeral slot signing keys are forbidden for non-dry-run v2 Beta releases." >&2
+            exit 1
+          fi
           if [ -f "dist/release/ephemeral-slot-signing-key.pub.json" ]; then
             mv "dist/release/ephemeral-slot-signing-key.pub.json" "${RUNNER_TEMP}/ephemeral-slot-signing-key.pub.json"
           fi
@@ -787,32 +918,44 @@ jobs:
           cp "${RUNNER_TEMP}/v2-embedded-candidate/embedded-release-pairing.json" dist/release/
           slot_args=()
           ephemeral_slot_args=()
-          if [ "${DRY_RUN}" = "true" ] && [ "${EPHEMERAL_SLOT_KEY:-false}" = "true" ]; then
-            ephemeral_slot_args+=(--allow-ephemeral-slot-key --slot-public-key "${RUNNER_TEMP}/ephemeral-slot-signing-key.pub.json")
+          mode_flags=(--dry-run false --allow-v2-beta)
+          if [ "${DRY_RUN}" = "true" ]; then
+            mode_flags=(--dry-run --allow-v2-beta)
+            if [ "${EPHEMERAL_SLOT_KEY:-false}" = "true" ]; then
+              ephemeral_slot_args+=(--allow-ephemeral-slot-key --slot-public-key "${RUNNER_TEMP}/ephemeral-slot-signing-key.pub.json")
+            fi
           fi
           if [ -f "dist/release/cpamp-slot_${RELEASE_TAG}_linux_amd64.tar.gz" ]; then
             slot_args+=(--slot-archive "dist/release/cpamp-slot_${RELEASE_TAG}_linux_amd64.tar.gz")
+          elif [ "${DRY_RUN}" != "true" ]; then
+            echo "STOP: missing signed slot archive dist/release/cpamp-slot_${RELEASE_TAG}_linux_amd64.tar.gz" >&2
+            exit 1
           fi
           node bin/release/generate-release-info.mjs "${RELEASE_TAG}" dist/release/release-info.json \
-            --dry-run --allow-v2-beta --pairing dist/release/embedded-release-pairing.json \
-            "${ephemeral_slot_args[@]}" "${slot_args[@]}"
+            "${mode_flags[@]}" --pairing dist/release/embedded-release-pairing.json \
+            ${ephemeral_slot_args[@]+"${ephemeral_slot_args[@]}"} ${slot_args[@]+"${slot_args[@]}"}
+          mv "dist/release/native/cpamp-native-v2_${RELEASE_TAG}_linux_amd64.tar.gz" dist/release/
+          rmdir dist/release/native
           (
             cd dist/release
             extra_slots=()
             for f in cpamp-slot_*.tar.gz; do
               [ -e "$f" ] && extra_slots+=("$f")
             done
-            sha256sum native/*.tar.gz "${extra_slots[@]}" management.html docker-compose.v2-embedded.yml \
-              embedded-release-pairing.json release-info.json > checksums.txt
+            sha256sum "cpamp-native-v2_${RELEASE_TAG}_linux_amd64.tar.gz" ${extra_slots[@]+"${extra_slots[@]}"} management.html \
+              docker-compose.v2-embedded.yml embedded-release-pairing.json release-info.json > checksums.txt
           )
           node bin/release/verify-published-release.mjs --tag "${RELEASE_TAG}" \
-            --mode assets --assets-dir dist/release --dry-run --allow-v2-beta \
-            "${ephemeral_slot_args[@]}" \
+            --mode assets --assets-dir dist/release "${mode_flags[@]}" \
+            ${ephemeral_slot_args[@]+"${ephemeral_slot_args[@]}"} \
             --result-path "${RUNNER_TEMP}/v2-asset-verification.json"
+
       - name: Setup read-only registry inspection
+        if: env.DRY_RUN == 'true'
         uses: docker/setup-buildx-action@37fe631027851001ddb9b187196cc803df7f5f0e # v4.3.0
 
       - name: Rehearse beta channel without remote writes
+        if: env.DRY_RUN == 'true'
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
@@ -822,11 +965,14 @@ jobs:
             ephemeral_slot_args+=(--allow-ephemeral-slot-key --slot-public-key "${RUNNER_TEMP}/ephemeral-slot-signing-key.pub.json")
           fi
           node bin/release/publish-update-index.mjs --dry-run --allow-v2-beta-dry-run \
-            "${ephemeral_slot_args[@]}" \
+            ${ephemeral_slot_args[@]+"${ephemeral_slot_args[@]}"} \
             --candidate dist/release/release-info.json --candidate-assets-dir dist/release \
             > "${RUNNER_TEMP}/versions.json"
+          test -s "${RUNNER_TEMP}/v2-asset-verification.json"
+          test -s "${RUNNER_TEMP}/versions.json"
 
       - name: Upload v2 dry-run bundle and channel evidence
+        if: env.DRY_RUN == 'true'
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: v2-release-dry-run-${{ needs.preflight.outputs.release_tag }}
@@ -837,55 +983,347 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+      - name: Resolve v2 GitHub Release draft state
+        id: v2_release_state
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+        run: |
+          set -euo pipefail
+          if [ "${DRY_RUN}" = "true" ]; then
+            echo "publish=false" >> "${GITHUB_OUTPUT}"
+            echo "finalize=false" >> "${GITHUB_OUTPUT}"
+            echo "release_id=" >> "${GITHUB_OUTPUT}"
+            echo "state=dry_run" >> "${GITHUB_OUTPUT}"
+            echo "upload_files=" >> "${GITHUB_OUTPUT}"
+            exit 0
+          fi
+
+          write_upload_files() {
+            {
+              echo "upload_files<<EOF"
+              printf '%s\n' "$1"
+              echo "EOF"
+            } >> "${GITHUB_OUTPUT}"
+          }
+
+          all_upload_files="$(node --input-type=module - "${RELEASE_TAG}" <<'NODE'
+          import { buildExpectedReleaseAssets } from './bin/release/verify-published-release.mjs';
+          const assets = buildExpectedReleaseAssets('dist/release', process.argv[2], { allowV2Beta: true });
+          process.stdout.write(assets.map(({ filePath }) => filePath).join('\n'));
+          NODE
+          )"
+
+          release_json="${RUNNER_TEMP}/v2-existing-release.json"
+          http_code="$(curl \
+            --silent \
+            --show-error \
+            --output "${release_json}" \
+            --write-out "%{http_code}" \
+            --header "Accept: application/vnd.github+json" \
+            --header "Authorization: Bearer ${GITHUB_TOKEN}" \
+            --header "X-GitHub-Api-Version: 2022-11-28" \
+            "${GITHUB_API_URL}/repos/${GITHUB_REPOSITORY}/releases/tags/${RELEASE_TAG}")"
+
+          if [ "${http_code}" = "404" ]; then
+            release_list_json="${RUNNER_TEMP}/v2-release-list.json"
+            release_list_code="$(curl \
+              --silent \
+              --show-error \
+              --output "${release_list_json}" \
+              --write-out "%{http_code}" \
+              --header "Accept: application/vnd.github+json" \
+              --header "Authorization: Bearer ${GITHUB_TOKEN}" \
+              --header "X-GitHub-Api-Version: 2022-11-28" \
+              "${GITHUB_API_URL}/repos/${GITHUB_REPOSITORY}/releases?per_page=100")"
+            if [ "${release_list_code}" != "200" ]; then
+              echo "GitHub Release list lookup failed with HTTP ${release_list_code}." >&2
+              exit 1
+            fi
+            matching_release_count="$(jq --arg tag "${RELEASE_TAG}" \
+              'map(select(.tag_name == $tag)) | length' \
+              "${release_list_json}")"
+            if [ "${matching_release_count}" -gt 1 ]; then
+              echo "GitHub Release list contains multiple entries for ${RELEASE_TAG}." >&2
+              exit 1
+            fi
+            jq -c --arg tag "${RELEASE_TAG}" \
+              'map(select(.tag_name == $tag)) | if length == 1 then .[0] else empty end' \
+              "${release_list_json}" > "${release_json}"
+            if [ -s "${release_json}" ]; then
+              http_code=200
+            fi
+          fi
+
+          case "${http_code}" in
+            404)
+              echo "publish=true" >> "${GITHUB_OUTPUT}"
+              echo "finalize=true" >> "${GITHUB_OUTPUT}"
+              echo "release_id=" >> "${GITHUB_OUTPUT}"
+              echo "state=missing" >> "${GITHUB_OUTPUT}"
+              write_upload_files "${all_upload_files}"
+              ;;
+            200)
+              release_id="$(jq -r '.id' "${release_json}")"
+              if ! [[ "${release_id}" =~ ^[1-9][0-9]*$ ]]; then
+                echo "GitHub Release response has an invalid id: ${release_id}." >&2
+                exit 1
+              fi
+              echo "release_id=${release_id}" >> "${GITHUB_OUTPUT}"
+              is_draft="$(jq -r '.draft' "${release_json}")"
+              if [ "${is_draft}" = "true" ]; then
+                missing_upload_files="$(node --input-type=module - "${RELEASE_TAG}" "${release_json}" dist/release/release-notes.md <<'NODE'
+          import { readFileSync } from 'node:fs';
+          import { buildExpectedReleaseAssets } from './bin/release/verify-published-release.mjs';
+          const tag = process.argv[2];
+          const release = JSON.parse(readFileSync(process.argv[3], 'utf8'));
+          const expectedBody = readFileSync(process.argv[4], 'utf8').replace(/\r\n/g, '\n').trimEnd();
+          const actualBody = String(release.body ?? '').replace(/\r\n/g, '\n').trimEnd();
+          if (release.tag_name !== tag || release.draft !== true || release.prerelease !== true || release.make_latest === true || release.make_latest === 'true') {
+            throw new Error(`Existing v2 Beta draft Release ${tag} metadata mismatch`);
+          }
+          if (actualBody !== expectedBody) {
+            throw new Error(`Existing v2 Beta draft Release ${tag} body differs from checked release notes`);
+          }
+          const expected = buildExpectedReleaseAssets('dist/release', tag, { allowV2Beta: true });
+          const byName = new Map(expected.map((asset) => [asset.name, asset]));
+          const uploadedNames = new Set();
+          for (const actual of release.assets ?? []) {
+            const target = byName.get(actual.name);
+            if (!target) {
+              throw new Error(`Existing v2 Beta draft contains unexpected asset: ${actual.name}`);
+            }
+            if (actual.state !== 'uploaded' || actual.size !== target.size || actual.digest !== target.digest) {
+              throw new Error(`Existing v2 Beta draft asset ${actual.name} mismatches verified local asset`);
+            }
+            if (uploadedNames.has(actual.name)) {
+              throw new Error(`Duplicate asset ${actual.name} on v2 Beta draft`);
+            }
+            uploadedNames.add(actual.name);
+          }
+          const missing = expected.filter((asset) => !uploadedNames.has(asset.name));
+          process.stdout.write(missing.map((asset) => asset.filePath).join('\n'));
+          NODE
+                )"
+                echo "publish=true" >> "${GITHUB_OUTPUT}"
+                echo "finalize=true" >> "${GITHUB_OUTPUT}"
+                echo "state=draft" >> "${GITHUB_OUTPUT}"
+                if [ -n "${missing_upload_files}" ]; then
+                  write_upload_files "${missing_upload_files}"
+                else
+                  echo "upload_files=" >> "${GITHUB_OUTPUT}"
+                fi
+              elif [ "${is_draft}" = "false" ] && [ "${RUN_ATTEMPT}" -gt 1 ]; then
+                node bin/release/verify-published-release.mjs \
+                  --dry-run false \
+                  --tag "${RELEASE_TAG}" \
+                  --assets-dir dist/release \
+                  --body-path dist/release/release-notes.md \
+                  --release-json "${release_json}" \
+                  --prerelease true \
+                  --mode published \
+                  --allow-v2-beta true \
+                  --allow-missing-assets false
+                echo "publish=false" >> "${GITHUB_OUTPUT}"
+                echo "finalize=false" >> "${GITHUB_OUTPUT}"
+                echo "state=published" >> "${GITHUB_OUTPUT}"
+                echo "upload_files=" >> "${GITHUB_OUTPUT}"
+              else
+                echo "Published GitHub Release already exists for ${RELEASE_TAG}; refusing to overwrite." >&2
+                exit 1
+              fi
+              ;;
+            *)
+              echo "GitHub Release lookup failed with HTTP ${http_code}." >&2
+              exit 1
+              ;;
+          esac
+
+      - name: Create or update v2 draft GitHub Release
+        id: v2_draft_release
+        if: env.DRY_RUN != 'true' && steps.v2_release_state.outputs.finalize == 'true' && steps.v2_release_state.outputs.upload_files != ''
+        uses: softprops/action-gh-release@3d0d9888cb7fd7b750713d6e236d1fcb99157228 # v3.0.2
+        with:
+          tag_name: ${{ needs.preflight.outputs.release_tag }}
+          files: ${{ steps.v2_release_state.outputs.upload_files }}
+          body_path: dist/release/release-notes.md
+          draft: true
+          prerelease: true
+          make_latest: false
+          overwrite_files: false
+          fail_on_unmatched_files: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Resolve v2 prepared GitHub Release id
+        id: v2_prepared_release
+        shell: bash
+        env:
+          EXISTING_RELEASE_ID: ${{ steps.v2_release_state.outputs.release_id }}
+          DRAFT_RELEASE_ID: ${{ steps.v2_draft_release.outputs.id }}
+        run: |
+          set -euo pipefail
+          if [ "${DRY_RUN}" = "true" ]; then
+            echo "release_id=" >> "${GITHUB_OUTPUT}"
+            exit 0
+          fi
+          release_id=""
+          for candidate in "${EXISTING_RELEASE_ID}" "${DRAFT_RELEASE_ID}"; do
+            if [ -z "${candidate}" ]; then
+              continue
+            fi
+            if ! [[ "${candidate}" =~ ^[1-9][0-9]*$ ]]; then
+              echo "GitHub Release action returned an invalid id: ${candidate}." >&2
+              exit 1
+            fi
+            if [ -n "${release_id}" ] && [ "${release_id}" != "${candidate}" ]; then
+              echo "GitHub Release id changed during v2 draft preparation: ${release_id} -> ${candidate}." >&2
+              exit 1
+            fi
+            release_id="${candidate}"
+          done
+          if [ -z "${release_id}" ]; then
+            echo "Prepared v2 GitHub Release id is missing." >&2
+            exit 1
+          fi
+          echo "release_id=${release_id}" >> "${GITHUB_OUTPUT}"
+
+      - name: Verify prepared v2 draft Release
+        if: env.DRY_RUN != 'true' && steps.v2_release_state.outputs.finalize == 'true'
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_ID: ${{ steps.v2_prepared_release.outputs.release_id }}
+        run: |
+          set -euo pipefail
+          release_json="${RUNNER_TEMP}/v2-prepared-draft-release.json"
+          http_code="$(curl \
+            --silent \
+            --show-error \
+            --output "${release_json}" \
+            --write-out "%{http_code}" \
+            --header "Accept: application/vnd.github+json" \
+            --header "Authorization: Bearer ${GITHUB_TOKEN}" \
+            --header "X-GitHub-Api-Version: 2022-11-28" \
+            "${GITHUB_API_URL}/repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}")"
+          if [ "${http_code}" != "200" ]; then
+            echo "v2 draft GitHub Release lookup failed with HTTP ${http_code} for id ${RELEASE_ID}." >&2
+            exit 1
+          fi
+          node bin/release/verify-published-release.mjs \
+            --dry-run false \
+            --tag "${RELEASE_TAG}" \
+            --assets-dir dist/release \
+            --body-path dist/release/release-notes.md \
+            --release-json "${release_json}" \
+            --prerelease true \
+            --mode draft \
+            --allow-v2-beta true \
+            --allow-missing-assets false
+
+      - name: Upload verified v2 release bundle
+        if: env.DRY_RUN != 'true'
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: v2-release-bundle-${{ needs.preflight.outputs.release_tag }}
+          path: dist/release
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 7
+
   publish_github_release:
     name: Publish GitHub Release
     needs:
       - preflight
-      - build_release_assets
       - inspect_github_release
       - build_and_push_docker
-    if: needs.preflight.outputs.dry_run != 'true'
+      - package_release_assets
+    if: ${{ !cancelled() && needs.preflight.result == 'success' && needs.preflight.outputs.dry_run != 'true' && needs.inspect_github_release.result == 'success' && needs.build_and_push_docker.result == 'success' && (needs.preflight.outputs.release_major == '1' || needs.package_release_assets.result == 'success') }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
     env:
       RELEASE_TAG: ${{ needs.preflight.outputs.release_tag }}
+      RELEASE_MAJOR: ${{ needs.preflight.outputs.release_major }}
 
     steps:
+      - name: Resolve release publication target
+        id: target
+        shell: bash
+        env:
+          V1_RELEASE_ID: ${{ needs.inspect_github_release.outputs.release_id }}
+          V1_PUBLISH: ${{ needs.inspect_github_release.outputs.publish }}
+          V1_FINALIZE: ${{ needs.inspect_github_release.outputs.finalize }}
+          V2_RELEASE_ID: ${{ needs.package_release_assets.outputs.release_id }}
+          V2_PUBLISH: ${{ needs.package_release_assets.outputs.publish }}
+          V2_FINALIZE: ${{ needs.package_release_assets.outputs.finalize }}
+        run: |
+          set -euo pipefail
+          if [ "${RELEASE_MAJOR}" = "2" ]; then
+            release_id="${V2_RELEASE_ID}"
+            should_publish="${V2_PUBLISH}"
+            should_finalize="${V2_FINALIZE}"
+          else
+            release_id="${V1_RELEASE_ID}"
+            should_publish="${V1_PUBLISH}"
+            should_finalize="${V1_FINALIZE}"
+          fi
+          if [ "${should_publish}" = "true" ] && ! [[ "${release_id}" =~ ^[1-9][0-9]*$ ]]; then
+            echo "Invalid or missing GitHub Release id for publication: ${release_id}" >&2
+            exit 1
+          fi
+          echo "release_id=${release_id}" >> "${GITHUB_OUTPUT}"
+          echo "publish=${should_publish}" >> "${GITHUB_OUTPUT}"
+          echo "finalize=${should_finalize}" >> "${GITHUB_OUTPUT}"
+
       - name: Checkout release source
-        if: needs.inspect_github_release.outputs.publish == 'true'
+        if: steps.target.outputs.publish == 'true'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.sha }}
 
       - name: Download release artifact
-        if: needs.inspect_github_release.outputs.publish == 'true'
+        if: steps.target.outputs.publish == 'true'
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         with:
-          name: release-assets-${{ needs.preflight.outputs.release_tag }}
+          name: ${{ needs.preflight.outputs.release_major == '2' && format('v2-release-bundle-{0}', needs.preflight.outputs.release_tag) || format('release-assets-{0}', needs.preflight.outputs.release_tag) }}
           path: dist/release
 
       - name: Verify downloaded release artifact
-        if: needs.inspect_github_release.outputs.publish == 'true'
+        if: steps.target.outputs.publish == 'true'
         run: |
           set -euo pipefail
           test -s dist/release/management.html
           test -s dist/release/release-notes.md
-          test -n "$(find dist/release/native -type f -maxdepth 1 -print -quit)"
+          if [ "${RELEASE_MAJOR}" = "2" ]; then
+            test -s "dist/release/cpamp-native-v2_${RELEASE_TAG}_linux_amd64.tar.gz"
+            test -s dist/release/docker-compose.v2-embedded.yml
+            test -s dist/release/embedded-release-pairing.json
+            test -s dist/release/release-info.json
+            test -s dist/release/checksums.txt
+            (cd dist/release && sha256sum --strict -c checksums.txt)
+          else
+            test -n "$(find dist/release/native -type f -maxdepth 1 -print -quit)"
+          fi
 
       - name: Reuse matching GitHub Release
-        if: needs.inspect_github_release.outputs.publish != 'true'
+        if: steps.target.outputs.publish != 'true'
         run: echo "Existing GitHub Release already matches the checked payload." >> "${GITHUB_STEP_SUMMARY}"
 
       - name: Publish verified draft GitHub Release
-        if: needs.inspect_github_release.outputs.publish == 'true' && needs.inspect_github_release.outputs.finalize == 'true'
+        if: steps.target.outputs.publish == 'true' && steps.target.outputs.finalize == 'true'
         shell: bash
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           EXPECTED_PRERELEASE: ${{ needs.preflight.outputs.prerelease }}
-          RELEASE_ID: ${{ needs.inspect_github_release.outputs.release_id }}
+          RELEASE_ID: ${{ steps.target.outputs.release_id }}
         run: |
           set -euo pipefail
+          v2_args=()
+          if [ "${RELEASE_MAJOR}" = "2" ]; then
+            v2_args+=(--allow-v2-beta true)
+          fi
           release_json="${RUNNER_TEMP}/draft-release.json"
           http_code="$(curl \
             --silent \
@@ -902,13 +1340,15 @@ jobs:
           fi
 
           node bin/release/verify-published-release.mjs \
+            --dry-run false \
             --tag "${RELEASE_TAG}" \
             --assets-dir dist/release \
             --body-path dist/release/release-notes.md \
             --release-json "${release_json}" \
             --prerelease "${EXPECTED_PRERELEASE}" \
             --mode draft \
-            --allow-missing-assets false
+            --allow-missing-assets false \
+            ${v2_args[@]+"${v2_args[@]}"}
 
           release_id="$(jq -r '.id' "${release_json}")"
           if [ "${release_id}" != "${RELEASE_ID}" ]; then
@@ -935,24 +1375,31 @@ jobs:
           fi
 
           node bin/release/verify-published-release.mjs \
+            --dry-run false \
             --tag "${RELEASE_TAG}" \
             --assets-dir dist/release \
             --body-path dist/release/release-notes.md \
             --release-json "${publish_json}" \
             --prerelease "${EXPECTED_PRERELEASE}" \
-            --allow-missing-assets false
+            --mode published \
+            --allow-missing-assets false \
+            ${v2_args[@]+"${v2_args[@]}"}
 
           echo "Verified draft GitHub Release published after all assets were uploaded." >> "${GITHUB_STEP_SUMMARY}"
 
       - name: Verify existing published GitHub Release
-        if: needs.inspect_github_release.outputs.publish == 'true' && needs.inspect_github_release.outputs.finalize != 'true'
+        if: steps.target.outputs.publish == 'true' && steps.target.outputs.finalize != 'true'
         shell: bash
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           EXPECTED_PRERELEASE: ${{ needs.preflight.outputs.prerelease }}
-          RELEASE_ID: ${{ needs.inspect_github_release.outputs.release_id }}
+          RELEASE_ID: ${{ steps.target.outputs.release_id }}
         run: |
           set -euo pipefail
+          v2_args=()
+          if [ "${RELEASE_MAJOR}" = "2" ]; then
+            v2_args+=(--allow-v2-beta true)
+          fi
           release_json="${RUNNER_TEMP}/published-release.json"
           http_code="$(curl \
             --silent \
@@ -968,12 +1415,15 @@ jobs:
             exit 1
           fi
           node bin/release/verify-published-release.mjs \
+            --dry-run false \
             --tag "${RELEASE_TAG}" \
             --assets-dir dist/release \
             --body-path dist/release/release-notes.md \
             --release-json "${release_json}" \
             --prerelease "${EXPECTED_PRERELEASE}" \
-            --allow-missing-assets false
+            --mode published \
+            --allow-missing-assets false \
+            ${v2_args[@]+"${v2_args[@]}"}
 
   publish_update_index:
     needs: [preflight, publish_github_release]
@@ -982,15 +1432,41 @@ jobs:
       contents: write
       packages: write
     uses: ./.github/workflows/update-index-publish.yml
+    with:
+      allow_v2_beta: ${{ needs.preflight.outputs.release_major == '2' }}
     secrets: inherit
+
+  reconcile_v2_beta_aliases:
+    name: Reconcile v2 Beta image aliases
+    needs: [preflight, publish_github_release, publish_update_index]
+    if: needs.preflight.outputs.release_major == '2' && needs.preflight.outputs.dry_run != 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    env:
+      RELEASE_TAG: ${{ needs.preflight.outputs.release_tag }}
+      VERSION_TAG: ${{ needs.preflight.outputs.version_tag }}
+      REGISTRY_OPERATION: aliases
+    steps:
+      - name: Checkout release source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+
+      - name: Reconcile published Beta aliases by digest
+        shell: bash
+        env:
+          GHCR_USERNAME: ${{ github.actor }}
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+        run: bash bin/release/publish-v2-oci-tags.sh
 
   notify_telegram:
     name: Notify Telegram
-    needs:
-      - preflight
-      - publish_github_release
-      - publish_update_index
-    if: needs.preflight.outputs.dry_run != 'true' && github.run_attempt == 1
+    needs: [preflight, publish_github_release, publish_update_index, reconcile_v2_beta_aliases]
+    if: ${{ !cancelled() && needs.preflight.result == 'success' && needs.preflight.outputs.dry_run != 'true' && github.run_attempt == 1 && needs.publish_github_release.result == 'success' && needs.publish_update_index.result == 'success' && (needs.preflight.outputs.release_major == '1' || needs.reconcile_v2_beta_aliases.result == 'success') }}
     runs-on: ubuntu-latest
     permissions:
       contents: read

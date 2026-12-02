@@ -434,10 +434,16 @@ package_v2_linux_amd64() {
 
   cp -R "${server_src}" "${work_dir}/manager-server"
   cp "${web_html}" "${work_dir}/manager-server/internal/httpapi/web/management.html"
-  if [ -f "${repo_root}/tests/fixtures/r1-embedded-api-transport.json" ]; then
-    cp "${repo_root}/tests/fixtures/r1-embedded-api-transport.json" \
-      "${work_dir}/manager-server/internal/domain/routing/release-embedded-api-transport.json"
+  local api_transport_contract="${repo_root}/tests/fixtures/r1-embedded-api-transport.json"
+  if [ ! -f "${api_transport_contract}" ]; then
+    echo "Missing required v2 public API transport contract: ${api_transport_contract}" >&2
+    exit 1
   fi
+  cp "${api_transport_contract}" \
+    "${work_dir}/manager-server/internal/domain/routing/release-embedded-api-transport.json"
+  cp "${api_transport_contract}" \
+    "${package_dir}/share/cpamp/release/public-api-transport-contract.json"
+  chmod 0444 "${package_dir}/share/cpamp/release/public-api-transport-contract.json"
   # The embed tree must contain exactly the Full Web dist. The repository keeps
   # a .gitkeep placeholder there, which would otherwise ship as an extra file
   # that the manifest does not list (Docker avoids it via .dockerignore).

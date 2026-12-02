@@ -633,19 +633,33 @@ export function generateReleaseInfo(tag, sha, chineseNotes, options = {}) {
 const parseCliArguments = (argumentsList) => {
   const options = {
     dryRun: process.env.DRY_RUN === 'true',
+    explicitDryRun: false,
     allowEphemeralSlotKey: false,
     slotArchives: [],
   };
   const positional = [];
   for (let index = 0; index < argumentsList.length; index += 1) {
     const argument = argumentsList[index];
-    if (argument === '--dry-run') options.dryRun = true;
-    else if (argument === '--allow-v2-beta') options.allowV2Beta = true;
+    if (argument === '--dry-run') {
+      const next = argumentsList[index + 1];
+      if (next === 'true' || next === 'false') {
+        options.dryRun = options.explicitDryRun = next === 'true';
+        index += 1;
+      } else if (next === '' || /^(?:0|1|true|false|yes|no)$/i.test(next ?? '')) {
+        throw new Error(`Invalid boolean value for --dry-run: ${JSON.stringify(next)}`);
+      } else {
+        options.dryRun = options.explicitDryRun = true;
+      }
+    } else if (argument === '--allow-v2-beta') options.allowV2Beta = true;
     else if (argument === '--allow-ephemeral-slot-key') {
       const next = argumentsList[index + 1];
       if (next === 'true' || next === 'false') {
         options.allowEphemeralSlotKey = next === 'true';
         index += 1;
+      } else if (next === '' || /^(?:0|1|true|false|yes|no)$/i.test(next ?? '')) {
+        throw new Error(
+          `Invalid boolean value for --allow-ephemeral-slot-key: ${JSON.stringify(next)}`
+        );
       } else {
         options.allowEphemeralSlotKey = true;
       }
@@ -666,15 +680,21 @@ const parseCliArguments = (argumentsList) => {
       if (!value || value.startsWith('--')) {
         throw new Error('--slot-public-key requires a 64-hex string or public key file path');
       }
-      if (options.slotPublicKeyHex !== undefined) {
+      if (options.slotPublicKey !== undefined) {
         throw new Error('Duplicate argument: --slot-public-key');
       }
-      options.slotPublicKeyHex = resolveSlotPublicKeyHex(value);
+      options.slotPublicKey = value;
     } else if (argument.startsWith('--')) throw new Error(`Unknown argument: ${argument}`);
     else positional.push(argument);
   }
-  if (options.allowEphemeralSlotKey && !options.dryRun) {
+  if (options.allowEphemeralSlotKey && !options.explicitDryRun) {
     throw new Error('--allow-ephemeral-slot-key requires --dry-run');
+  }
+  if (options.slotPublicKey !== undefined) {
+    options.slotPublicKeyHex = resolveSlotPublicKeyHex(options.slotPublicKey);
+  }
+  if (positional.length > 3) {
+    throw new Error(`Unexpected positional arguments: ${positional.slice(3).join(', ')}`);
   }
   return { options, positional };
 };

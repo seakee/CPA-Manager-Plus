@@ -69,7 +69,8 @@ ROLE_BINARIES = {}
 
 
 def make_oci(destination, role, license_bytes, *,
-             source=SHA, event=EVENT, arch="amd64", corrupt=False, missing=None,
+             source=SHA, event=EVENT, version=subject.CANDIDATE_VERSION, arch="amd64",
+             corrupt=False, missing=None,
              bad_descriptor_size=False, bad_descriptor_type=False, bad_diff_id=False,
              source_inventory=SOURCE_BYTES, api_contract=MOCK_API_CONTRACT,
              bad_mode=None, invalid_elf=False, wrong_module=False, wrong_source_stamp=False,
@@ -88,6 +89,7 @@ def make_oci(destination, role, license_bytes, *,
             ROLE_BINARIES["manager_version_suffix"] if wrong_version_suffix else
             ROLE_BINARIES["manager_missing_build_date"] if missing_build_date else
             ROLE_BINARIES["manager_invalid_build_date"] if invalid_build_date else
+            ROLE_BINARIES["manager_beta1"] if version == "2.0.0-beta.1" else
             ROLE_BINARIES["manager"]
         ),
         "/usr/local/bin/cpamp-ingress": ROLE_BINARIES["ingress"],
@@ -108,7 +110,8 @@ def make_oci(destination, role, license_bytes, *,
     if cpa_bundled:
         files["/usr/local/bin/cli-proxy-api"] = ROLE_BINARIES["ingress"]
         files["/usr/local/share/licenses/cli-proxy-api/LICENSE"] = b"official"
-    files = make_evidence("cpamp", files, source_inventory, cpa_bundled=cpa_bundled)
+    with patch.dict(make_evidence.__globals__, {"VERSION": version}):
+        files = make_evidence("cpamp", files, source_inventory, cpa_bundled=cpa_bundled)
     if mutate_evidence is not None:
         files = mutate_evidence(files)
     if missing:
@@ -129,7 +132,7 @@ def make_oci(destination, role, license_bytes, *,
             "Labels": {
             "org.opencontainers.image.revision": source,
             "org.opencontainers.image.source": subject.SOURCE,
-            "org.opencontainers.image.version": subject.CANDIDATE_VERSION,
+            "org.opencontainers.image.version": version,
             "io.cpamp.candidate.event": event,
             "io.cpamp.candidate.role": role,
         }},
@@ -195,7 +198,7 @@ class EmbeddedCandidateContracts(unittest.TestCase):
                 stamp = "b" * 40 if key == "manager_wrong_stamp" else SHA
                 if key == "manager_sha_suffix":
                     stamp += "extra"
-                version = subject.CANDIDATE_VERSION
+                version = "2.0.0-beta.1" if key == "manager_beta1" else subject.CANDIDATE_VERSION
                 if key == "manager_version_suffix":
                     version += "-modified"
                 ldflags = (
@@ -218,6 +221,7 @@ class EmbeddedCandidateContracts(unittest.TestCase):
             built_key, built_bytes = build_fixture(warm_key)
             ROLE_BINARIES[built_key] = built_bytes
         remaining_keys = (
+            "manager_beta1",
             "manager_wrong_stamp",
             "manager_sha_suffix",
             "manager_version_suffix",
@@ -966,6 +970,80 @@ class EmbeddedCandidateContracts(unittest.TestCase):
                     subject.verify_rendered_pairing(
                         forged_ev_c, compose_path, pairing_path, test_archives)
 
+    def test_verify_candidate_with_explicit_beta_version(self):
+        (self.root / "LICENSE").write_bytes(self.license)
+        seed = self.root / "docker/runtime/config.v8.default.seed.yaml"
+        seed.parent.mkdir(parents=True)
+        seed.write_bytes(b"seed")
+        inventory = self.root / "bin/release/embedded-third-party-inventory.txt"
+        inventory.parent.mkdir(parents=True)
+        inventory.write_bytes(SOURCE_BYTES)
+        real_api_bytes = (VERIFIER.parents[2] / "tests/fixtures/r1-embedded-api-transport.json").read_bytes()
+        api = self.root / "tests/fixtures/r1-embedded-api-transport.json"
+        api.parent.mkdir(parents=True)
+        api.write_bytes(real_api_bytes)
+        fake_cpa = hashlib.sha256(ROLE_BINARIES["ingress"]).hexdigest()
+        fake_license = hashlib.sha256(b"official").hexdigest()
+        beta_version = "2.0.0-beta.1"
+
+        for bad_version in ("", "latest", "LATEST", "unknown", "UNKNOWN", "../2.0.0-beta.1"):
+            with self.assertRaisesRegex(ValueError, "candidate version"):
+                subject.validate_expected_version(bad_version)
+
+        with patch.object(subject, "CPA_SHA", fake_cpa), patch.object(
+                subject, "CPA_LICENSE_SHA", fake_license):
+            archives = {}
+            for role in subject.ROLES:
+                archive = self.root / (role + "-beta1.oci.tar")
+                make_oci(archive, role, self.license, version=beta_version, api_contract=real_api_bytes)
+                archives[role] = archive
+
+            receipt = subject.verify(archives, SHA, EVENT, self.root, expected_version=beta_version)
+            self.assertEqual(receipt["candidateVersionClaim"], beta_version)
+
+            # Default candidate version must reject an archive compiled for 2.0.0-beta.1.
+            with self.assertRaisesRegex(ValueError, "candidate version identity mismatch"):
+                subject.verify(archives, SHA, EVENT, self.root)
+
+            # CLI --version 2.0.0-beta.1 end-to-end check on a patched verifier copy for fixture CPA SHA.
+            patched_verifier = self.root / "verify_beta1_cli.py"
+            real_cpa_sha = VERIFIER.read_text(encoding="utf-8").split('CPA_SHA = "', 1)[1].split('"', 1)[0]
+            real_lic_sha = VERIFIER.read_text(encoding="utf-8").split('CPA_LICENSE_SHA = "', 1)[1].split('"', 1)[0]
+            patched_source = (
+                VERIFIER.read_text(encoding="utf-8")
+                .replace(f'CPA_SHA = "{real_cpa_sha}"', f'CPA_SHA = "{fake_cpa}"')
+                .replace(f'CPA_LICENSE_SHA = "{real_lic_sha}"', f'CPA_LICENSE_SHA = "{fake_license}"')
+            )
+            patched_verifier.write_text(patched_source, encoding="utf-8")
+            (self.root / "image-evidence.py").write_bytes((VERIFIER.parent / "image-evidence.py").read_bytes())
+            out_evidence = self.root / "beta1-evidence.json"
+            cli_run = subprocess.run(
+                [
+                    sys.executable,
+                    str(patched_verifier),
+                    "--version",
+                    beta_version,
+                    "--source-root",
+                    str(self.root),
+                    "--source-commit",
+                    SHA,
+                    "--build-event",
+                    EVENT,
+                    "--slim",
+                    str(archives["slim"]),
+                    "--full",
+                    str(archives["full"]),
+                    "--out",
+                    str(out_evidence),
+                ],
+                capture_output=True,
+                text=True,
+                timeout=30,
+            )
+            self.assertEqual(cli_run.returncode, 0, cli_run.stderr)
+            written = json.loads(out_evidence.read_text(encoding="utf-8"))
+            self.assertEqual(written["candidateVersionClaim"], beta_version)
+
 def stage_mock_candidate_repo(source):
     repo_root = VERIFIER.parents[2]
     mock_cpa_sha = hashlib.sha256(b"mock-cpa-binary").hexdigest()
@@ -993,12 +1071,16 @@ import sys
 import tarfile
 
 a = sys.argv
+expected_ver = a[a.index("--version") + 1] if "--version" in a else "2.0.0-r1candidate"
 if "--evidence" in a and "--out" not in a:
     ev = json.loads(pathlib.Path(a[a.index("--evidence") + 1]).read_text(encoding="utf-8"))
     compose = pathlib.Path(a[a.index("--verify-compose") + 1]).read_bytes()
     pairing = json.loads(pathlib.Path(a[a.index("--verify-pairing") + 1]).read_text(encoding="utf-8"))
     assert pairing["source_commit"] == ev["sourceCommitClaim"]
     assert pairing["compose"]["sha256"] == "sha256:" + hashlib.sha256(compose).hexdigest()
+    if "--version" in a:
+        assert ev["candidateVersionClaim"] == expected_ver
+        assert pairing["version"] == expected_ver
     sys.exit(0)
 
 commit = a[a.index("--source-commit") + 1] if "--source-commit" in a else "a" * 40
@@ -1025,7 +1107,7 @@ images = {{}}
 for idx, role in enumerate(("slim", "full"), start=1):
     archive = pathlib.Path(a[a.index("--" + role) + 1])
     cpa_bundled = role == "full"
-    prov_bytes = json.dumps({{"sourceCommit": commit, "role": "cpamp", "cpaBundled": cpa_bundled}}).encode("utf-8")
+    prov_bytes = json.dumps({{"version": expected_ver, "sourceCommit": commit, "role": "cpamp", "cpaBundled": cpa_bundled}}).encode("utf-8")
     idx_sha = "sha256:" + "c" * 64
     web_bytes = json.dumps({{
         "schemaVersion": 1,
@@ -1098,6 +1180,7 @@ for idx, role in enumerate(("slim", "full"), start=1):
         "config": {{
             "Labels": {{
                 "org.opencontainers.image.revision": commit,
+                "org.opencontainers.image.version": expected_ver,
                 "io.cpamp.candidate.role": role,
                 "io.cpamp.candidate.event": event,
             }},
@@ -1164,7 +1247,7 @@ out.write_text(json.dumps({{
     "platform": "linux/amd64",
     "sourceCommitClaim": commit,
     "candidateBuildEventClaim": event,
-    "candidateVersionClaim": "2.0.0-r1candidate",
+    "candidateVersionClaim": expected_ver,
     "officialCPA": {{
         "version": "8.0.55",
         "verifiedFinalImageExecutableSHA256": cpa_sha,
@@ -1458,8 +1541,10 @@ for item in args:
     if item.startswith("type=oci,"):
         dest = [part[5:] for part in item.split(",") if part.startswith("dest=")][0]
         pathlib.Path(dest).write_text("fake OCI " + role)
+version_arg = [item.split("=", 1)[1] for item in args if item.startswith("VERSION=")][0]
+version_label = [item.split("=", 1)[1] for item in args if item.startswith("org.opencontainers.image.version=")][0]
 with open(os.environ["FAKE_BUILD_RECORD"], "a", encoding="utf-8") as log:
-    log.write(json.dumps({"role": role, "builder": builder}) + "\\n")
+    log.write(json.dumps({"role": role, "builder": builder, "version_arg": version_arg, "version_label": version_label}) + "\\n")
 """, encoding="utf-8")
         (fakebin / "docker").chmod(0o755)
         env = dict(os.environ)
@@ -1524,6 +1609,33 @@ with open(os.environ["FAKE_BUILD_RECORD"], "a", encoding="utf-8") as log:
             self.assertNotEqual(result.returncode, 0, result.stdout)
             self.assertIn("buildx builder not found: absent-builder", result.stderr)
             self.assertFalse((base / "builds.jsonl").exists())
+
+    def test_explicit_version_flag_propagates_to_buildx_verifier_and_renderer_and_rejects_bad_versions(self):
+        with tempfile.TemporaryDirectory(prefix="cpamp-r1-version-test-") as temp:
+            base = Path(temp)
+            source, script, env = self.fixture(base)
+            for rejected in ("", "latest", "LATEST", "unknown", "UNKNOWN", "../bad"):
+                bad = subprocess.run(
+                    ["bash", str(script), "--version", rejected, str(base / "bad-out")],
+                    cwd=source, env=env, capture_output=True, text=True, timeout=25,
+                )
+                self.assertEqual(bad.returncode, 2, bad.stdout + "\n" + bad.stderr)
+                self.assertFalse((base / "builds.jsonl").exists())
+
+            out_dir = base / "beta1-out"
+            result = subprocess.run(
+                ["bash", str(script), "--version", "2.0.0-beta.1", str(out_dir)],
+                cwd=source, env=env, capture_output=True, text=True, timeout=25,
+            )
+            self.assertEqual(result.returncode, 0, result.stdout + "\n" + result.stderr)
+            events = [json.loads(row) for row in (base / "builds.jsonl").read_text().splitlines()]
+            self.assertEqual([row["role"] for row in events], ["slim", "full"])
+            self.assertEqual({row["version_arg"] for row in events}, {"2.0.0-beta.1"})
+            self.assertEqual({row["version_label"] for row in events}, {"2.0.0-beta.1"})
+            evidence = json.loads((out_dir / "candidate-evidence.json").read_text(encoding="utf-8"))
+            pairing = json.loads((out_dir / "embedded-release-pairing.json").read_text(encoding="utf-8"))
+            self.assertEqual(evidence["candidateVersionClaim"], "2.0.0-beta.1")
+            self.assertEqual(pairing["version"], "2.0.0-beta.1")
 
 
 if __name__ == "__main__":

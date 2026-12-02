@@ -341,20 +341,33 @@ describe('release topology validation', () => {
 
 describe('v2 beta release content continuity', () => {
   const v2Tag = 'v2.0.0-beta.1';
-  it('validates the actual Beta draft only with both strict boolean gates', () => {
+  it('validates the Beta release copy in both dry-run and real-publish modes with strict boolean gates', () => {
     expect(validateReleaseContent({ tag: v2Tag, dryRun: true, allowV2Beta: true })).toMatchObject({
       paths: { telegram: `docs/release-posts/${v2Tag}-telegram.html` },
     });
-    // The first Beta must still direct 1.x users to migration, not an in-place update.
+    expect(validateReleaseContent({ tag: v2Tag, dryRun: false, allowV2Beta: true })).toMatchObject({
+      paths: { telegram: `docs/release-posts/${v2Tag}-telegram.html` },
+    });
+    // The first Beta must direct 1.x users to the Next migration docs, not an in-place 1.x update.
     const notes = readFileSync(new URL(`../docs/release-notes/${v2Tag}-zh.md`, import.meta.url), 'utf8');
     const metadata = JSON.parse(notes.match(/<!-- cpamp-update\n([\s\S]*?)-->/)[1]);
     expect(metadata.update).toMatchObject({
+      breaking: true,
       migration_required: true,
-      minimum_direct_upgrade_version: 'v1.14.10',
+      minimum_direct_upgrade_version: null,
+      upgrade_guide_url: 'https://cpamp-docs.seakee.dev/next/',
     });
-    for (const options of [{}, { dryRun: true }, { allowV2Beta: true }]) {
+    for (const options of [{}, { dryRun: true }, { dryRun: false }]) {
       expect(() => validateReleaseContent({ tag: v2Tag, ...options })).toThrow(/fail-closed/);
     }
+    expect(() =>
+      validateReleaseContent({
+        tag: v2Tag,
+        dryRun: false,
+        allowV2Beta: true,
+        allowEphemeralSlotKey: true,
+      })
+    ).toThrow(/requires dryRun === true/);
     for (const value of ['true', 'false', 1, 0, null]) {
       expect(() => validateReleaseContent({ tag: v2Tag, dryRun: value, allowV2Beta: true })).toThrow(/boolean/);
       expect(() => validateReleaseTopology({ tag: v2Tag, dryRun: true, allowV2Beta: value })).toThrow(/boolean/);
@@ -362,30 +375,48 @@ describe('v2 beta release content continuity', () => {
   });
 
   it.each(['v2.0.0', 'v2.0.0-rc.1', 'v2.0.0-beta.01', 'v2.0.0-beta3'])(
-    'rejects unsupported v2 version %s even during rehearsal', (tag) => {
+    'rejects unsupported v2 version %s in both dry-run and real-publish modes', (tag) => {
       expect(() => validateReleaseContent({ tag, dryRun: true, allowV2Beta: true })).toThrow();
+      expect(() => validateReleaseContent({ tag, dryRun: false, allowV2Beta: true })).toThrow();
     }
   );
 
-  it('binds the Beta rehearsal to the exact selected commit and committed release files', () => {
+  it('binds Beta topology to origin/v2 and enforces refs/tags/<tag> on non-dry-run publish', () => {
     const sha = 'a'.repeat(40);
     const calls = [];
     const git = (args) => {
       calls.push(args);
       if (args[0] === 'rev-parse' && args[2] === 'origin/v2^{commit}') return sha;
+      if (args[0] === 'rev-parse' && args[2] === `refs/tags/${v2Tag}^{commit}`) return sha;
       if (args[0] === 'show') return readFileSync(new URL(`../${args[1].split(':')[1]}`, import.meta.url), 'utf8');
       throw new Error(`Unexpected git call: ${args.join(' ')}`);
     };
     expect(validateReleaseTopology({ tag: v2Tag, sha, v2Ref: 'origin/v2', dryRun: true, allowV2Beta: true, git }))
-      .toMatchObject({ candidateSha: sha, sourceRef: 'origin/v2', sourceSha: sha });
+      .toMatchObject({ candidateSha: sha, sourceRef: 'origin/v2', sourceSha: sha, dryRun: true });
     expect(calls.filter((args) => args[0] === 'show')).toHaveLength(3);
+
+    // Non-dry-run v2 Beta binds refs/tags/<tag> === candidateSha === origin/v2 (even when v2Ref is omitted).
+    expect(validateReleaseTopology({ tag: v2Tag, sha, dryRun: false, allowV2Beta: true, git }))
+      .toMatchObject({ candidateSha: sha, sourceRef: 'origin/v2', sourceSha: sha, dryRun: false });
+    expect(() =>
+      validateReleaseTopology({
+        tag: v2Tag,
+        sha,
+        dryRun: false,
+        allowV2Beta: true,
+        git: (args) =>
+          args[0] === 'rev-parse' && args[2] === `refs/tags/${v2Tag}^{commit}`
+            ? 'c'.repeat(40)
+            : git(args),
+      })
+    ).toThrow(`Tag ${v2Tag} does not point to the candidate release commit`);
+
     expect(() => validateReleaseTopology({ tag: v2Tag, sha: 'b'.repeat(40), v2Ref: 'origin/v2', dryRun: true, allowV2Beta: true, git }))
       .toThrow('is not the current origin/v2');
     expect(() => validateReleaseTopology({ tag: v2Tag, sha, v2Ref: 'origin/v2', dryRun: true, allowV2Beta: true,
       git: (args) => args[0] === 'show' ? (() => { throw new Error('missing committed notes'); })() : git(args),
     })).toThrow('missing committed notes');
   });
-
   it('fails before IO without both Beta gates', () => {
     const readFile = () => { throw new Error('unexpected file read'); };
     const git = () => { throw new Error('unexpected git call'); };
@@ -571,6 +602,65 @@ describe('v2 beta release content continuity', () => {
         english: beta2English.replaceAll(beta2Tag, 'v2.0.0-beta.1'),
       })
     ).toThrow();
+  });
+
+  it('supports --allow-v2-ancestor only for tagged v2 Beta reruns/recovery while rejecting non-ancestors', () => {
+    const tagSha = 'a'.repeat(40);
+    const newerV2Sha = 'c'.repeat(40);
+    const unrelatedSha = 'd'.repeat(40);
+    const makeGit = (isAncestor) => (args) => {
+      if (args[0] === 'rev-parse' && args[2] === `${v2Tag}^{commit}`) return tagSha;
+      if (args[0] === 'rev-parse' && args[2] === `refs/tags/${v2Tag}^{commit}`) return tagSha;
+      if (args[0] === 'rev-parse' && args[2] === 'origin/v2^{commit}') return newerV2Sha;
+      if (args[0] === 'merge-base' && args[1] === '--is-ancestor') {
+        if (isAncestor) return '';
+        throw new Error('not an ancestor');
+      }
+      if (args[0] === 'show') {
+        const relPath = args[1].split(':')[1];
+        return readFileSync(new URL(`../${relPath}`, import.meta.url), 'utf8');
+      }
+      throw new Error(`Unexpected git call: ${args.join(' ')}`);
+    };
+
+    // First attempt (default allowV2Ancestor=false) rejects moved origin/v2 HEAD.
+    expect(() =>
+      validateReleaseTopology({
+        tag: v2Tag,
+        sha: tagSha,
+        v2Ref: 'origin/v2',
+        dryRun: false,
+        allowV2Beta: true,
+        git: makeGit(true),
+      })
+    ).toThrow(/is not the current origin\/v2/);
+
+    // Rerun/recovery with allowV2Ancestor=true accepts an ancestor commit matching the tag.
+    expect(
+      validateReleaseTopology({
+        tag: v2Tag,
+        sha: tagSha,
+        v2Ref: 'origin/v2',
+        allowV2Ancestor: true,
+        dryRun: false,
+        allowV2Beta: true,
+        git: makeGit(true),
+      })
+    ).toMatchObject({ candidateSha: tagSha, sourceRef: 'origin/v2', sourceSha: newerV2Sha });
+
+    // Non-ancestor commit still fails closed even with allowV2Ancestor=true.
+    expect(() =>
+      validateReleaseTopology({
+        tag: v2Tag,
+        sha: unrelatedSha,
+        v2Ref: 'origin/v2',
+        allowV2Ancestor: true,
+        dryRun: false,
+        allowV2Beta: true,
+        requireTagRef: false,
+        git: makeGit(false),
+      })
+    ).toThrow(/is an ancestor of origin\/v2/);
   });
 });
 
