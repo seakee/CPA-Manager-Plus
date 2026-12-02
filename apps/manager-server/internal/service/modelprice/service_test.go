@@ -3,6 +3,7 @@ package modelprice
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -12,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/seakee/cpa-manager-plus/apps/manager-server/internal/service/cpa"
 	"github.com/seakee/cpa-manager-plus/apps/manager-server/internal/store"
 	"github.com/seakee/cpa-manager-plus/apps/manager-server/internal/testutil"
 	"github.com/seakee/cpa-manager-plus/apps/manager-server/internal/usage"
@@ -1438,5 +1440,709 @@ func TestFilterSelectionFeedbackKeepsEverythingWithoutStoredPrices(t *testing.T)
 
 	if len(filtered.Candidates) != 1 || len(filtered.Unmatched) != 1 {
 		t.Fatalf("filtered = %#v", filtered)
+	}
+}
+
+func TestSyncExplicitPlusRuntimeUnion(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		v8Keys bool
+	}{
+		{name: "cpa_v8_api_keys", v8Keys: true},
+		{name: "cpa_v0_fallback_api_keys", v8Keys: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			st := testutil.NewStore(t, testutil.NewConfig(t))
+
+			cpaServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/v8/management/config/access/api-keys":
+					if !tc.v8Keys {
+						http.NotFound(w, r)
+						return
+					}
+					_ = json.NewEncoder(w).Encode([]string{"test-client-key"})
+				case "/v0/management/api-keys":
+					_ = json.NewEncoder(w).Encode(map[string]any{
+						"api-keys": []string{"test-client-key"},
+					})
+				case "/v1/models":
+					if r.Header.Get("Authorization") != "Bearer test-client-key" {
+						http.Error(w, "unauthorized", http.StatusUnauthorized)
+						return
+					}
+					_ = json.NewEncoder(w).Encode(map[string]any{
+						"data": []map[string]any{
+							{"id": "runtime-model"},
+							{"id": "used-model"},
+						},
+					})
+				default:
+					http.NotFound(w, r)
+				}
+			}))
+			defer cpaServer.Close()
+
+			priceServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"openai/used-model":    map[string]any{"input_cost_per_token": 0.000001, "output_cost_per_token": 0.000002},
+					"openai/saved-model":   map[string]any{"input_cost_per_token": 0.000003, "output_cost_per_token": 0.000004},
+					"openai/runtime-model": map[string]any{"input_cost_per_token": 0.000005, "output_cost_per_token": 0.000006},
+				})
+			}))
+			defer priceServer.Close()
+
+			resolver := staticSetupResolver{
+				setup: store.Setup{
+					CPAUpstreamURL: cpaServer.URL,
+					ManagementKey:  "mgmt-key",
+				},
+			}
+			syncURL := priceServer.URL
+			svc := New(st, &syncURL, resolver)
+
+			res, err := svc.Sync(context.Background(), SyncRequest{
+				Models:               []string{"used-model", "saved-model"},
+				IncludeRuntimeModels: true,
+			})
+			if err != nil {
+				t.Fatalf("sync failed: %v", err)
+			}
+
+			if res.RuntimeModelCount != 2 {
+				t.Fatalf("expected RuntimeModelCount=2, got %d", res.RuntimeModelCount)
+			}
+			if res.RuntimeModelDiscoveryError != "" {
+				t.Fatalf("unexpected discovery error: %s", res.RuntimeModelDiscoveryError)
+			}
+			if res.Imported != 3 {
+				t.Fatalf("expected 3 imported, got %d", res.Imported)
+			}
+			for _, modelID := range []string{"used-model", "saved-model", "runtime-model"} {
+				if _, ok := res.Prices[modelID]; !ok {
+					t.Errorf("missing %s in prices", modelID)
+				}
+			}
+		})
+	}
+}
+
+func TestSyncZeroHistoryWithRuntimeModels(t *testing.T) {
+	st := testutil.NewStore(t, testutil.NewConfig(t))
+
+	cpaServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v8/management/config/access/api-keys":
+			_ = json.NewEncoder(w).Encode([]string{"client-key"})
+		case "/v1/models":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"data": []map[string]any{
+					{"id": "gpt-runtime"},
+				},
+			})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer cpaServer.Close()
+
+	priceServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"openai/gpt-runtime": map[string]any{"input_cost_per_token": 0.000001, "output_cost_per_token": 0.000002},
+		})
+	}))
+	defer priceServer.Close()
+
+	resolver := staticSetupResolver{
+		setup: store.Setup{
+			CPAUpstreamURL: cpaServer.URL,
+			ManagementKey:  "mgmt-key",
+		},
+	}
+	syncURL := priceServer.URL
+	svc := New(st, &syncURL, resolver)
+
+	res, err := svc.Sync(context.Background(), SyncRequest{
+		Models:               []string{},
+		IncludeRuntimeModels: true,
+	})
+	if err != nil {
+		t.Fatalf("sync failed: %v", err)
+	}
+
+	if res.Imported != 1 {
+		t.Fatalf("expected Imported=1, got %d", res.Imported)
+	}
+	if res.RuntimeModelCount != 1 {
+		t.Fatalf("expected RuntimeModelCount=1, got %d", res.RuntimeModelCount)
+	}
+	if _, ok := res.Prices["gpt-runtime"]; !ok {
+		t.Errorf("gpt-runtime price missing")
+	}
+}
+
+func TestSyncRuntimeDiscoveryFailureWithExplicitModels(t *testing.T) {
+	st := testutil.NewStore(t, testutil.NewConfig(t))
+
+	cpaServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, "internal error", http.StatusInternalServerError)
+	}))
+	defer cpaServer.Close()
+
+	priceServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"openai/used-model": map[string]any{"input_cost_per_token": 0.000001, "output_cost_per_token": 0.000002},
+		})
+	}))
+	defer priceServer.Close()
+
+	resolver := staticSetupResolver{
+		setup: store.Setup{
+			CPAUpstreamURL: cpaServer.URL,
+			ManagementKey:  "mgmt-key",
+		},
+	}
+	syncURL := priceServer.URL
+	svc := New(st, &syncURL, resolver)
+
+	res, err := svc.Sync(context.Background(), SyncRequest{
+		Models:               []string{"used-model"},
+		IncludeRuntimeModels: true,
+	})
+	if err != nil {
+		t.Fatalf("expected sync to succeed with fallback, got: %v", err)
+	}
+
+	if res.RuntimeModelDiscoveryError == "" {
+		t.Fatalf("expected non-empty RuntimeModelDiscoveryError")
+	}
+	if res.Imported != 1 {
+		t.Fatalf("expected 1 imported, got %d", res.Imported)
+	}
+	if _, ok := res.Prices["used-model"]; !ok {
+		t.Errorf("missing used-model in prices")
+	}
+}
+
+func TestSyncRuntimeDiscoveryFailureSafeNoop(t *testing.T) {
+	st := testutil.NewStore(t, testutil.NewConfig(t))
+
+	cpaServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, "cpa down", http.StatusInternalServerError)
+	}))
+	defer cpaServer.Close()
+
+	var priceServerHits int32
+	priceServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		atomic.AddInt32(&priceServerHits, 1)
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"openai/model-a": map[string]any{"input_cost_per_token": 0.000001, "output_cost_per_token": 0.000002},
+			"openai/model-b": map[string]any{"input_cost_per_token": 0.000003, "output_cost_per_token": 0.000004},
+			"openai/model-c": map[string]any{"input_cost_per_token": 0.000005, "output_cost_per_token": 0.000006},
+		})
+	}))
+	defer priceServer.Close()
+
+	resolver := staticSetupResolver{
+		setup: store.Setup{
+			CPAUpstreamURL: cpaServer.URL,
+			ManagementKey:  "mgmt-key",
+		},
+	}
+	syncURL := priceServer.URL
+	svc := New(st, &syncURL, resolver)
+
+	res, err := svc.Sync(context.Background(), SyncRequest{
+		Models:               []string{},
+		IncludeRuntimeModels: true,
+	})
+	if err != nil {
+		t.Fatalf("sync returned unexpected error: %v", err)
+	}
+
+	if atomic.LoadInt32(&priceServerHits) != 0 {
+		t.Fatalf("price server was hit %d times, expected 0", atomic.LoadInt32(&priceServerHits))
+	}
+	if res.Imported != 0 {
+		t.Fatalf("expected Imported=0, got %d", res.Imported)
+	}
+	if len(res.Prices) != 0 {
+		t.Fatalf("expected 0 prices in store, got %d", len(res.Prices))
+	}
+	if res.RuntimeModelDiscoveryError == "" {
+		t.Fatalf("expected RuntimeModelDiscoveryError to be non-empty")
+	}
+}
+
+func TestSyncLegacyEmptyModelsBehavior(t *testing.T) {
+	st := testutil.NewStore(t, testutil.NewConfig(t))
+
+	var priceServerHits int32
+	priceServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		atomic.AddInt32(&priceServerHits, 1)
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"openai/model-a": map[string]any{"input_cost_per_token": 0.000001, "output_cost_per_token": 0.000002},
+		})
+	}))
+	defer priceServer.Close()
+
+	syncURL := priceServer.URL
+	svc := New(st, &syncURL)
+
+	res, err := svc.Sync(context.Background(), SyncRequest{
+		Models:               nil,
+		IncludeRuntimeModels: false,
+	})
+	if err != nil {
+		t.Fatalf("sync failed: %v", err)
+	}
+
+	if atomic.LoadInt32(&priceServerHits) == 0 {
+		t.Fatalf("expected price server to be hit for legacy empty models request")
+	}
+	if res.Imported != 1 {
+		t.Fatalf("expected 1 imported for legacy empty request, got %d", res.Imported)
+	}
+}
+
+func TestSyncManualPriceProtectionWithRuntimeModels(t *testing.T) {
+	st := testutil.NewStore(t, testutil.NewConfig(t))
+
+	if err := st.SaveModelPrices(context.Background(), map[string]store.ModelPrice{
+		"gpt-runtime": {
+			Prompt:     10.0,
+			Completion: 20.0,
+			Source:     "manual",
+		},
+	}); err != nil {
+		t.Fatalf("save manual price: %v", err)
+	}
+
+	cpaServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v8/management/config/access/api-keys":
+			_ = json.NewEncoder(w).Encode([]string{"client-key"})
+		case "/v1/models":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"data": []map[string]any{
+					{"id": "gpt-runtime"},
+				},
+			})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer cpaServer.Close()
+
+	priceServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"openai/gpt-runtime": map[string]any{"input_cost_per_token": 0.000001, "output_cost_per_token": 0.000002},
+		})
+	}))
+	defer priceServer.Close()
+
+	resolver := staticSetupResolver{
+		setup: store.Setup{
+			CPAUpstreamURL: cpaServer.URL,
+			ManagementKey:  "mgmt-key",
+		},
+	}
+	syncURL := priceServer.URL
+	svc := New(st, &syncURL, resolver)
+
+	res, err := svc.Sync(context.Background(), SyncRequest{
+		Models:               []string{},
+		IncludeRuntimeModels: true,
+	})
+	if err != nil {
+		t.Fatalf("sync failed: %v", err)
+	}
+
+	prices, err := st.LoadModelPrices(context.Background())
+	if err != nil {
+		t.Fatalf("load prices: %v", err)
+	}
+	runtimePrice := prices["gpt-runtime"]
+	if runtimePrice.Source != "manual" || runtimePrice.Prompt != 10.0 || runtimePrice.Completion != 20.0 {
+		t.Fatalf("manual price was overwritten: %#v", runtimePrice)
+	}
+	if res.Imported != 0 {
+		t.Fatalf("expected 0 imported due to manual price preservation, got %d", res.Imported)
+	}
+}
+
+func TestSyncPreferredSourceFailurePreservationWithRuntimeModels(t *testing.T) {
+	st := testutil.NewStore(t, testutil.NewConfig(t))
+
+	if err := st.SaveModelPrices(context.Background(), map[string]store.ModelPrice{
+		"gpt-runtime": {
+			Prompt:        1.0,
+			Completion:    2.0,
+			Source:        SyncSourceModelsDev,
+			SourceModelID: "openai/gpt-runtime",
+		},
+	}); err != nil {
+		t.Fatalf("save models.dev price: %v", err)
+	}
+
+	cpaServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v8/management/config/access/api-keys":
+			_ = json.NewEncoder(w).Encode([]string{"client-key"})
+		case "/v1/models":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"data": []map[string]any{
+					{"id": "gpt-runtime"},
+				},
+			})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer cpaServer.Close()
+
+	failingModelsDevServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, "models.dev failure", http.StatusInternalServerError)
+	}))
+	defer failingModelsDevServer.Close()
+
+	litellmServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"openai/gpt-runtime": map[string]any{"input_cost_per_token": 0.00005, "output_cost_per_token": 0.00006},
+		})
+	}))
+	defer litellmServer.Close()
+
+	resolver := staticSetupResolver{
+		setup: store.Setup{
+			CPAUpstreamURL: cpaServer.URL,
+			ManagementKey:  "mgmt-key",
+		},
+	}
+	modelsDevURL := failingModelsDevServer.URL
+	litellmURL := litellmServer.URL
+	svc := NewMultiSourceWithModelsDev(st, &modelsDevURL, &litellmURL, nil, resolver)
+
+	res, err := svc.Sync(context.Background(), SyncRequest{
+		Models:               []string{},
+		IncludeRuntimeModels: true,
+	})
+	if err != nil {
+		t.Fatalf("sync failed: %v", err)
+	}
+
+	if len(res.Preserved) != 1 || res.Preserved[0] != "gpt-runtime" {
+		t.Fatalf("expected gpt-runtime to be preserved, got %#v", res.Preserved)
+	}
+	prices, err := st.LoadModelPrices(context.Background())
+	if err != nil {
+		t.Fatalf("load prices: %v", err)
+	}
+	p := prices["gpt-runtime"]
+	if p.Source != SyncSourceModelsDev || p.Prompt != 1.0 || p.Completion != 2.0 {
+		t.Fatalf("expected models.dev price to be preserved, got %#v", p)
+	}
+}
+
+func TestRuntimeModelPricingStatus(t *testing.T) {
+	st := testutil.NewStore(t, testutil.NewConfig(t))
+
+	initialPrices := map[string]store.ModelPrice{
+		"synced-model": {
+			Prompt:     1.0,
+			Completion: 2.0,
+			Source:     SyncSourceLiteLLM,
+		},
+		"manual-model": {
+			Prompt:     0.5,
+			Completion: 1.5,
+			Source:     "manual",
+		},
+	}
+	if err := st.SaveModelPrices(context.Background(), initialPrices); err != nil {
+		t.Fatalf("save initial prices: %v", err)
+	}
+
+	remoteCalled := false
+	remoteServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		remoteCalled = true
+		http.Error(w, "should not call remote price sources", http.StatusInternalServerError)
+	}))
+	defer remoteServer.Close()
+
+	cpaServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v8/management/config/access/api-keys":
+			_ = json.NewEncoder(w).Encode([]string{"secret-key-1", "secret-key-2"})
+		case "/v1/models":
+			if r.Header.Get("Authorization") != "Bearer secret-key-1" {
+				http.Error(w, "unauthorized", http.StatusUnauthorized)
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"data": []map[string]any{
+					{"id": "zebra-model"},
+					{"id": "synced-model"},
+					{"id": "alpha-model"},
+					{"id": "manual-model"},
+					{"id": "alpha-model"},
+					{"id": "   "},
+				},
+			})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer cpaServer.Close()
+
+	resolver := staticSetupResolver{
+		setup: store.Setup{
+			CPAUpstreamURL: cpaServer.URL,
+			ManagementKey:  "mgmt-secret-key",
+		},
+	}
+	remoteURL := remoteServer.URL
+	svc := New(st, &remoteURL, resolver)
+
+	status, err := svc.RuntimeModelPricingStatus(context.Background())
+	if err != nil {
+		t.Fatalf("RuntimeModelPricingStatus failed: %v", err)
+	}
+
+	if remoteCalled {
+		t.Fatal("RuntimeModelPricingStatus must not call remote price sources")
+	}
+
+	expectedModels := []string{"alpha-model", "manual-model", "synced-model", "zebra-model"}
+	if len(status.Models) != len(expectedModels) {
+		t.Fatalf("expected %d models, got %d: %#v", len(expectedModels), len(status.Models), status.Models)
+	}
+	for i, m := range expectedModels {
+		if status.Models[i] != m {
+			t.Fatalf("expected model at %d to be %s, got %s", i, m, status.Models[i])
+		}
+	}
+	if status.Count != 4 {
+		t.Fatalf("expected count 4, got %d", status.Count)
+	}
+
+	expectedUnpriced := []string{"alpha-model", "zebra-model"}
+	if len(status.UnpricedModels) != len(expectedUnpriced) {
+		t.Fatalf("expected %d unpriced models, got %d: %#v", len(expectedUnpriced), len(status.UnpricedModels), status.UnpricedModels)
+	}
+	for i, m := range expectedUnpriced {
+		if status.UnpricedModels[i] != m {
+			t.Fatalf("expected unpriced model at %d to be %s, got %s", i, m, status.UnpricedModels[i])
+		}
+	}
+	if status.UnpricedCount != 2 {
+		t.Fatalf("expected unpricedCount 2, got %d", status.UnpricedCount)
+	}
+
+	storedPrices, err := st.LoadModelPrices(context.Background())
+	if err != nil {
+		t.Fatalf("load prices: %v", err)
+	}
+	if len(storedPrices) != 2 {
+		t.Fatalf("expected 2 stored prices, got %d", len(storedPrices))
+	}
+}
+
+func TestRuntimeModelPricingStatus_AllUnpricedWhenNoPrices(t *testing.T) {
+	st := testutil.NewStore(t, testutil.NewConfig(t))
+
+	cpaServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v0/management/api-keys":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"api-keys": []string{"test-key"},
+			})
+		case "/v1/models":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"data": []map[string]any{
+					{"id": "m1"},
+					{"id": "m2"},
+				},
+			})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer cpaServer.Close()
+
+	resolver := staticSetupResolver{
+		setup: store.Setup{
+			CPAUpstreamURL: cpaServer.URL,
+			ManagementKey:  "mgmt-key",
+		},
+	}
+	svc := New(st, nil, resolver)
+
+	status, err := svc.RuntimeModelPricingStatus(context.Background())
+	if err != nil {
+		t.Fatalf("RuntimeModelPricingStatus failed: %v", err)
+	}
+	if status.Count != 2 || status.UnpricedCount != 2 {
+		t.Fatalf("expected count=2 and unpricedCount=2, got count=%d, unpriced=%d", status.Count, status.UnpricedCount)
+	}
+	if len(status.UnpricedModels) != 2 || status.UnpricedModels[0] != "m1" || status.UnpricedModels[1] != "m2" {
+		t.Fatalf("unexpected unpriced models: %#v", status.UnpricedModels)
+	}
+}
+
+func TestRuntimeModelPricingStatus_ZeroModels(t *testing.T) {
+	st := testutil.NewStore(t, testutil.NewConfig(t))
+
+	cpaServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v8/management/config/access/api-keys":
+			_ = json.NewEncoder(w).Encode([]string{"test-key"})
+		case "/v1/models":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"data": []map[string]any{},
+			})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer cpaServer.Close()
+
+	resolver := staticSetupResolver{
+		setup: store.Setup{
+			CPAUpstreamURL: cpaServer.URL,
+			ManagementKey:  "mgmt-key",
+		},
+	}
+	svc := New(st, nil, resolver)
+
+	status, err := svc.RuntimeModelPricingStatus(context.Background())
+	if err != nil {
+		t.Fatalf("RuntimeModelPricingStatus failed: %v", err)
+	}
+	if status.Count != 0 || status.UnpricedCount != 0 {
+		t.Fatalf("expected count=0, unpricedCount=0, got %d, %d", status.Count, status.UnpricedCount)
+	}
+	if status.Models == nil || status.UnpricedModels == nil {
+		t.Fatal("expected models and unpricedModels to be non-nil empty slices")
+	}
+}
+
+func TestRuntimeModelPricingStatus_DiscoveryFailure(t *testing.T) {
+	st := testutil.NewStore(t, testutil.NewConfig(t))
+
+	cpaServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, "cpa internal error", http.StatusInternalServerError)
+	}))
+	defer cpaServer.Close()
+
+	resolver := staticSetupResolver{
+		setup: store.Setup{
+			CPAUpstreamURL: cpaServer.URL,
+			ManagementKey:  "mgmt-key",
+		},
+	}
+	svc := New(st, nil, resolver)
+
+	_, err := svc.RuntimeModelPricingStatus(context.Background())
+	if err == nil {
+		t.Fatal("expected error on discovery failure, got nil")
+	}
+}
+
+func TestSyncAndRuntimeModelPricingStatusExternalGateRefusalHardFails(t *testing.T) {
+	cases := []struct {
+		name    string
+		gateErr error
+	}{
+		{name: "management_rejected", gateErr: cpa.ErrManagementRejected},
+		{name: "target_moved", gateErr: cpa.ErrExternalTargetMoved},
+		{name: "authority_unavailable", gateErr: cpa.ErrExternalRejectionUnavailable},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			st := testutil.NewStore(t, testutil.NewConfig(t))
+			var catalogHits atomic.Int32
+			priceServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				catalogHits.Add(1)
+				w.Header().Set("Content-Type", "application/json")
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"openai/known-model": map[string]any{"input_cost_per_token": 0.000001, "output_cost_per_token": 0.000002},
+				})
+			}))
+			defer priceServer.Close()
+
+			syncURL := priceServer.URL
+			svc := New(st, &syncURL)
+			ctx := cpa.WithExternalSavedCredentialGate(context.Background(), func(context.Context, func(context.Context, cpa.ExternalSavedCredentialTarget) error) error {
+				return tc.gateErr
+			})
+
+			if _, err := svc.RuntimeModelPricingStatus(ctx); !errors.Is(err, tc.gateErr) {
+				t.Fatalf("RuntimeModelPricingStatus() err = %v, want %v", err, tc.gateErr)
+			}
+			if _, err := svc.Sync(ctx, SyncRequest{
+				Models:               []string{"known-model"},
+				IncludeRuntimeModels: true,
+			}); !errors.Is(err, tc.gateErr) {
+				t.Fatalf("Sync() err = %v, want %v", err, tc.gateErr)
+			}
+			if got := catalogHits.Load(); got != 0 {
+				t.Fatalf("catalog hits = %d, want 0 after External gate refusal", got)
+			}
+		})
+	}
+}
+
+func TestDiscoverRuntimeModelsUsesExternalGateResolvedBaseURL(t *testing.T) {
+	st := testutil.NewStore(t, testutil.NewConfig(t))
+
+	cpaServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v8/management/config/access/api-keys":
+			if r.Header.Get("Authorization") != "Bearer external-mgmt-key" {
+				http.Error(w, "unauthorized", http.StatusUnauthorized)
+				return
+			}
+			_ = json.NewEncoder(w).Encode([]string{"ext-client-key"})
+		case "/v1/models":
+			if r.Header.Get("Authorization") != "Bearer ext-client-key" {
+				http.Error(w, "unauthorized", http.StatusUnauthorized)
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"data": []map[string]any{
+					{"id": "ext-model-b"},
+					{"id": "ext-model-a"},
+				},
+			})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer cpaServer.Close()
+
+	// Intentionally construct Service with nil setupResolver so External gate
+	// target.BaseURL is the sole source of truth.
+	svc := New(st, nil)
+	ctx := cpa.WithExternalSavedCredentialGate(context.Background(), func(ctx context.Context, call func(context.Context, cpa.ExternalSavedCredentialTarget) error) error {
+		return call(ctx, cpa.ExternalSavedCredentialTarget{
+			BaseURL:       cpaServer.URL,
+			ManagementKey: "external-mgmt-key",
+		})
+	})
+
+	status, err := svc.RuntimeModelPricingStatus(ctx)
+	if err != nil {
+		t.Fatalf("RuntimeModelPricingStatus failed: %v", err)
+	}
+	if status.Count != 2 || status.UnpricedCount != 2 || status.Models[0] != "ext-model-a" || status.Models[1] != "ext-model-b" {
+		t.Fatalf("unexpected status = %+v", status)
 	}
 }

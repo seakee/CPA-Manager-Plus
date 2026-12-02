@@ -1,6 +1,7 @@
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ModelPrice } from '@/utils/usage';
+import { sharedModelPriceAttentionStore } from '@/features/model-price-attention';
 import { ModelPricesPage } from './ModelPricesPage';
 
 const mocks = vi.hoisted(() => ({
@@ -11,6 +12,7 @@ const mocks = vi.hoisted(() => ({
   },
   getModelPrices: vi.fn(),
   getModelPriceUsageSummary: vi.fn(),
+  getModelPriceRuntimeModels: vi.fn(),
   saveModelPrices: vi.fn(),
   syncModelPrices: vi.fn(),
   getApiKeyAliases: vi.fn(),
@@ -21,7 +23,10 @@ vi.mock('react-i18next', async (importOriginal) => ({
   ...(await importOriginal<typeof import('react-i18next')>()),
   useTranslation: () => ({ t: (key: string) => key }),
 }));
-vi.mock('react-router-dom', () => ({ Link: 'a' }));
+vi.mock('react-router-dom', () => ({
+  Link: 'a',
+  useSearchParams: () => [new URLSearchParams()],
+}));
 vi.mock('@/i18n', () => ({ default: { t: (key: string) => key } }));
 vi.mock('@/hooks/usePanelFeatureAvailability', () => ({
   usePanelFeatureAvailability: () => ({
@@ -54,6 +59,7 @@ vi.mock('@/services/api/usageService', async (importOriginal) => {
       ...actual.usageServiceApi,
       getModelPrices: mocks.getModelPrices,
       getModelPriceUsageSummary: mocks.getModelPriceUsageSummary,
+      getModelPriceRuntimeModels: mocks.getModelPriceRuntimeModels,
       saveModelPrices: mocks.saveModelPrices,
       syncModelPrices: mocks.syncModelPrices,
       getApiKeyAliases: mocks.getApiKeyAliases,
@@ -89,11 +95,19 @@ describe('ModelPricesPage first load', () => {
     };
     mocks.getApiKeyAliases.mockResolvedValue({ items: [] });
     mocks.saveModelPrices.mockResolvedValue({ prices: {} });
+    mocks.getModelPriceRuntimeModels.mockResolvedValue({
+      models: [],
+      unpricedModels: [],
+      count: 0,
+      unpricedCount: 0,
+    });
+    sharedModelPriceAttentionStore.reset();
   });
 
   afterEach(() => {
     act(() => renderer?.unmount());
     renderer = undefined;
+    sharedModelPriceAttentionStore.reset();
   });
 
   it('keeps the first-load state when the usage summary settles before the price read', async () => {

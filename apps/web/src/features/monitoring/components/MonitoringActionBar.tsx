@@ -8,9 +8,9 @@ import {
   IconExternalLink,
   IconFileText,
   IconInbox,
-  IconSettings,
   IconSlidersHorizontal,
 } from '@/components/ui/icons';
+import { ModelPriceAttentionLink } from '@/features/model-price-attention';
 import styles from '../MonitoringCenterPage.module.scss';
 
 type MonitoringActionBarProps = {
@@ -46,11 +46,6 @@ export function MonitoringActionBar({
   onUsageImportChange,
   statusSummary,
 }: MonitoringActionBarProps) {
-  const modelPriceSettingsLabel = shortLabel(
-    t,
-    'usage_stats.model_price_settings_short',
-    'usage_stats.model_price_settings'
-  );
   const accountActionsLabel = shortLabel(t, 'nav.account_actions_short', 'nav.account_actions');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const mobileMenuRef = useRef<HTMLDivElement | null>(null);
@@ -91,15 +86,11 @@ export function MonitoringActionBar({
         </Link>
       ) : null}
       {modelPricesAvailable ? (
-        <Link
-          to="/model-prices"
+        <ModelPriceAttentionLink
+          variant="action-bar"
           className={mobile ? styles.mobileToolsItem : 'btn btn-secondary btn-sm'}
-          title={t('usage_stats.model_price_settings')}
           onClick={mobile ? () => setMobileMenuOpen(false) : undefined}
-        >
-          <IconSettings size={15} />
-          <span>{modelPriceSettingsLabel}</span>
-        </Link>
+        />
       ) : null}
       <Link
         to="/monitoring/account-actions"

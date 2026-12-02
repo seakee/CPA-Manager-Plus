@@ -1667,6 +1667,8 @@ func TestExternalBridgedManagementServicesSerializeAndRecordRejection(t *testing
 
 	leaders := []string{
 		"model_prices_sync",
+		"model_prices_runtime_models",
+		"model_prices_sync_include_runtime",
 		"account_action_enable",
 		"account_action_delete_auth_file",
 		"codex_inspection_run_async",
@@ -1752,6 +1754,18 @@ func TestExternalBridgedManagementServicesSerializeAndRecordRejection(t *testing
 						res := gatewayRequest(t, app, http.MethodPost, "cpamp/v0/management/model-prices/sync", `{}`, "application/json")
 						if res.Code != http.StatusConflict || errorCode(t, res) != freshconfig.ReasonManagementRejected {
 							leaderErr <- "model-prices/sync = " + strconv.Itoa(res.Code) + " " + res.Body.String()
+							return
+						}
+					case "model_prices_runtime_models":
+						res := gatewayRequest(t, app, http.MethodGet, "cpamp/v0/management/model-prices/runtime-models", "", "")
+						if res.Code != http.StatusConflict || errorCode(t, res) != freshconfig.ReasonManagementRejected {
+							leaderErr <- "model-prices/runtime-models = " + strconv.Itoa(res.Code) + " " + res.Body.String()
+							return
+						}
+					case "model_prices_sync_include_runtime":
+						res := gatewayRequest(t, app, http.MethodPost, "cpamp/v0/management/model-prices/sync", `{"includeRuntimeModels":true}`, "application/json")
+						if res.Code != http.StatusConflict || errorCode(t, res) != freshconfig.ReasonManagementRejected {
+							leaderErr <- "model-prices/sync(runtime) = " + strconv.Itoa(res.Code) + " " + res.Body.String()
 							return
 						}
 					case "account_action_enable":
@@ -3593,6 +3607,38 @@ func TestExternalPostPrecheckRejectionReadFailureFailsClosedAcrossWireSurfaces(t
 		}
 	})
 
+	t.Run("model_prices_runtime_models_aborts_with_503", func(t *testing.T) {
+		cpaSrv := newStatefulExternalCPA(t, externalAuthorityManagement)
+		app, ctrl := newApp(t, cpaSrv.server.URL)
+		armFailOnSelectFrom(ctrl, 2)
+
+		res := gatewayRequest(t, app, http.MethodGet, "cpamp/v0/management/model-prices/runtime-models", "", "")
+		if res.Code != http.StatusServiceUnavailable || errorCode(t, res) != wantUnavailable {
+			t.Errorf("model-prices/runtime-models = %d %s, want 503 %s", res.Code, res.Body.String(), wantUnavailable)
+		}
+		if got := cpaSrv.requests.Load(); got != 0 {
+			t.Errorf("model-prices/runtime-models CPA requests = %d, want 0", got)
+		}
+	})
+
+	t.Run("model_prices_sync_include_runtime_aborts_without_catalog_download", func(t *testing.T) {
+		cpaSrv := newStatefulExternalCPA(t, externalAuthorityManagement)
+		app, ctrl := newApp(t, cpaSrv.server.URL)
+		catalogHits.Store(0)
+		armFailOnSelectFrom(ctrl, 2)
+
+		res := gatewayRequest(t, app, http.MethodPost, "cpamp/v0/management/model-prices/sync", `{"includeRuntimeModels":true}`, "application/json")
+		if res.Code != http.StatusServiceUnavailable || errorCode(t, res) != wantUnavailable {
+			t.Errorf("model-prices/sync(runtime) = %d %s, want 503 %s", res.Code, res.Body.String(), wantUnavailable)
+		}
+		if got := cpaSrv.requests.Load(); got != 0 {
+			t.Errorf("model-prices/sync(runtime) CPA requests = %d, want 0", got)
+		}
+		if got := catalogHits.Load(); got != 0 {
+			t.Errorf("model-prices/sync(runtime) catalog downloads = %d, want 0", got)
+		}
+	})
+
 	t.Run("gateway_config_read_and_save_fail_closed_with_503", func(t *testing.T) {
 		cpaSrv := newStatefulExternalCPA(t, externalAuthorityManagement)
 		app, ctrl := newApp(t, cpaSrv.server.URL)
@@ -4411,4 +4457,63 @@ func TestExternalClearDeleteInFlightInterleavedWithNewRefusalKeepsLocal409(t *te
 			t.Fatalf("follow-up reads sent %d CPA requests after late DELETE completed, want 0", got)
 		}
 	})
+}
+
+// TestExternalModelPricesRuntimeModelsClient401DoesNotTripManagementRefusal
+// proves that when CPA accepts the saved management credential on
+// /v8/management/config/access/api-keys (returning no client keys) and /v1/models
+// rejects the anonymous client probe with 401, neither runtime-models nor
+// includeRuntimeModels sync records a management credential refusal, and sync
+// falls back to a safe no-op without downloading external pricing catalogs.
+func TestExternalModelPricesRuntimeModelsClient401DoesNotTripManagementRefusal(t *testing.T) {
+	var catalogHits atomic.Int32
+	catalogServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		catalogHits.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"openai":{"models":{"gpt-4o":{"id":"gpt-4o","cost":{"input":2.5,"output":10}}}}}`))
+	}))
+	t.Cleanup(catalogServer.Close)
+
+	cpaSrv := newStatefulExternalCPA(t, externalAuthorityManagement)
+	app := newExternalApp(t, cpaSrv.server.URL, externalAuthorityManagement)
+	catalogURL := catalogServer.URL
+	disabledURL := ""
+	app.legacyApp.ModelPriceService = modelpricesvc.NewMultiSourceWithModelsDev(
+		app.legacyApp.Store, &catalogURL, &disabledURL, &disabledURL, app.legacyApp.ManagerConfigService,
+	)
+	app.legacy = guardFreshExternalLegacy(guardFreshLegacyWrites(router.New(app.legacyApp), nil), app)
+	app.gatewayConfig = gatewayFor(app)
+	t.Cleanup(func() { _ = app.legacyApp.CodexInspectionService.StopAndWait(context.Background()) })
+
+	runtimeRes := gatewayRequest(t, app, http.MethodGet, "cpamp/v0/management/model-prices/runtime-models", "", "")
+	if runtimeRes.Code == http.StatusConflict {
+		t.Fatalf("runtime-models misclassified client /v1/models 401 as management refusal: %d %s", runtimeRes.Code, runtimeRes.Body.String())
+	}
+	if app.externalReadGrant(t.Context()).Refused {
+		t.Fatal("client /v1/models 401 recorded a durable management credential refusal")
+	}
+
+	syncRes := gatewayRequest(t, app, http.MethodPost, "cpamp/v0/management/model-prices/sync", `{"includeRuntimeModels":true}`, "application/json")
+	if syncRes.Code != http.StatusOK {
+		t.Fatalf("sync(includeRuntimeModels) after client /v1/models 401 = %d %s, want 200 safe no-op", syncRes.Code, syncRes.Body.String())
+	}
+	var syncPayload modelpricesvc.SyncResult
+	if err := json.Unmarshal(syncRes.Body.Bytes(), &syncPayload); err != nil {
+		t.Fatalf("decode sync response: %v", err)
+	}
+	if syncPayload.RuntimeModelDiscoveryError == "" {
+		t.Fatalf("expected non-empty runtimeModelDiscoveryError, got %+v", syncPayload)
+	}
+	if got := catalogHits.Load(); got != 0 {
+		t.Fatalf("safe no-op sync downloaded catalog %d times, want 0", got)
+	}
+	if app.externalReadGrant(t.Context()).Refused {
+		t.Fatal("sync client /v1/models 401 recorded a durable management credential refusal")
+	}
+
+	// Subsequent management read still succeeds because management credential was never refused.
+	checkRes := gatewayRequest(t, app, http.MethodGet, "gateway/config", "", "")
+	if checkRes.Code != http.StatusOK {
+		t.Fatalf("follow-up gateway/config = %d %s, want 200", checkRes.Code, checkRes.Body.String())
+	}
 }

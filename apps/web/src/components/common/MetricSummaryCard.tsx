@@ -1,4 +1,4 @@
-import { useId, type CSSProperties, type ComponentType } from 'react';
+import { useId, type CSSProperties, type ComponentType, type ReactNode } from 'react';
 import {
   IconArrowDownToLine,
   IconArrowUpFromLine,
@@ -79,6 +79,7 @@ export type MetricSummaryCardProps = {
   density?: MetricSummaryDensity;
   icon?: MetricSummaryCardIcon;
   accent?: MetricSummaryCardAccent;
+  headerAccessory?: ReactNode;
   dataAttributes?: Record<`data-${string}`, string>;
   className?: string;
 };
@@ -135,6 +136,7 @@ export function MetricSummaryCard({
   density = 'default',
   icon,
   accent = 'blue',
+  headerAccessory,
   dataAttributes,
   className = '',
 }: MetricSummaryCardProps) {
@@ -167,6 +169,11 @@ export function MetricSummaryCard({
         <span data-metric-summary-label="true" className={styles.label} title={resolvedLabel}>
           {label}
         </span>
+        {headerAccessory ? (
+          <span data-metric-summary-accessory="true" className={styles.headerAccessory}>
+            {headerAccessory}
+          </span>
+        ) : null}
       </div>
       <div data-metric-summary-body="true" className={styles.body}>
         <span className={styles.valueWrap}>

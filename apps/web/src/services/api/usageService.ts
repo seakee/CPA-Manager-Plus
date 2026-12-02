@@ -586,6 +586,22 @@ export interface ModelPriceSyncSourceResult {
   error?: string;
 }
 
+export interface ModelPriceSyncOptions {
+  includeRuntimeModels?: boolean;
+}
+
+export interface ModelPriceSyncRequest {
+  models?: string[];
+  includeRuntimeModels?: boolean;
+}
+
+export interface ModelPriceRuntimeModelsResponse {
+  models: string[];
+  unpricedModels: string[];
+  count: number;
+  unpricedCount: number;
+}
+
 export interface ModelPriceSyncResponse extends ModelPricesResponse {
   source?: string;
   sources?: string[];
@@ -597,6 +613,8 @@ export interface ModelPriceSyncResponse extends ModelPricesResponse {
   preserved?: string[];
   proxyUsed?: boolean;
   sourceResults?: ModelPriceSyncSourceResult[];
+  runtimeModelCount?: number;
+  runtimeModelDiscoveryError?: string;
 }
 
 export interface ApiKeyAlias {
@@ -2540,6 +2558,24 @@ export const usageServiceApi = {
     });
   },
 
+  getModelPriceRuntimeModels: async (
+    base: string,
+    managementKey?: string,
+    signal?: AbortSignal
+  ): Promise<ModelPriceRuntimeModelsResponse> => {
+    return withUsageServiceError(async () => {
+      const response = await axios.get<ModelPriceRuntimeModelsResponse>(
+        buildUrl(base, '/v0/management/model-prices/runtime-models'),
+        {
+          timeout: USAGE_SERVICE_TIMEOUT_MS,
+          headers: authHeaders(managementKey),
+          signal,
+        }
+      );
+      return response.data;
+    });
+  },
+
   saveModelPrices: async (
     base: string,
     prices: Record<string, ModelPrice>,
@@ -2726,12 +2762,30 @@ export const usageServiceApi = {
   syncModelPrices: async (
     base: string,
     managementKey?: string,
-    models?: string[]
+    modelsOrRequest?: string[] | ModelPriceSyncRequest,
+    options?: ModelPriceSyncOptions
   ): Promise<ModelPriceSyncResponse> => {
     return withUsageServiceError(async () => {
+      let payload: ModelPriceSyncRequest = {};
+      if (Array.isArray(modelsOrRequest)) {
+        payload = {
+          models: modelsOrRequest,
+          ...(options?.includeRuntimeModels ? { includeRuntimeModels: true } : {}),
+        };
+      } else if (modelsOrRequest && typeof modelsOrRequest === 'object') {
+        payload = {
+          ...(modelsOrRequest.models !== undefined ? { models: modelsOrRequest.models } : {}),
+          ...(modelsOrRequest.includeRuntimeModels || options?.includeRuntimeModels
+            ? { includeRuntimeModels: true }
+            : {}),
+        };
+      } else if (options?.includeRuntimeModels) {
+        payload = { includeRuntimeModels: true };
+      }
+
       const response = await axios.post<ModelPriceSyncResponse>(
         buildUrl(base, '/v0/management/model-prices/sync'),
-        models ? { models } : {},
+        payload,
         {
           timeout: 45 * 1000,
           headers: authHeaders(managementKey),

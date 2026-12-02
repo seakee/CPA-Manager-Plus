@@ -97,6 +97,19 @@
   min-width: 0;
 }
 
+.headerAccessory {
+  position: relative;
+  z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  flex: 0 0 auto;
+  margin-left: auto;
+}
+
+.headerAccessory:empty {
+  display: none;
+}
+
 .icon {
   display: inline-flex;
   align-items: center;

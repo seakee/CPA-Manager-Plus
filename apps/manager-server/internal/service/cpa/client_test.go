@@ -2,11 +2,13 @@ package cpa
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -312,5 +314,414 @@ func TestValidateCollectorConfigGuardsHugeRetentionOverflow(t *testing.T) {
 
 	if err := ValidateCollectorConfig(t.Context(), srv.URL, "mgmt-key", 5_000); err != nil {
 		t.Fatalf("ValidateCollectorConfig huge retention err = %v, want nil", err)
+	}
+}
+
+func TestFetchAPIKeysV8Array(t *testing.T) {
+	const expectedToken = "test-mgmt-key"
+	var paths []string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		paths = append(paths, r.URL.Path)
+		if r.URL.Path != "/v8/management/config/access/api-keys" {
+			t.Errorf("unexpected path: %s", r.URL.Path)
+			http.NotFound(w, r)
+			return
+		}
+		if auth := r.Header.Get("Authorization"); auth != "Bearer "+expectedToken {
+			t.Errorf("unexpected auth header: %s", auth)
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode([]string{
+			"  key-1  ",
+			"",
+			"key-2",
+			"key-1",
+			"   ",
+			"key-3",
+		})
+	}))
+	defer server.Close()
+
+	type observedStatus struct {
+		code    int
+		release bool
+	}
+	var observed []observedStatus
+	ctx := WithExternalHeaderObserver(t.Context(), func(statusCode int, releaseGate bool) {
+		observed = append(observed, observedStatus{code: statusCode, release: releaseGate})
+	})
+
+	keys, err := FetchAPIKeys(ctx, server.URL, expectedToken)
+	if err != nil {
+		t.Fatalf("FetchAPIKeys failed: %v", err)
+	}
+	wantKeys := []string{"key-1", "key-2", "key-3"}
+	if !reflect.DeepEqual(keys, wantKeys) {
+		t.Fatalf("FetchAPIKeys() = %v, want %v", keys, wantKeys)
+	}
+	if !reflect.DeepEqual(paths, []string{"/v8/management/config/access/api-keys"}) {
+		t.Fatalf("requested paths = %v, want single v8 probe", paths)
+	}
+	if !reflect.DeepEqual(observed, []observedStatus{{code: http.StatusOK, release: true}}) {
+		t.Fatalf("observed statuses = %+v, want [{200 true}]", observed)
+	}
+}
+
+func TestFetchAPIKeysV8WrappedObjectAndNull(t *testing.T) {
+	t.Run("wrapped object", func(t *testing.T) {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"api-keys":[" key-a ","key-b","key-a"]}`))
+		}))
+		defer server.Close()
+
+		keys, err := FetchAPIKeys(t.Context(), server.URL, "mgmt-key")
+		if err != nil {
+			t.Fatalf("FetchAPIKeys wrapped failed: %v", err)
+		}
+		if !reflect.DeepEqual(keys, []string{"key-a", "key-b"}) {
+			t.Fatalf("keys = %v, want [key-a key-b]", keys)
+		}
+	})
+
+	t.Run("json null returns empty slice", func(t *testing.T) {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`null`))
+		}))
+		defer server.Close()
+
+		keys, err := FetchAPIKeys(t.Context(), server.URL, "mgmt-key")
+		if err != nil {
+			t.Fatalf("FetchAPIKeys null failed: %v", err)
+		}
+		if keys == nil || len(keys) != 0 {
+			t.Fatalf("keys = %#v, want empty non-nil slice", keys)
+		}
+	})
+}
+
+func TestFetchAPIKeysFallbackToV0On404KeepsGateHeldAcrossProbe(t *testing.T) {
+	const expectedToken = "test-mgmt-key"
+	var paths []string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		paths = append(paths, r.URL.Path)
+		if auth := r.Header.Get("Authorization"); auth != "Bearer "+expectedToken {
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		switch r.URL.Path {
+		case "/v8/management/config/access/api-keys":
+			http.NotFound(w, r)
+		case "/v0/management/api-keys":
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"api-keys": []string{
+					"  key-1  ",
+					"",
+					"key-2",
+					"key-1",
+					"   ",
+					"key-3",
+				},
+			})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+
+	type observedStatus struct {
+		code    int
+		release bool
+	}
+	var observed []observedStatus
+	ctx := WithExternalHeaderObserver(t.Context(), func(statusCode int, releaseGate bool) {
+		observed = append(observed, observedStatus{code: statusCode, release: releaseGate})
+	})
+
+	keys, err := FetchAPIKeys(ctx, server.URL, expectedToken)
+	if err != nil {
+		t.Fatalf("FetchAPIKeys fallback failed: %v", err)
+	}
+	wantKeys := []string{"key-1", "key-2", "key-3"}
+	if !reflect.DeepEqual(keys, wantKeys) {
+		t.Fatalf("keys = %v, want %v", keys, wantKeys)
+	}
+	wantPaths := []string{"/v8/management/config/access/api-keys", "/v0/management/api-keys"}
+	if !reflect.DeepEqual(paths, wantPaths) {
+		t.Fatalf("paths = %v, want %v", paths, wantPaths)
+	}
+	wantObserved := []observedStatus{
+		{code: http.StatusNotFound, release: false},
+		{code: http.StatusOK, release: true},
+	}
+	if !reflect.DeepEqual(observed, wantObserved) {
+		t.Fatalf("observed statuses = %+v, want %+v", observed, wantObserved)
+	}
+}
+
+func TestFetchAPIKeysAuthRefusalAbortsWithoutV0Fallback(t *testing.T) {
+	cases := []struct {
+		name   string
+		status int
+		want   error
+	}{
+		{name: "401 unauthorized", status: http.StatusUnauthorized, want: ErrManagementRejected},
+		{name: "403 forbidden", status: http.StatusForbidden, want: ErrManagementClientForbidden},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var paths []string
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				paths = append(paths, r.URL.Path)
+				http.Error(w, "refused", tc.status)
+			}))
+			defer server.Close()
+
+			type observedStatus struct {
+				code    int
+				release bool
+			}
+			var observed []observedStatus
+			ctx := WithExternalHeaderObserver(t.Context(), func(statusCode int, releaseGate bool) {
+				observed = append(observed, observedStatus{code: statusCode, release: releaseGate})
+			})
+
+			_, err := FetchAPIKeys(ctx, server.URL, "wrong-key")
+			if !errors.Is(err, tc.want) || !errors.Is(err, ErrManagementRejected) {
+				t.Fatalf("FetchAPIKeys() err = %v, want %v", err, tc.want)
+			}
+			if !reflect.DeepEqual(paths, []string{"/v8/management/config/access/api-keys"}) {
+				t.Fatalf("paths = %v, must not fall back to v0 after %d", paths, tc.status)
+			}
+			if !reflect.DeepEqual(observed, []observedStatus{{code: tc.status, release: true}}) {
+				t.Fatalf("observed statuses = %+v, want [{%d true}]", observed, tc.status)
+			}
+		})
+	}
+
+	t.Run("v8 404 then v0 401 records refusal", func(t *testing.T) {
+		var paths []string
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			paths = append(paths, r.URL.Path)
+			if r.URL.Path == "/v8/management/config/access/api-keys" {
+				http.NotFound(w, r)
+				return
+			}
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+		}))
+		defer server.Close()
+
+		type observedStatus struct {
+			code    int
+			release bool
+		}
+		var observed []observedStatus
+		ctx := WithExternalHeaderObserver(t.Context(), func(statusCode int, releaseGate bool) {
+			observed = append(observed, observedStatus{code: statusCode, release: releaseGate})
+		})
+
+		_, err := FetchAPIKeys(ctx, server.URL, "wrong-key")
+		if !errors.Is(err, ErrManagementRejected) {
+			t.Fatalf("FetchAPIKeys() err = %v, want ErrManagementRejected", err)
+		}
+		wantObserved := []observedStatus{
+			{code: http.StatusNotFound, release: false},
+			{code: http.StatusUnauthorized, release: true},
+		}
+		if !reflect.DeepEqual(observed, wantObserved) {
+			t.Fatalf("observed statuses = %+v, want %+v", observed, wantObserved)
+		}
+	})
+}
+
+func TestFetchAPIKeysWithResolvedBaseURLUsesExternalGateTarget(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v8/management/config/access/api-keys" {
+			http.NotFound(w, r)
+			return
+		}
+		if r.Header.Get("Authorization") != "Bearer gate-key" {
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode([]string{"client-key-from-gate"})
+	}))
+	defer server.Close()
+
+	ctx := WithExternalSavedCredentialGate(t.Context(), func(ctx context.Context, call func(context.Context, ExternalSavedCredentialTarget) error) error {
+		return call(ctx, ExternalSavedCredentialTarget{
+			BaseURL:       server.URL + "/",
+			ManagementKey: "gate-key",
+		})
+	})
+
+	resolvedBaseURL, keys, err := FetchAPIKeysWithResolvedBaseURL(ctx, "", "")
+	if err != nil {
+		t.Fatalf("FetchAPIKeysWithResolvedBaseURL failed: %v", err)
+	}
+	if resolvedBaseURL != server.URL {
+		t.Fatalf("resolvedBaseURL = %q, want %q", resolvedBaseURL, server.URL)
+	}
+	if !reflect.DeepEqual(keys, []string{"client-key-from-gate"}) {
+		t.Fatalf("keys = %v, want [client-key-from-gate]", keys)
+	}
+}
+
+func TestFetchModelsWithAPIKey(t *testing.T) {
+	const expectedToken = "client-key"
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/models" {
+			t.Errorf("unexpected path: %s", r.URL.Path)
+			http.NotFound(w, r)
+			return
+		}
+		if auth := r.Header.Get("Authorization"); auth != "Bearer "+expectedToken {
+			t.Errorf("unexpected auth header: %s", auth)
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"object": "list",
+			"data": []map[string]any{
+				{"id": "gpt-b"},
+				{"id": " gpt-a "},
+				{"id": "gpt-a"},
+				{"id": ""},
+			},
+		})
+	}))
+	defer server.Close()
+
+	models, err := FetchModels(t.Context(), server.URL, expectedToken)
+	if err != nil {
+		t.Fatalf("FetchModels failed: %v", err)
+	}
+	expected := []string{"gpt-a", "gpt-b"}
+	if !reflect.DeepEqual(models, expected) {
+		t.Fatalf("FetchModels() = %v, want %v", models, expected)
+	}
+}
+
+func TestFetchModelsAnonymous(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/models" {
+			t.Errorf("unexpected path: %s", r.URL.Path)
+			http.NotFound(w, r)
+			return
+		}
+		if auth := r.Header.Get("Authorization"); auth != "" {
+			t.Errorf("expected no authorization header, got: %s", auth)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"object": "list",
+			"data": []map[string]any{
+				{"id": "anon-model-2"},
+				{"id": "anon-model-1"},
+			},
+		})
+	}))
+	defer server.Close()
+
+	models, err := FetchModels(t.Context(), server.URL, "")
+	if err != nil {
+		t.Fatalf("FetchModels failed: %v", err)
+	}
+	expected := []string{"anon-model-1", "anon-model-2"}
+	if !reflect.DeepEqual(models, expected) {
+		t.Fatalf("FetchModels() = %v, want %v", models, expected)
+	}
+}
+
+func TestFetchModelsDetachesExternalCredentialHooks(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, "client unauthorized", http.StatusUnauthorized)
+	}))
+	defer server.Close()
+
+	observerCalled := false
+	gateCalled := false
+	ctx := WithExternalHeaderObserver(t.Context(), func(int, bool) {
+		observerCalled = true
+	})
+	ctx = WithExternalSavedCredentialGate(ctx, func(context.Context, func(context.Context, ExternalSavedCredentialTarget) error) error {
+		gateCalled = true
+		return nil
+	})
+
+	_, err := FetchModels(ctx, server.URL, "bad-client-key")
+	if err == nil || !strings.Contains(err.Error(), "401 Unauthorized") {
+		t.Fatalf("FetchModels() err = %v, want 401 status error", err)
+	}
+	if errors.Is(err, ErrManagementRejected) {
+		t.Fatalf("FetchModels() error must not unwrap to ErrManagementRejected: %v", err)
+	}
+	if observerCalled {
+		t.Fatal("FetchModels() invoked ExternalHeaderObserver on client-key 401")
+	}
+	if gateCalled {
+		t.Fatal("FetchModels() invoked ExternalSavedCredentialGate")
+	}
+}
+
+func TestFetchAPIKeysDoesNotFollowRedirects(t *testing.T) {
+	redirectTargetHit := false
+	redirectTarget := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		redirectTargetHit = true
+		http.Error(w, "unauthorized on redirect target", http.StatusUnauthorized)
+	}))
+	defer redirectTarget.Close()
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, redirectTarget.URL+"/v8/management/config/access/api-keys", http.StatusFound)
+	}))
+	defer server.Close()
+
+	var observedCodes []int
+	ctx := WithExternalHeaderObserver(t.Context(), func(statusCode int, _ bool) {
+		observedCodes = append(observedCodes, statusCode)
+	})
+
+	_, err := FetchAPIKeys(ctx, server.URL, "secret-management-key")
+	if err == nil || !strings.Contains(err.Error(), "302") {
+		t.Fatalf("FetchAPIKeys() err = %v, want 302 status error", err)
+	}
+	if errors.Is(err, ErrManagementRejected) {
+		t.Fatalf("FetchAPIKeys() redirect error must not unwrap to ErrManagementRejected: %v", err)
+	}
+	if redirectTargetHit {
+		t.Fatal("FetchAPIKeys() followed HTTP redirect instead of failing closed")
+	}
+	if !reflect.DeepEqual(observedCodes, []int{http.StatusFound}) {
+		t.Fatalf("observed status codes = %v, want [302]", observedCodes)
+	}
+}
+
+func TestFetchModelsDoesNotFollowRedirects(t *testing.T) {
+	redirectTargetHit := false
+	redirectTarget := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		redirectTargetHit = true
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"data":[{"id":"leaked-model"}]}`))
+	}))
+	defer redirectTarget.Close()
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, redirectTarget.URL+"/v1/models", http.StatusFound)
+	}))
+	defer server.Close()
+
+	_, err := FetchModels(t.Context(), server.URL, "secret-client-key")
+	if err == nil || !strings.Contains(err.Error(), "302") {
+		t.Fatalf("FetchModels() err = %v, want 302 status error", err)
+	}
+	if redirectTargetHit {
+		t.Fatal("FetchModels() followed HTTP redirect instead of failing closed")
 	}
 }

@@ -1,0 +1,55 @@
+.attentionDot {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background-color: var(--data-badge-warning-dot);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--data-badge-warning-dot) 25%, transparent);
+  flex-shrink: 0;
+  vertical-align: middle;
+}
+
+.inlineLink {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  width: 24px;
+  height: 24px;
+  min-width: 24px;
+  min-height: 24px;
+  flex: 0 0 24px;
+  padding: 0;
+  border: 1px solid var(--data-badge-warning-border);
+  border-radius: var(--app-radius-xs);
+  background-color: var(--data-badge-warning-bg);
+  color: var(--data-badge-warning-text);
+  text-decoration: none;
+  cursor: pointer;
+  transition:
+    background-color 0.15s ease,
+    border-color 0.15s ease,
+    transform 0.15s ease;
+
+  .attentionDot {
+    position: absolute;
+    top: 3px;
+    right: 3px;
+    width: 5px;
+    height: 5px;
+    box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--data-badge-warning-dot) 25%, transparent);
+  }
+
+  &:hover {
+    background-color: color-mix(in srgb, var(--data-amber-base) 18%, var(--bg-primary));
+    border-color: color-mix(in srgb, var(--data-amber-base) 42%, var(--border-color));
+    transform: translateY(-1px);
+    color: var(--data-badge-warning-text);
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--data-amber-base);
+    outline-offset: 1px;
+  }
+}

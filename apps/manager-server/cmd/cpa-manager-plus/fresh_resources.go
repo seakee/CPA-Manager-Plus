@@ -212,6 +212,8 @@ func legacyBridgeServicePresentsSavedKey(r *http.Request) bool {
 	}
 	cleaned := strings.TrimRight(r.URL.Path, "/")
 	switch {
+	case r.Method == http.MethodGet && cleaned == "/v0/management/model-prices/runtime-models":
+		return true
 	case r.Method == http.MethodPost && cleaned == "/v0/management/model-prices/sync":
 		return true
 	case r.Method == http.MethodPost && strings.HasPrefix(cleaned, "/v0/management/account-action-candidates/") && strings.HasSuffix(cleaned, "/enable"):
@@ -1749,7 +1751,7 @@ func legacyBridgePathAllowed(resource, method string) bool {
 		return allowed(http.MethodGet)
 	case "v0/management/api-call", "v0/management/vertex/import":
 		return allowed(http.MethodPost)
-	case "v0/management/dashboard/summary", "v0/management/usage", "v0/management/usage/export", "v0/management/usage/maintenance", "v0/management/model-prices/usage-summary":
+	case "v0/management/dashboard/summary", "v0/management/usage", "v0/management/usage/export", "v0/management/usage/maintenance", "v0/management/model-prices/usage-summary", "v0/management/model-prices/runtime-models":
 		return allowed(http.MethodGet)
 	case "v0/management/usage/archives":
 		return allowed(http.MethodGet, http.MethodPost)
