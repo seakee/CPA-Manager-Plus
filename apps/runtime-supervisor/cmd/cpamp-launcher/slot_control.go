@@ -18,6 +18,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -244,9 +245,6 @@ func StartSlotControlServer(cfg SlotControlConfig) (*SlotControlServer, error) {
 	}
 	if cfg.TrialTimeout <= 0 {
 		cfg.TrialTimeout = DefaultTrialWatchdogTimeout
-	}
-	if cfg.ArchiveAddrPolicy == nil {
-		cfg.ArchiveAddrPolicy = update.IsPublicCDNAddr
 	}
 	if cfg.ArchiveLookupIP == nil {
 		cfg.ArchiveLookupIP = net.DefaultResolver.LookupNetIP
@@ -646,7 +644,7 @@ func (s *SlotControlServer) handlePrepare(w http.ResponseWriter, r *http.Request
 		writeSlotJSONError(w, http.StatusRequestEntityTooLarge, SlotCodeArchiveTooLarge, "expected_size exceeds 192 MiB limit")
 		return
 	}
-	parsedURL, err := validateSlotArchiveHTTPSURL(req.ArchiveURL, s.cfg.ArchiveAddrPolicy)
+	parsedURL, err := validateSlotArchiveHTTPSURL(req.ArchiveURL, s.literalArchiveAddrPolicy())
 	if err != nil {
 		writeSlotJSONError(w, http.StatusBadRequest, SlotCodeInvalidRequest, err.Error())
 		return
@@ -706,7 +704,7 @@ func (s *SlotControlServer) runAsyncDownloadAndStage(ctx context.Context, archiv
 	tmpArchivePath := filepath.Join(s.cfg.Store.SlotsDir, ".slot-dl-"+suffix+".tar.gz")
 	defer func() { _ = os.Remove(tmpArchivePath) }()
 
-	client := s.newSSRFProtectedHTTPClient()
+	client := s.newSSRFProtectedHTTPClient(ctx)
 	httpReq, err := http.NewRequestWithContext(ctx, http.MethodGet, archiveURL, nil)
 	if err != nil {
 		s.failPrepareOp(SlotCodeInvalidRequest)
@@ -715,11 +713,13 @@ func (s *SlotControlServer) runAsyncDownloadAndStage(ctx context.Context, archiv
 
 	resp, err := client.Do(httpReq)
 	if err != nil {
+		fmt.Fprintf(os.Stderr, "cpamp-launcher: slot download failed host=%q: %s\n", httpReq.URL.Host, sanitizeSlotDownloadError(err))
 		s.failPrepareOp(SlotCodeDownloadFailed)
 		return
 	}
 	if resp.StatusCode != http.StatusOK {
 		_ = resp.Body.Close()
+		fmt.Fprintf(os.Stderr, "cpamp-launcher: slot download failed host=%q: unexpected HTTP status %d\n", slotDownloadLogHost(httpReq, resp), resp.StatusCode)
 		s.failPrepareOp(SlotCodeDownloadFailed)
 		return
 	}
@@ -752,6 +752,7 @@ func (s *SlotControlServer) runAsyncDownloadAndStage(ctx context.Context, archiv
 			s.failPrepareOp(SlotCodeArchiveTooLarge)
 			return
 		}
+		fmt.Fprintf(os.Stderr, "cpamp-launcher: slot download read failed host=%q: %s\n", slotDownloadLogHost(httpReq, resp), sanitizeSlotDownloadError(copyErr))
 		s.failPrepareOp(SlotCodeDownloadFailed)
 		return
 	}
@@ -1385,16 +1386,8 @@ func validateSlotArchiveHTTPSURL(rawURL string, addrPolicy func(netip.Addr) bool
 		return nil, errors.New("archive_url must not contain a fragment")
 	}
 	host := parsed.Hostname()
-	if host == "" || strings.EqualFold(host, "localhost") || strings.HasSuffix(strings.ToLower(host), ".localhost") {
-		return nil, errors.New("archive_url host is not permitted")
-	}
-	if addrPolicy == nil {
-		addrPolicy = update.IsPublicCDNAddr
-	}
-	if ip, parseErr := netip.ParseAddr(host); parseErr == nil {
-		if ip.Zone() != "" || !addrPolicy(ip.Unmap()) {
-			return nil, fmt.Errorf("archive_url literal IP %s is disallowed by address policy", ip)
-		}
+	if _, _, err := validateSlotArchiveHostLiteral(host, addrPolicy); err != nil {
+		return nil, err
 	}
 	if portStr := parsed.Port(); portStr != "" {
 		port, convErr := strconv.Atoi(portStr)
@@ -1405,11 +1398,164 @@ func validateSlotArchiveHTTPSURL(rawURL string, addrPolicy func(netip.Addr) bool
 	return parsed, nil
 }
 
-func (s *SlotControlServer) newSSRFProtectedHTTPClient() *http.Client {
-	policy := s.cfg.ArchiveAddrPolicy
-	if policy == nil {
-		policy = update.IsPublicCDNAddr
+var slotDownloadEmbeddedURLPattern = regexp.MustCompile(`(?i)https?://[^\s"'<>)]+`)
+
+func slotDownloadLogHost(req *http.Request, resp *http.Response) string {
+	if resp != nil && resp.Request != nil && resp.Request.URL != nil && resp.Request.URL.Host != "" {
+		return resp.Request.URL.Host
 	}
+	if req != nil && req.URL != nil {
+		return req.URL.Host
+	}
+	return ""
+}
+
+func isAllASCIIDigits(s string) bool {
+	if s == "" {
+		return false
+	}
+	for i := range len(s) {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+// validateSlotArchiveHostLiteral enforces the same host-literal restrictions as
+// internal/update/cdn.go (blocking localhost/localhost., canonical literal IPs
+// rejected by addrPolicy, invalid IPv6 literals, and non-canonical numeric/hex/
+// octal/shorthand IPv4 host forms so they can never slip into the DNS dial path).
+func validateSlotArchiveHostLiteral(host string, addrPolicy func(netip.Addr) bool) (netip.Addr, bool, error) {
+	if addrPolicy == nil {
+		addrPolicy = update.IsPublicCDNAddr
+	}
+	trimmedHost := strings.TrimSuffix(host, ".")
+	if trimmedHost == "" || strings.EqualFold(trimmedHost, "localhost") || strings.HasSuffix(strings.ToLower(trimmedHost), ".localhost") {
+		return netip.Addr{}, false, errors.New("archive_url host is not permitted")
+	}
+	if ip, parseErr := netip.ParseAddr(host); parseErr == nil {
+		if ip.Zone() != "" || !addrPolicy(ip.Unmap()) {
+			return netip.Addr{}, true, fmt.Errorf("archive_url literal IP %s is disallowed by address policy", ip)
+		}
+		return ip.Unmap(), true, nil
+	}
+	if parsedIP := net.ParseIP(host); parsedIP != nil {
+		if ip, ok := netip.AddrFromSlice(parsedIP); !ok || !addrPolicy(ip.Unmap()) {
+			return netip.Addr{}, true, fmt.Errorf("archive_url literal IP %s is disallowed by address policy", host)
+		} else {
+			return ip.Unmap(), true, nil
+		}
+	}
+	if strings.ContainsRune(host, ':') {
+		return netip.Addr{}, true, fmt.Errorf("archive_url invalid IPv6 host literal %q", host)
+	}
+	labels := strings.Split(trimmedHost, ".")
+	lastLabel := labels[len(labels)-1]
+	if lastLabel == "" || isAllASCIIDigits(lastLabel) || strings.HasPrefix(strings.ToLower(lastLabel), "0x") {
+		return netip.Addr{}, true, fmt.Errorf("archive_url numeric host literal %q is not permitted", host)
+	}
+	return netip.Addr{}, false, nil
+}
+
+func redactEmbeddedURLs(msg string) string {
+	return slotDownloadEmbeddedURLPattern.ReplaceAllStringFunc(msg, func(raw string) string {
+		suffix := ""
+		cleaned := raw
+		for len(cleaned) > 0 {
+			last := cleaned[len(cleaned)-1]
+			if last == '.' || last == ',' || last == ';' || last == ':' {
+				suffix = string(last) + suffix
+				cleaned = cleaned[:len(cleaned)-1]
+				continue
+			}
+			break
+		}
+		parsed, err := url.Parse(cleaned)
+		if err != nil || parsed.Host == "" {
+			return "<redacted-url>" + suffix
+		}
+		parsed.User = nil
+		parsed.RawQuery = ""
+		parsed.Fragment = ""
+		parsed.ForceQuery = false
+		return parsed.String() + suffix
+	})
+}
+
+func sanitizeSlotDownloadError(err error) string {
+	if err == nil {
+		return ""
+	}
+	op := ""
+	cur := err
+	for cur != nil {
+		var urlErr *url.Error
+		if !errors.As(cur, &urlErr) {
+			break
+		}
+		if op == "" && urlErr.Op != "" {
+			op = urlErr.Op
+		}
+		if urlErr.Err == nil {
+			if op != "" {
+				return fmt.Sprintf("%s: request error", op)
+			}
+			return "request error"
+		}
+		cur = urlErr.Err
+	}
+	msg := cur.Error()
+	if strings.Contains(msg, "failed to parse Location header") {
+		msg = "failed to parse redirect Location header (redacted)"
+	} else {
+		msg = redactEmbeddedURLs(msg)
+	}
+	if op != "" {
+		return fmt.Sprintf("%s: %s", op, msg)
+	}
+	return msg
+}
+
+func (s *SlotControlServer) literalArchiveAddrPolicy() func(netip.Addr) bool {
+	if s.cfg.ArchiveAddrPolicy != nil {
+		return s.cfg.ArchiveAddrPolicy
+	}
+	return update.IsPublicCDNAddr
+}
+
+// resolveDownloadPolicies distinguishes literal IP URL validation from DNS-resolved
+// dial validation: when no custom ArchiveAddrPolicy is supplied, literal IP URLs
+// always enforce strict IsPublicCDNAddr, while DNS-resolved hosts use
+// update.CDNAddrPolicyForContext so transparent TUN Fake-IP proxies (198.18.0.0/15)
+// work identically to CPA artifact downloads while still blocking all private/loopback IPs.
+func (s *SlotControlServer) resolveDownloadPolicies(ctx context.Context) (literalPolicy, dialPolicy func(netip.Addr) bool) {
+	if s.cfg.ArchiveAddrPolicy != nil {
+		return s.cfg.ArchiveAddrPolicy, s.cfg.ArchiveAddrPolicy
+	}
+	lookupIP := s.cfg.ArchiveLookupIP
+	if lookupIP == nil {
+		lookupIP = net.DefaultResolver.LookupNetIP
+	}
+	lookupIPAddr := func(lookupCtx context.Context, host string) ([]net.IPAddr, error) {
+		addrs, err := lookupIP(lookupCtx, "ip", host)
+		if err != nil {
+			return nil, err
+		}
+		out := make([]net.IPAddr, 0, len(addrs))
+		for _, addr := range addrs {
+			if !addr.IsValid() {
+				continue
+			}
+			out = append(out, net.IPAddr{IP: addr.AsSlice(), Zone: addr.Zone()})
+		}
+		return out, nil
+	}
+	return update.IsPublicCDNAddr, update.CDNAddrPolicyForContext(ctx, lookupIPAddr)
+}
+
+func (s *SlotControlServer) newSSRFProtectedHTTPClient(ctx context.Context) *http.Client {
+	literalPolicy, dialPolicy := s.resolveDownloadPolicies(ctx)
 	lookupIP := s.cfg.ArchiveLookupIP
 	if lookupIP == nil {
 		lookupIP = net.DefaultResolver.LookupNetIP
@@ -1424,7 +1570,7 @@ func (s *SlotControlServer) newSSRFProtectedHTTPClient() *http.Client {
 				return err
 			}
 			ip, err := netip.ParseAddr(host)
-			if err != nil || ip.Zone() != "" || !policy(ip.Unmap()) {
+			if err != nil || ip.Zone() != "" || !dialPolicy(ip.Unmap()) {
 				return fmt.Errorf("blocked dial to disallowed IP %q", host)
 			}
 			return nil
@@ -1446,25 +1592,26 @@ func (s *SlotControlServer) newSSRFProtectedHTTPClient() *http.Client {
 	transport := &http.Transport{
 		Proxy:           nil,
 		TLSClientConfig: tlsCfg,
-		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+		DialContext: func(dialCtx context.Context, network, addr string) (net.Conn, error) {
 			host, port, err := net.SplitHostPort(addr)
 			if err != nil {
 				return nil, err
 			}
+			literalIP, isLiteral, hostErr := validateSlotArchiveHostLiteral(host, literalPolicy)
+			if hostErr != nil {
+				return nil, hostErr
+			}
 			var candidates []netip.Addr
-			if ip, parseErr := netip.ParseAddr(host); parseErr == nil {
-				if ip.Zone() != "" || !policy(ip.Unmap()) {
-					return nil, fmt.Errorf("disallowed archive IP %s", ip)
-				}
-				candidates = []netip.Addr{ip.Unmap()}
+			if isLiteral {
+				candidates = []netip.Addr{literalIP}
 			} else {
-				addrs, dnsErr := lookupIP(ctx, "ip", host)
+				addrs, dnsErr := lookupIP(dialCtx, "ip", host)
 				if dnsErr != nil || len(addrs) == 0 {
 					return nil, fmt.Errorf("failed resolving archive host %q: %w", host, dnsErr)
 				}
 				for _, resolved := range addrs {
 					unmapped := resolved.Unmap()
-					if resolved.Zone() != "" || !policy(unmapped) {
+					if resolved.Zone() != "" || !dialPolicy(unmapped) {
 						return nil, fmt.Errorf("archive host %q resolved to disallowed IP %s", host, resolved)
 					}
 					candidates = append(candidates, unmapped)
@@ -1474,13 +1621,13 @@ func (s *SlotControlServer) newSSRFProtectedHTTPClient() *http.Client {
 			var lastErr error
 			for _, candidate := range candidates {
 				target := net.JoinHostPort(candidate.String(), port)
-				conn, dialErr := dialer.DialContext(ctx, network, target)
+				conn, dialErr := dialer.DialContext(dialCtx, network, target)
 				if dialErr != nil {
 					lastErr = dialErr
 					continue
 				}
 				if tcpAddr, ok := conn.RemoteAddr().(*net.TCPAddr); ok {
-					if remoteIP, ok := netip.AddrFromSlice(tcpAddr.IP); !ok || !policy(remoteIP.Unmap()) {
+					if remoteIP, ok := netip.AddrFromSlice(tcpAddr.IP); !ok || !dialPolicy(remoteIP.Unmap()) {
 						_ = conn.Close()
 						return nil, fmt.Errorf("disallowed remote peer %v", conn.RemoteAddr())
 					}
@@ -1504,7 +1651,7 @@ func (s *SlotControlServer) newSSRFProtectedHTTPClient() *http.Client {
 			if len(via) >= maxSlotDownloadRedirects {
 				return fmt.Errorf("stopped after %d redirects", maxSlotDownloadRedirects)
 			}
-			if _, err := validateSlotArchiveHTTPSURL(req.URL.String(), policy); err != nil {
+			if _, err := validateSlotArchiveHTTPSURL(req.URL.String(), literalPolicy); err != nil {
 				return fmt.Errorf("redirect blocked: %w", err)
 			}
 			return nil
