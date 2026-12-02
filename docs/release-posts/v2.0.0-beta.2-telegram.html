@@ -1,0 +1,18 @@
+🚀 <b>CPAMP v2.0.0-beta.2 发布</b>
+
+✨ <b>本次主要修复与改进</b>
+• <b>模型价格与缺价提醒完整恢复</b>：支持首次请求前自动发现已连接 CPA 的可用模型并一键同步定价；恢复上下文阶梯与服务档位特价规则编辑；在仪表盘、请求监控与用量分析页面新增跨页缺价提醒角标，点击直达待配置列表。
+• <b>NAS / BusyBox 脚本兼容修复</b>：替换宿主机存储脚本（<code>bin/cpamp-docker-storage.sh</code>）与 1.x 升级脚本（<code>bin/upgrade-cpamp-v2.sh</code>）中依赖 GNU <code>find -quit</code> 的目录检查，修复群晖等 NAS 与精简 Linux 宿主机运行报错。
+• <b>局域网 HTTP 剪贴板复制修复</b>：统一全站复制按钮回退实现，通过局域网非 HTTPS 地址访问管理后台时也可正常复制 API Key、入口地址、初始化命令与日志片段。
+• <b>SIWC 绑定报错更清晰</b>：Sign in with ChatGPT 绑定凭证失败时，弹窗直接展示后端返回的具体原因，方便快速定位问题。
+
+🔄 <b>从 v2.0.0-beta.1 升级</b>
+• 支持直接在管理后台 <b>「系统更新」</b> 一键在线签名自更新至 <code>v2.0.0-beta.2</code>（更新前自动备份数据库，异常自动回退；若此前已单独升级过内置 CPA，升级后将继续保留你的 CPA 版本）。
+• 同步发布 <code>seakee/cpamp</code>、<code>ghcr.io/cpamp-hq/cpamp</code> 与 <code>seakee/cpa-manager-plus</code> 的 <code>2.0.0-beta.2-full</code> / <code>2.0.0-beta.2</code>（及 <code>beta-full</code> / <code>beta</code>）镜像、Linux 原生包与签名更新包（<code>linux/amd64</code>）；1.x 生产稳定版（<code>v1.14.10</code>）完全不受影响。
+
+💬 <b>欢迎体验与反馈</b>
+• 问题与建议：<a href="https://github.com/cpamp-hq/cpamp/issues">GitHub Issues</a>
+• Telegram 群：<a href="https://t.me/cpa_mp">https://t.me/cpa_mp</a>
+• QQ 群：<a href="https://qm.qq.com/q/p75iBd47Xc">https://qm.qq.com/q/p75iBd47Xc</a>
+
+📖 <a href="https://github.com/cpamp-hq/cpamp/blob/v2.0.0-beta.2/docs/release-notes/v2.0.0-beta.2-zh.md">中文发布说明</a> · <a href="https://github.com/cpamp-hq/cpamp/blob/v2.0.0-beta.2/docs/release-notes/v2.0.0-beta.2-en.md">English</a> · <a href="https://github.com/cpamp-hq/cpamp/blob/v2.0.0-beta.2/docs/release-notes/v2.0.0-beta.2-ja.md">日本語</a> · <a href="https://cpamp-docs.seakee.dev/next/deployment/agent-playbook.html">AI Agent 部署/升级指南</a> · <a href="https://cpamp-docs.seakee.dev/next/deployment/installer.html">脚本部署指南</a> · <a href="https://cpamp-docs.seakee.dev/next/">v2 文档</a>
