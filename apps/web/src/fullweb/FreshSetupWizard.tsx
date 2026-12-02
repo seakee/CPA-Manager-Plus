@@ -19,6 +19,7 @@ import {
   validatePrefixPair,
 } from './accessPrefix';
 import { AccessInfoSummary } from './FreshAccessInfo';
+import { copyToClipboard } from '../utils/clipboard';
 import { PublicApiError, type FullWebCredential, type PublicApiClient } from './publicApi';
 import { validRuntimeGeneration, type RuntimeGeneration } from './runtimeGeneration';
 import { adoptGuidanceText, adoptReasonText, adoptText } from '../i18n/freshAdopt';
@@ -1072,10 +1073,11 @@ export function FreshSetupWizard({
                         disabled={!key}
                         onClick={() =>
                           void task(async () => {
-                            try {
-                              await navigator.clipboard.writeText(key);
+                            const copied = await copyToClipboard(key);
+                            if (!alive.current) return;
+                            if (copied) {
                               flashCopied('admin-key', 'copied');
-                            } catch {
+                            } else {
                               setVisible(true);
                               setError({ from: 'journey', key: 'copyFailed' });
                             }
@@ -1218,10 +1220,11 @@ export function FreshSetupWizard({
                           title={j('copy')}
                           onClick={() =>
                             void task(async () => {
-                              try {
-                                await navigator.clipboard.writeText(urlValue);
+                              const copied = await copyToClipboard(urlValue);
+                              if (!alive.current) return;
+                              if (copied) {
                                 flashCopied(id, 'urlCopied');
-                              } catch {
+                              } else {
                                 setError({ from: 'journey', key: 'copyFailed' });
                               }
                             })
@@ -1618,12 +1621,9 @@ export function FreshSetupWizard({
                       data-testid="copy-install-client-key"
                       onClick={() =>
                         void task(async () => {
-                          try {
-                            await navigator.clipboard.writeText(installKey);
-                            setInstallKeyFeedback('copied');
-                          } catch {
-                            setInstallKeyFeedback('failed');
-                          }
+                          const copied = await copyToClipboard(installKey);
+                          if (!alive.current) return;
+                          setInstallKeyFeedback(copied ? 'copied' : 'failed');
                         })
                       }
                     >

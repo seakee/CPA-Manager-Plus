@@ -5,6 +5,7 @@ import { Modal } from '../components/ui/Modal';
 import { FullWebIcon } from './FullWebIcon';
 import { AccessInfoSummary, type AccessInfo } from './FreshAccessInfo';
 import { blockerOf } from './externalState';
+import { copyToClipboard } from '../utils/clipboard';
 import { PublicApiError, type PublicApiClient } from './publicApi';
 import {
   effectBlockerTextKey,
@@ -457,11 +458,9 @@ export function FreshKeyRegenerate({
   async function copyKnownSecret() {
     if (!newSecret) return;
     const epoch = sessionEpochRef.current;
-    try {
-      await navigator.clipboard.writeText(newSecret);
-      if (alive.current && sessionEpochRef.current === epoch) setCopyFeedback('copied');
-    } catch {
-      if (alive.current && sessionEpochRef.current === epoch) setCopyFeedback('failed');
+    const copied = await copyToClipboard(newSecret);
+    if (alive.current && sessionEpochRef.current === epoch) {
+      setCopyFeedback(copied ? 'copied' : 'failed');
     }
   }
 
@@ -496,11 +495,9 @@ export function FreshKeyRegenerate({
         throw new Error('invalid secret response');
       }
       setNewSecret(response.secret);
-      try {
-        await navigator.clipboard.writeText(response.secret);
-        if (alive.current && sessionEpochRef.current === epoch) setCopyFeedback('copied');
-      } catch {
-        if (alive.current && sessionEpochRef.current === epoch) setCopyFeedback('failed');
+      const copied = await copyToClipboard(response.secret);
+      if (alive.current && sessionEpochRef.current === epoch) {
+        setCopyFeedback(copied ? 'copied' : 'failed');
       }
     } catch (err) {
       if (!alive.current || sessionEpochRef.current !== epoch) return;

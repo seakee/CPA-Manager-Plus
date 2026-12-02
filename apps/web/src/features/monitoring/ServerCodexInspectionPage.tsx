@@ -95,6 +95,7 @@ import {
   type UsageHeaderSnapshot,
 } from '@/services/api/usageService';
 import { useAuthStore, useNotificationStore } from '@/stores';
+import { copyToClipboard } from '@/utils/clipboard';
 import {
   buildUsageHeaderSnapshotLookup,
   getHeaderSnapshotErrorCode,
@@ -2387,10 +2388,10 @@ export function ServerCodexInspectionPage({
 
   const handleCopyLogs = useCallback(async () => {
     if (serverLogEntries.length === 0) return;
-    try {
-      await navigator.clipboard.writeText(formatInspectionLogsForClipboard(serverLogEntries));
+    const copied = await copyToClipboard(formatInspectionLogsForClipboard(serverLogEntries));
+    if (copied) {
       showNotification(t('monitoring.codex_inspection_logs_copied'), 'success');
-    } catch {
+    } else {
       showNotification(t('monitoring.codex_inspection_logs_copy_failed'), 'error');
     }
   }, [serverLogEntries, showNotification, t]);

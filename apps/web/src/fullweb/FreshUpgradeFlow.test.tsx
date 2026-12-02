@@ -23,6 +23,7 @@ import {
 import type { ArtifactOperation, ArtifactStatus, ArtifactTransport } from './freshArtifact';
 import { blockedCodeText, upgradeExecutionText as e, upgradeWizardText as t } from '../i18n/upgradeWizard';
 import type { AccessInfo } from './FreshAccessInfo';
+import { FullWebIcon } from './FullWebIcon';
 // Drive recorded operation and worker observations independently: an accepted
 // job is never sufficient to advance the rendered operation.
 
@@ -4394,5 +4395,83 @@ describe('Full Web upgrade wizard', () => {
     expect(byTestId('upgrade-result-complete')).toBeTruthy();
     expect(byTestId('upgrade-step-result').props['data-complete']).toBe('true');
     expect(onExtTerminalComplete).toHaveBeenLastCalledWith(true);
+  });
+
+  it('copies routing preview URL via execCommand fallback when navigator.clipboard is unavailable and marks copied only on success', async () => {
+    const execCommand = vi.fn(() => false);
+    const textarea = {
+      value: '',
+      style: {} as Record<string, string>,
+      setAttribute: vi.fn(),
+      focus: vi.fn(),
+      select: vi.fn(),
+      setSelectionRange: vi.fn(),
+      remove: vi.fn(),
+    };
+    vi.stubGlobal('window', {
+      setTimeout,
+      clearTimeout,
+      location: { origin: 'http://10.10.10.3:18317' },
+    });
+    vi.stubGlobal('navigator', {});
+    vi.stubGlobal('document', {
+      createElement: vi.fn(() => textarea),
+      body: { appendChild: vi.fn(), removeChild: vi.fn() },
+      execCommand,
+    });
+
+    const current = statusDocument({
+      stage: 'cpa_import',
+      nextAction: 'verify',
+      targetMode: 'managed',
+      routing: {
+        configured: false,
+        committed: false,
+        existingPrefixesPreserved: false,
+        controlBasePath: '',
+        inferenceBasePath: '',
+        sharedEntry: false,
+        externalBaseUrl: '',
+        suggestedControlBasePath: '/ctl1234567890abcd',
+        suggestedInferenceBasePath: '/inf1234567890abcd',
+      },
+    });
+    await mount(resumeRead(() => current), undefined, undefined, vi.fn());
+
+    expect(byTestId('upgrade-preview-console').findByType(FullWebIcon).props.name).toBe('copy');
+
+    await act(async () => {
+      await byTestId('upgrade-preview-console').findByType('button').props.onClick();
+    });
+    expect(execCommand).toHaveBeenCalledWith('copy');
+    expect(textarea.value).toBe('http://10.10.10.3:18317/ctl1234567890abcd');
+    expect(byTestId('upgrade-preview-console').findByType(FullWebIcon).props.name).toBe('copy');
+
+    execCommand.mockReturnValueOnce(true);
+    await act(async () => {
+      await byTestId('upgrade-preview-console').findByType('button').props.onClick();
+    });
+    expect(execCommand).toHaveBeenCalledTimes(2);
+    expect(byTestId('upgrade-preview-console').findByType(FullWebIcon).props.name).toBe('check');
+
+    // A failed subsequent copy before the timer expires must clear the active check state immediately.
+    execCommand.mockReturnValueOnce(false);
+    await act(async () => {
+      await byTestId('upgrade-preview-console').findByType('button').props.onClick();
+    });
+    expect(execCommand).toHaveBeenCalledTimes(3);
+    expect(byTestId('upgrade-preview-console').findByType(FullWebIcon).props.name).toBe('copy');
+
+    // A fresh successful copy resets after the 1800ms timer.
+    execCommand.mockReturnValueOnce(true);
+    await act(async () => {
+      await byTestId('upgrade-preview-console').findByType('button').props.onClick();
+    });
+    expect(byTestId('upgrade-preview-console').findByType(FullWebIcon).props.name).toBe('check');
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1800);
+    });
+    expect(byTestId('upgrade-preview-console').findByType(FullWebIcon).props.name).toBe('copy');
   });
 });

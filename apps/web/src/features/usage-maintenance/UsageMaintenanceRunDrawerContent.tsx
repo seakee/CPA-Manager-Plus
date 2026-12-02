@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
   DrawerDefinitionList,
@@ -21,6 +21,7 @@ import type {
   UsageArchiveStatusSummary,
   UsageMaintenanceStatus,
 } from '@/services/api/usageService';
+import { copyToClipboard } from '@/utils/clipboard';
 import { formatDateTime, formatFileSize } from '@/utils/format';
 import {
   computeArchiveSteps,
@@ -30,6 +31,22 @@ import {
   type MaintenanceIntent,
 } from './usageMaintenanceModel';
 import styles from './UsageMaintenancePage.module.scss';
+
+function scheduleTimer(callback: () => void, delayMs: number): number {
+  const setTimer =
+    typeof window !== 'undefined' && typeof window.setTimeout === 'function'
+      ? window.setTimeout.bind(window)
+      : globalThis.setTimeout.bind(globalThis);
+  return Number(setTimer(callback, delayMs));
+}
+
+function clearTimer(id: number) {
+  if (typeof window !== 'undefined' && typeof window.clearTimeout === 'function') {
+    window.clearTimeout(id);
+  } else {
+    globalThis.clearTimeout(id);
+  }
+}
 
 type RunDrawerProps = {
   archive: UsageArchiveStatusSummary;
@@ -400,6 +417,20 @@ export function UsageMaintenanceDeleteConfirmationView({
 }: DeleteConfirmationProps) {
   const { t, i18n } = useTranslation();
   const [copiedId, setCopiedId] = useState(false);
+  const copyTimerRef = useRef<number | null>(null);
+  const copySeqRef = useRef(0);
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      if (copyTimerRef.current !== null) {
+        clearTimer(copyTimerRef.current);
+        copyTimerRef.current = null;
+      }
+    };
+  }, []);
   const remainingEventCount = Math.max(0, run.event_count - run.deleted_event_count);
   const verified =
     run.status === 'verified' ||
@@ -407,12 +438,25 @@ export function UsageMaintenanceDeleteConfirmationView({
     run.status === 'completed' ||
     run.resume_status === 'deleting';
 
-  const handleCopyId = () => {
-    if (!navigator.clipboard?.writeText) return;
-    void navigator.clipboard.writeText(run.id).then(() => {
-      setCopiedId(true);
-      window.setTimeout(() => setCopiedId(false), 2000);
-    });
+  const handleCopyId = async () => {
+    const seq = ++copySeqRef.current;
+    const copied = await copyToClipboard(run.id);
+    if (!mountedRef.current || seq !== copySeqRef.current) return;
+    if (copyTimerRef.current !== null) {
+      clearTimer(copyTimerRef.current);
+      copyTimerRef.current = null;
+    }
+    if (!copied) {
+      setCopiedId(false);
+      return;
+    }
+    setCopiedId(true);
+    copyTimerRef.current = scheduleTimer(() => {
+      copyTimerRef.current = null;
+      if (mountedRef.current && seq === copySeqRef.current) {
+        setCopiedId(false);
+      }
+    }, 2000);
   };
 
   return (

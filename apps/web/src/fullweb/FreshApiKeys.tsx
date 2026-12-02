@@ -42,6 +42,7 @@ import {
   type KeyOperationResult,
 } from './freshKeyMetadata';
 import { blockerOf, type ExternalBlocker } from './externalState';
+import { copyToClipboard } from '../utils/clipboard';
 import { FreshExternalBlocker } from './FreshExternalBlocker';
 
 function extractErrorKey(err: PublicApiError, expectedRequestId?: string): Key | null {
@@ -776,8 +777,8 @@ export function FreshApiKeys({
     const ownerAtStart = ownerEpoch.current;
     setCopyFeedback('');
     try {
-      if (!navigator.clipboard?.writeText) throw new Error('Clipboard unavailable');
-      await navigator.clipboard.writeText(secret);
+      const copied = await copyToClipboard(secret);
+      if (!copied) throw new Error('Clipboard unavailable');
       if (alive.current && attempt === copyAttempt.current && ownerEpoch.current === ownerAtStart)
         setCopyFeedback('copied');
     } catch {
@@ -860,8 +861,8 @@ export function FreshApiKeys({
         if (latest.lifecycle === 'superseded' || !validSavedSecret(latest, value.secret))
           throw new Error();
       }
-      if (!navigator.clipboard?.writeText) throw new Error('Clipboard unavailable');
-      await navigator.clipboard.writeText(value.secret);
+      const copied = await copyToClipboard(value.secret);
+      if (!copied) throw new Error('Clipboard unavailable');
       if (
         alive.current &&
         attempt === persistedCopyAttempt.current &&
@@ -963,8 +964,8 @@ export function FreshApiKeys({
         if (latest.lifecycle === 'superseded' || !validSavedSecret(latest, value.secret))
           throw new Error();
       }
-      if (!navigator.clipboard?.writeText) throw new Error('Clipboard unavailable');
-      await navigator.clipboard.writeText(value.secret);
+      const copied = await copyToClipboard(value.secret);
+      if (!copied) throw new Error('Clipboard unavailable');
       if (
         alive.current &&
         attempt === rowCopyAttempt.current &&

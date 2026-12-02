@@ -48,6 +48,7 @@ import { Button } from '../components/ui/Button';
 import { MetricSummaryGrid } from '../components/common/MetricSummaryCard';
 import { EChartsView } from '../components/charts/EChartsView';
 import { useThemeStore } from '../stores';
+import { copyToClipboard } from '../utils/clipboard';
 import { getDataPalette, hexToRgba, type DataPalette } from '../utils/dataPalette';
 import {
   DRAWER_WIDTH,
@@ -1316,7 +1317,8 @@ export function FreshKeyDetails({
     try {
       const secret = await resolveVerifiedSecret(ownerAtStart);
       if (!secret) return;
-      await navigator.clipboard.writeText(secret);
+      const copied = await copyToClipboard(secret);
+      if (!copied) throw new Error('clipboard_unavailable');
       if (active.current && ownerEpoch.current === ownerAtStart) setCopyFeedback('copied');
     } catch (err) {
       if (!active.current || ownerEpoch.current !== ownerAtStart) return;
@@ -1347,14 +1349,8 @@ export function FreshKeyDetails({
     try {
       const secret = await resolveVerifiedSecret(ownerAtStart);
       if (!secret) return 'ignored';
-      if (
-        typeof navigator === 'undefined' ||
-        !navigator.clipboard ||
-        typeof navigator.clipboard.writeText !== 'function'
-      ) {
-        throw new Error('clipboard_unavailable');
-      }
-      await navigator.clipboard.writeText(`${headerPrefix}${secret}`);
+      const copied = await copyToClipboard(`${headerPrefix}${secret}`);
+      if (!copied) throw new Error('clipboard_unavailable');
       if (!active.current || ownerEpoch.current !== ownerAtStart) return 'ignored';
       return 'copied';
     } catch (err) {
@@ -1382,14 +1378,8 @@ export function FreshKeyDetails({
     const ownerAtStart = ownerEpoch.current;
     const seq = ++idCopySeq.current;
     try {
-      if (
-        typeof navigator === 'undefined' ||
-        !navigator.clipboard ||
-        typeof navigator.clipboard.writeText !== 'function'
-      ) {
-        throw new Error('clipboard_unavailable');
-      }
-      await navigator.clipboard.writeText(id);
+      const copied = await copyToClipboard(id);
+      if (!copied) throw new Error('clipboard_unavailable');
       if (!active.current || ownerEpoch.current !== ownerAtStart || idCopySeq.current !== seq) {
         return;
       }

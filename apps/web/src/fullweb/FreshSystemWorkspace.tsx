@@ -23,6 +23,7 @@ import {
   type UsageMaintenanceStatus,
 } from '../services/api/usageService';
 import { useAuthStore, useNotificationStore } from '../stores';
+import { copyToClipboard } from '../utils/clipboard';
 import { STORAGE_KEY_AUTH, STORAGE_KEY_QUOTA_CACHE } from '../utils/constants';
 import { FreshRebindDialog } from './FreshRebindDialog';
 import { FreshExternalBlocker } from './FreshExternalBlocker';
@@ -350,32 +351,27 @@ export function FreshSystemWorkspace({
   }, [retentionDaysDisabled, retentionEnabledDisabled, savedBaseline]);
 
   const handleCopyEntryPath = async () => {
-    if (typeof navigator === 'undefined' || !navigator.clipboard?.writeText) return;
-    try {
-      const origin = typeof window !== 'undefined' ? window.location.origin : '';
-      await navigator.clipboard.writeText(`${origin}${basePath}`);
-      if (!mountedRef.current) return;
-      setCopiedPath(true);
-      if (copyTimerRef.current !== null) {
-        if (typeof window !== 'undefined' && typeof window.clearTimeout === 'function') {
-          window.clearTimeout(copyTimerRef.current);
-        } else {
-          globalThis.clearTimeout(copyTimerRef.current);
-        }
+    const origin = typeof window !== 'undefined' ? window.location.origin : '';
+    const copied = await copyToClipboard(`${origin}${basePath}`);
+    if (!copied || !mountedRef.current) return;
+    setCopiedPath(true);
+    if (copyTimerRef.current !== null) {
+      if (typeof window !== 'undefined' && typeof window.clearTimeout === 'function') {
+        window.clearTimeout(copyTimerRef.current);
+      } else {
+        globalThis.clearTimeout(copyTimerRef.current);
       }
-      const schedule =
-        typeof window !== 'undefined' && typeof window.setTimeout === 'function'
-          ? window.setTimeout.bind(window)
-          : globalThis.setTimeout.bind(globalThis);
-      copyTimerRef.current = Number(
-        schedule(() => {
-          copyTimerRef.current = null;
-          if (mountedRef.current) setCopiedPath(false);
-        }, 1800)
-      );
-    } catch {
-      // ignore clipboard denial
     }
+    const schedule =
+      typeof window !== 'undefined' && typeof window.setTimeout === 'function'
+        ? window.setTimeout.bind(window)
+        : globalThis.setTimeout.bind(globalThis);
+    copyTimerRef.current = Number(
+      schedule(() => {
+        copyTimerRef.current = null;
+        if (mountedRef.current) setCopiedPath(false);
+      }, 1800)
+    );
   };
   const handleSaveCollector = async () => {
     if (!managerServiceBase || !effectiveKey || collectorSaving) return;

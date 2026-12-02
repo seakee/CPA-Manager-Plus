@@ -4,6 +4,7 @@ import { keyWorkspaceText as k } from '../i18n/freshKeyWorkspace';
 import { externalWorkspaceText as x } from '../i18n/freshExternal';
 import { FullWebIcon } from './FullWebIcon';
 import { blockerOf } from './externalState';
+import { copyToClipboard } from '../utils/clipboard';
 import { PublicApiError, type PublicApiClient } from './publicApi';
 import {
   effectBlockerTextKey,
@@ -1225,23 +1226,13 @@ export function FreshKeyRevocation({
         throw new Error('invalid secret response');
       }
       setModalSecret(reply.secret);
-      try {
-        await navigator.clipboard.writeText(reply.secret);
-        if (
-          active.current &&
-          ownerEpoch.current === ownerAtStart &&
-          modalSessionEpoch.current === modalEpoch
-        ) {
-          setModalCopyFeedback('copied');
-        }
-      } catch {
-        if (
-          active.current &&
-          ownerEpoch.current === ownerAtStart &&
-          modalSessionEpoch.current === modalEpoch
-        ) {
-          setModalCopyFeedback('failed');
-        }
+      const copied = await copyToClipboard(reply.secret);
+      if (
+        active.current &&
+        ownerEpoch.current === ownerAtStart &&
+        modalSessionEpoch.current === modalEpoch
+      ) {
+        setModalCopyFeedback(copied ? 'copied' : 'failed');
       }
     } catch (err) {
       if (

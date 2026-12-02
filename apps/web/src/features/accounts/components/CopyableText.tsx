@@ -7,10 +7,27 @@
  *   - 触屏: 仍可点击(button),会触觉反馈
  *   - a11y: button role,带 aria-label 解释复制动作
  */
-import { useCallback, useState, type JSX } from 'react';
+import { useCallback, useEffect, useRef, useState, type JSX } from 'react';
 import { useTranslation } from 'react-i18next';
 import { IconCopy } from '@/components/ui/icons';
+import { copyToClipboard } from '@/utils/clipboard';
 import styles from './CopyableText.module.scss';
+
+function scheduleTimer(callback: () => void, delayMs: number): number {
+  const setTimer =
+    typeof window !== 'undefined' && typeof window.setTimeout === 'function'
+      ? window.setTimeout.bind(window)
+      : globalThis.setTimeout.bind(globalThis);
+  return Number(setTimer(callback, delayMs));
+}
+
+function clearTimer(id: number) {
+  if (typeof window !== 'undefined' && typeof window.clearTimeout === 'function') {
+    window.clearTimeout(id);
+  } else {
+    globalThis.clearTimeout(id);
+  }
+}
 
 interface CopyableTextProps {
   value: string;
@@ -32,32 +49,46 @@ export const CopyableText = ({
 }: CopyableTextProps): JSX.Element => {
   const { t } = useTranslation();
   const [copied, setCopied] = useState(false);
+  const copyTimerRef = useRef<number | null>(null);
+  const copySeqRef = useRef(0);
+  const mountedRef = useRef(true);
 
-  const handleClick = useCallback(() => {
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      if (copyTimerRef.current !== null) {
+        clearTimer(copyTimerRef.current);
+        copyTimerRef.current = null;
+      }
+    };
+  }, []);
+
+  const handleClick = useCallback(async () => {
     const text = copyValue ?? value;
     if (!text) return;
-    if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
-      void navigator.clipboard.writeText(text).then(
-        () => {
-          if (showFeedback) {
-            setCopied(true);
-            window.setTimeout(() => setCopied(false), 1600);
-          }
-        },
-        () => {
-          // Fallback to legacy execCommand
-          const ta = document.createElement('textarea');
-          ta.value = text;
-          document.body.appendChild(ta);
-          ta.select();
-          document.execCommand('copy');
-          document.body.removeChild(ta);
-          if (showFeedback) {
-            setCopied(true);
-            window.setTimeout(() => setCopied(false), 1600);
-          }
+    const seq = ++copySeqRef.current;
+    const ok = await copyToClipboard(text);
+    if (!mountedRef.current || seq !== copySeqRef.current) return;
+    if (!ok) {
+      if (copyTimerRef.current !== null) {
+        clearTimer(copyTimerRef.current);
+        copyTimerRef.current = null;
+      }
+      setCopied(false);
+      return;
+    }
+    if (showFeedback) {
+      setCopied(true);
+      if (copyTimerRef.current !== null) {
+        clearTimer(copyTimerRef.current);
+      }
+      copyTimerRef.current = scheduleTimer(() => {
+        copyTimerRef.current = null;
+        if (mountedRef.current && seq === copySeqRef.current) {
+          setCopied(false);
         }
-      );
+      }, 1600);
     }
   }, [value, copyValue, showFeedback]);
 
