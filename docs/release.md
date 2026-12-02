@@ -279,90 +279,93 @@ releases remain main-only. The sole branch exception is a v2 Beta dry-run on
 `main` or `v2`, described below; GitHub Release and Telegram delivery are skipped
 for every dry-run.
 
-### v2 Beta rehearsal (Gate M3 remains closed)
+### v2 Beta rehearsal and live Beta publication
 
-Dispatch `release.yml` with `version: v2.0.0-beta.1` and `dry_run: true` from
-`main` or `v2`. `refs/heads/v2` is accepted only for major 2 Beta rehearsal;
-v2 stable/RC and all major-2 non-dry runs stop before building with
-`v2 real release publishing requires explicit maintainer gate unlock` for the
-non-dry case. No tag, protected-branch promotion, Registry push, GitHub Release
-mutation, remote index write or Telegram notification is authorized by rehearsal.
+`v2.x.y-beta.N` supports both dry-run rehearsal and live Beta tag publication;
+`v2.x.y` Stable and `v2.x.y-rc.N` remain fail-closed until explicitly unlocked.
 
-The content-only command is explicitly gated:
+- **Dry-run rehearsal**: dispatch `release.yml` with `version: v2.0.0-beta.1` and
+  `dry_run: true` from `v2` or `main`. `workflow_dispatch` with `dry_run: false`
+  for any major-2 version stops in `preflight`. Rehearsal performs no registry
+  push, GitHub Release mutation, remote index write, or Telegram delivery.
+- **Live v2 Beta publication**: pushing `refs/tags/v2.x.y-beta.N` pointing to
+  `origin/v2` HEAD runs the full publish pipeline (on a rerun `RUN_ATTEMPT > 1`,
+  `--allow-v2-ancestor` permits the tag commit to be an ancestor of `origin/v2`
+  so normal branch movement does not break recovery).
 
-```bash
-node bin/release/validate-release.mjs --tag v2.0.0-beta.1 --mode notes --dry-run --allow-v2-beta
-```
-
-`--mode full` additionally requires the candidate SHA to equal `--v2-ref` (or
-`--main-ref` if no v2 ref is supplied) and requires all three versioned content
-files in that commit. It does not require a dev/main promotion merge, an existing
-tag, origin/main ancestry, or a package.json version bump: the rehearsal version
-is the explicit Beta tag. The 1.x topology and metadata rules are unchanged.
-The Telegram source remains `<tag>-telegram.html`, using the existing validated
-HTML subset, not a separate Markdown post. The read-only Release Content PR gate
-also supplies both rehearsal flags; those flags do not authorize publication.
-
-The acyclic job flow is `preflight -> build_release_assets ->
-inspect_github_release -> build_and_push_docker -> package_release_assets`.
-The existing 1.x producer stays in place. The v2-only packaging job consumes
-the separately uploaded Native/Lite files and verified three-image OCI evidence.
-`PACKAGE_MODE=v2` produces only linux/amd64. Candidate builds remain stamped
-`2.0.0-r1candidate`; rendering with `--version v2.0.0-beta.1` rehearses the
-eventual immutable references without claiming those tags exist or that the
-candidate has production release identity. The Python verifier still certifies
-the actual candidate binary/module and provenance evidence.
-
-The final exact six-file bundle contains:
-
-- `cpamp-native-v2_v2.0.0-beta.1_linux_amd64.tar.gz`;
-- `management.html`;
-- `docker-compose.v2-embedded.yml`;
-- `embedded-release-pairing.json`;
-- schema-version-2 `release-info.json`;
-- `checksums.txt` (the other five assets, no self-checksum).
-
-Native intermediate `.sha256` files, `stable-version.txt` and the five other
-1.x platform packages do not enter this bundle. `verify-published-release.mjs
---mode assets --dry-run --allow-v2-beta` checks local assets and checksums without
-a remote Release object. The workflow then runs:
+The content-only validation command is explicitly gated:
 
 ```bash
-node bin/release/publish-update-index.mjs --dry-run --allow-v2-beta-dry-run \
-  --candidate dist/release/release-info.json --candidate-assets-dir dist/release
+node bin/release/validate-release.mjs --tag v2.0.0-beta.1 --mode notes --allow-v2-beta
 ```
 
-The rehearsal requires the existing 1.x index and validates the v2 candidate
-without publishing aliases. It renders a separate schema-version-2 index for
-`update-index-v2.json` on the `update-channel` branch. The 1.x
-`update-index.json` (schema 1) and its channel pointers are not rewritten by a
-v2 run. `versions.json` is the uploaded rehearsal result, not another remote
-index.
+`--mode full` requires the candidate SHA to equal `--v2-ref` (`origin/v2` on
+first attempt, or ancestor of `origin/v2` when `--allow-v2-ancestor` is passed
+on reruns/recovery) and requires all three versioned content files in that
+commit. It does not require a 1.x `dev`/`main` promotion merge or 1.x
+`package.json` version bump. The Telegram source remains `<tag>-telegram.html`.
 
-Actions artifacts retain the OCI evidence, six-file bundle, asset verification
-report and generated `versions.json` for review. Candidate outputs are rehearsal
-evidence only, not a production receipt. `releases/latest` and the default
-`install-cpamp.sh` remain on 1.x, including latest/download/management.html.
-The standalone `update-index-publish.yml` manual dispatch also defaults
-`dry_run: true`; its reusable `workflow_call` keeps the existing real 1.x
-publication default, used only behind the non-dry main release gate.
+The acyclic v2 Beta job flow is:
+`preflight -> build_release_assets -> inspect_github_release -> build_and_push_docker -> package_release_assets -> publish_github_release -> publish_update_index -> reconcile_v2_beta_aliases -> notify_telegram`,
+with `update_dockerhub_overview` running as a non-blocking leaf job after
+`build_and_push_docker` so Docker Hub overview API permissions cannot strand a
+published release.
+
+`PACKAGE_MODE=v2` builds only `linux/amd64` with deterministic `BUILD_DATE`
+bound to the commit timestamp and stages `share/cpamp/release/public-api-transport-contract.json`
+in the Native archive so `package-cpamp-slot.mjs` builds the signed control-plane
+slot directly from the extracted Native package. Live publication requires
+`CPAMP_SLOT_SIGNING_PRIVATE_KEY` with no ephemeral fallback; dry-run rehearsal
+may generate an ephemeral key only when `--dry-run` is explicitly passed on the
+CLI (inherited `DRY_RUN=true` env alone never authorizes ephemeral keys).
+
+`build-embedded-candidate.sh`, `render-embedded-compose.mjs`, and
+`verify-embedded-candidate.py` receive `--version "${VERSION_TAG}"` (for example
+`2.0.0-beta.1`) so Go `buildinfo.Version`, OCI `org.opencontainers.image.version`
+labels, provenance, and `embedded-release-pairing.json` carry the real release
+version. Live v2 Beta publication requires both GHCR and Docker Hub credentials:
+
+1. `build_and_push_docker` publishes only the six immutable exact-version tags
+   (`ghcr.io/cpamp-hq/cpamp`, `docker.io/seakee/cpamp`, and transitional
+   `docker.io/seakee/cpa-manager-plus` × `{VERSION_TAG, VERSION_TAG-full}`) via
+   `bin/release/publish-v2-oci-tags.sh` (`skopeo --override-os linux --override-arch amd64 copy --preserve-digests`),
+   after preflighting that no existing exact-version tag holds a conflicting
+   digest and snapshotting `docker.io/seakee/cpa-manager-plus:latest` before and
+   after writes. On a rerun where the GitHub Release is already published,
+   `build_and_push_docker` skips rebuilding/pushing and reuses the verified
+   published `embedded-release-pairing.json` and `docker-compose.v2-embedded.yml`.
+2. `package_release_assets` flattens the v2 bundle into `dist/release/` and
+   emits flat-basename `checksums.txt` for all seven published assets:
+   - `cpamp-native-v2_<tag>_linux_amd64.tar.gz`;
+   - `cpamp-slot_<tag>_linux_amd64.tar.gz`;
+   - `management.html`;
+   - `docker-compose.v2-embedded.yml`;
+   - `embedded-release-pairing.json`;
+   - schema-version-2 `release-info.json`;
+   - `checksums.txt` (the other six assets by basename, no self-checksum).
+3. `publish_github_release` publishes the verified draft as a non-Latest
+   GitHub Prerelease (`prerelease: true`, `make_latest: "false"`).
+4. `publish_update_index` calls `update-index-publish.yml` with
+   `allow_v2_beta: true`, verifying primary versioned image references and
+   writing only `release-catalog.json` and `update-index-v2.json` on the
+   `update-channel` branch while leaving 1.x `update-index.json` and
+   `stable-version.txt` untouched.
+5. `reconcile_v2_beta_aliases` reads `update-index-v2.json` from
+   `update-channel`, confirms `channels.beta.version == RELEASE_TAG` (so an
+   older rerun can never move floating aliases backward), copies the verified
+   immutable digests to the six floating `beta` / `beta-full` tags across GHCR,
+   `seakee/cpamp`, and `seakee/cpa-manager-plus`, and verifies
+   `seakee/cpa-manager-plus:latest` remains unchanged.
+
+In dry-run mode, `verify-published-release.mjs --mode assets --dry-run --allow-v2-beta --result-path ...`
+writes the local verification report, `publish-update-index.mjs --dry-run --allow-v2-beta-dry-run`
+rehearses `update-index-v2.json` into `versions.json`, and the workflow verifies
+both evidence files are non-empty before uploading `v2-release-dry-run-<tag>`.
 
 Release jobs share a non-canceling `release-publish` concurrency group, so two
-tags cannot publish concurrently. Assets are uploaded as an Actions artifact
-and reused by the GitHub Release job, which prevents a second build from
-silently producing a different release payload. DockerHub publishing is
-optional when its credentials are absent; GHCR remains the configured image
-registry for normal tag runs.
-
-After building the release artifact and before any Docker registry mutation,
-the workflow reads any existing GitHub Release for the tag. A missing release
-is created normally. An exact body, state, asset-name, size, and SHA-256 match
-is skipped idempotently. During an explicitly approved workflow rerun, a strict
-matching subset may resume by uploading only missing assets while the Release
-remains mutable. Unexpected assets, immutable incomplete Releases, changed
-metadata, changed content, or a partial Release on attempt 1 fail before Docker
-publishing. Same-name asset overwrites remain disabled.
-
+tags cannot publish concurrently. `release-telegram-recovery.yml` supports
+recovering Telegram notifications for both 1.x tags (dispatched from `main`)
+and published v2 Beta tags (dispatched from `v2`).
 Telegram delivery is deliberately non-blocking after the GitHub Release is
 created. The job summary records `sent`, `skipped-config`,
 `skipped-missing-post`, `skipped-invalid-thread`, or `failed-delivery` without

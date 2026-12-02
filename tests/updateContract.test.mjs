@@ -1036,4 +1036,26 @@ describe('v2 beta release contract', () => {
       })
     ).toThrow(/digest does not match/);
   });
+
+  it('rejects --allow-ephemeral-slot-key in generate-release-info CLI when only DRY_RUN=true env is set', () => {
+    const producer = fileURLToPath(new URL('../bin/release/generate-release-info.mjs', import.meta.url));
+    const workdir = mkdtempSync(path.join(tmpdir(), 'cpamp-ephemeral-env-guard-'));
+    try {
+      expect(() =>
+        execFileSync(
+          process.execPath,
+          [
+            producer,
+            v2Tag,
+            path.join(workdir, 'release-info.json'),
+            '--allow-v2-beta',
+            '--allow-ephemeral-slot-key',
+          ],
+          { cwd: workdir, stdio: 'pipe', env: { ...process.env, DRY_RUN: 'true' } }
+        )
+      ).toThrow(/--allow-ephemeral-slot-key requires --dry-run/);
+    } finally {
+      rmSync(workdir, { recursive: true, force: true });
+    }
+  });
 });

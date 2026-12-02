@@ -1268,6 +1268,9 @@ export function verifyEmbeddedReleaseArtifacts({
   if (pairing.schema_version !== 1) {
     fail(`unsupported pairing schema_version: ${String(pairing.schema_version)}`);
   }
+  // Node --verify --version checks pairing version and tag consistency. Full
+  // OCI label, provenance, candidateVersionClaim and Go linker buildinfo
+  // stamping against VERSION_TAG is enforced by verify-embedded-candidate.py.
   const version = validateVersionTag(pairing.version);
   if (expectedVersion !== undefined) {
     const checkedExpected = validateVersionTag(expectedVersion);

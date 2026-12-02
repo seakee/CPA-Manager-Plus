@@ -112,7 +112,7 @@ const buildExpectedV2ReleaseAssets = (assetsDir, tag, { requireOptionalSlot = fa
 };
 
 export const buildExpectedReleaseAssets = (assetsDir, tag, options = {}) => {
-  // Gate M3 at the exported boundary, before the first readFileSync.
+  // Live v2 verification is Beta-only and requires an explicit opt-in.
   assertV2Rehearsal(tag, options);
   const dryRun = assertBooleanOption(options, 'dryRun');
   const allowEphemeralSlotKey = assertBooleanOption(options, 'allowEphemeralSlotKey');
@@ -308,8 +308,8 @@ const verifyUploadedAssetMetadata = (asset) => {
 const verifyReleaseAssets = ({ release, tag, assets, allowMissingAssets }) => {
   const actualAssets = sortedPublishedAssets(release);
   if (isV2Version(tag)) {
-    // A v2 Release has exactly six files: an incomplete or extra set can never
-    // be reported as complete, and the 1.x resume relaxation does not apply.
+    // Live v2 Beta publishes the exact bundle, including its signed slot when
+    // required by the tag. The 1.x mutable-release resume relaxation does not apply.
     if (allowMissingAssets === true) fail('v2 release verification does not allow missing assets');
     assertV2AssetSet(
       assets.map((asset) => asset.name),
@@ -370,7 +370,7 @@ export const verifyPublishedRelease = ({
   allowV2Beta = false,
   dryRun = false,
 }) => {
-  // Gate M3 at the exported boundary: v2 verification is a rehearsal only.
+  // Verify opted-in Beta releases as prereleases, never as v2 Stable or RC.
   assertV2Rehearsal(tag, { allowV2Beta, dryRun });
   allowMissingAssets = assertBooleanOption({ allowMissingAssets }, 'allowMissingAssets');
   verifyReleaseIdentity({ release, tag, prerelease, body, draft: false, allowV2Beta });
@@ -496,13 +496,14 @@ const runCli = () => {
   const tag = requiredOption(options, 'tag');
   const allowV2Beta = booleanOption(options, 'allow-v2-beta');
   const dryRun = booleanOption(options, 'dry-run', process.env.DRY_RUN === 'true');
+  const explicitDryRun = options['dry-run'] === true || options['dry-run'] === 'true';
   const allowEphemeralSlotKey = booleanOption(options, 'allow-ephemeral-slot-key');
-  if (allowEphemeralSlotKey && !dryRun) {
+  if (allowEphemeralSlotKey && !explicitDryRun) {
     fail('--allow-ephemeral-slot-key requires --dry-run');
   }
   if (parseVersion(tag).core[0] === '2') {
     if (!allowV2Beta) {
-      fail('v2 release verification is fail-closed (Gate M3); --allow-v2-beta is required');
+      fail('v2 Beta release verification is fail-closed; --allow-v2-beta is required');
     }
     assertSupportedVersion(tag, { allowV2Beta });
   }
@@ -519,6 +520,9 @@ const runCli = () => {
       allowEphemeralSlotKey,
       ...(slotPublicKeyHex !== undefined ? { slotPublicKeyHex } : {}),
     });
+    if (options['result-path']) {
+      writeFileSync(options['result-path'], `${JSON.stringify(result, null, 2)}\n`);
+    }
     console.log(JSON.stringify(result, null, 2));
     return;
   }

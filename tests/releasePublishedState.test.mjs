@@ -541,6 +541,61 @@ describe('v2 beta published release verification', () => {
     }
   );
 
+  it('writes --result-path in --mode assets and validates flat downloaded release bundles', () => {
+    const flatDir = mkdtempSync(path.join(tmpdir(), 'cpamp-flat-v2-bundle-'));
+    temporaryDirectories.push(flatDir);
+    const sourceDir = makeV2ReleaseFixture();
+    const nativeName = `cpamp-native-v2_${v2Tag}_linux_amd64.tar.gz`;
+    const assetNames = [
+      nativeName,
+      'management.html',
+      'docker-compose.v2-embedded.yml',
+      'embedded-release-pairing.json',
+      'release-info.json',
+    ];
+    const checksumLines = [];
+    for (const name of assetNames) {
+      const src =
+        name === nativeName
+          ? path.join(sourceDir, 'native', name)
+          : path.join(sourceDir, name);
+      const bytes = readFileSync(src);
+      writeFileSync(path.join(flatDir, name), bytes);
+      checksumLines.push(`${createHash('sha256').update(bytes).digest('hex')}  ${name}\n`);
+    }
+    writeFileSync(path.join(flatDir, 'checksums.txt'), checksumLines.join(''));
+    const reportPath = path.join(flatDir, '..', `report-${Date.now()}.json`);
+    try {
+      const stdout = execFileSync(
+        process.execPath,
+        [
+          fileURLToPath(new URL('../bin/release/verify-published-release.mjs', import.meta.url)),
+          '--tag',
+          v2Tag,
+          '--mode',
+          'assets',
+          '--assets-dir',
+          flatDir,
+          '--dry-run',
+          '--allow-v2-beta',
+          '--result-path',
+          reportPath,
+        ],
+        { encoding: 'utf8' }
+      );
+      const parsedStdout = JSON.parse(stdout);
+      const parsedReport = JSON.parse(readFileSync(reportPath, 'utf8'));
+      expect(parsedReport).toEqual(parsedStdout);
+      expect(parsedReport).toMatchObject({ mode: 'assets', complete: true, expectedAssets: 6 });
+      // Every checksum line uses flat published basename (no native/ prefix)
+      for (const line of readFileSync(path.join(flatDir, 'checksums.txt'), 'utf8').trimEnd().split('\n')) {
+        expect(line).not.toContain('native/');
+      }
+    } finally {
+      rmSync(reportPath, { force: true });
+    }
+  });
+
   it('accepts the exact v2 asset set published as a GitHub Prerelease', () => {
     const assets = buildExpectedReleaseAssets(makeV2ReleaseFixture(), v2Tag, {
       dryRun: true,
@@ -757,7 +812,7 @@ describe('v2 beta published release verification', () => {
         env,
         stdio: 'pipe',
       })
-    ).toThrow(/v2 release verification is fail-closed/);
+    ).toThrow(/v2(?: Beta)? release verification is fail-closed/);
 
     for (const forbiddenTag of ['v2.0.0', 'v2.0.0-rc.1']) {
       expect(() =>
@@ -777,6 +832,15 @@ describe('v2 beta published release verification', () => {
       )
     ).toThrow(/--allow-ephemeral-slot-key requires --dry-run/);
 
+
+    // Inherited DRY_RUN=true in env must never authorize --allow-ephemeral-slot-key without explicit CLI --dry-run.
+    expect(() =>
+      execFileSync(
+        process.execPath,
+        [...baseArgs, '--allow-v2-beta', 'true', '--allow-ephemeral-slot-key'],
+        { env: { ...env, DRY_RUN: 'true' }, stdio: 'pipe' }
+      )
+    ).toThrow(/--allow-ephemeral-slot-key requires --dry-run/);
     const liveMetadataStdout = execFileSync(
       process.execPath,
       [...baseArgs, '--allow-v2-beta', 'true'],

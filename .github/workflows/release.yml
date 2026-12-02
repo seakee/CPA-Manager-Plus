@@ -131,6 +131,7 @@ jobs:
           RELEASE_SHA: ${{ github.sha }}
           DRY_RUN: ${{ steps.context.outputs.dry_run }}
           RELEASE_MAJOR: ${{ steps.context.outputs.release_major }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
         run: |
           set -euo pipefail
           validation_args=(
@@ -144,6 +145,9 @@ jobs:
           fi
           if [ "${RELEASE_MAJOR}" = "2" ]; then
             validation_args+=(--allow-v2-beta --v2-ref origin/v2)
+            if [ "${DRY_RUN}" != "true" ] && [ "${RUN_ATTEMPT}" -gt 1 ]; then
+              validation_args+=(--allow-v2-ancestor)
+            fi
           fi
           npm run --silent release:validate -- "${validation_args[@]}"
   build_release_assets:
@@ -197,7 +201,13 @@ jobs:
           VERSION: ${{ needs.preflight.outputs.release_tag }}
           DRY_RUN: ${{ needs.preflight.outputs.dry_run }}
       - name: Build native release packages
-        run: bin/release/package-native.sh
+        run: |
+          set -euo pipefail
+          if [ "${RELEASE_MAJOR}" = "2" ]; then
+            BUILD_DATE="$(date -u -d "@$(git show -s --format=%ct HEAD)" +%Y-%m-%dT%H:%M:%SZ)"
+            export BUILD_DATE
+          fi
+          bin/release/package-native.sh
         env:
           VERSION: ${{ needs.preflight.outputs.release_tag }}
           PACKAGE_MODE: ${{ needs.preflight.outputs.release_major == '2' && 'v2' || 'v1' }}
@@ -270,6 +280,7 @@ jobs:
           name: release-assets-${{ needs.preflight.outputs.release_tag }}
           path: dist/release
           if-no-files-found: error
+          overwrite: ${{ needs.preflight.outputs.release_major == '2' }}
           retention-days: 7
 
   inspect_github_release:
@@ -403,21 +414,21 @@ jobs:
               fi
               if [ "${RELEASE_MAJOR}" = "2" ]; then
                 node --input-type=module - "${release_json}" "${RELEASE_TAG}" dist/release/release-notes.md <<'NODE'
-                import { readFileSync } from 'node:fs';
-                const release = JSON.parse(readFileSync(process.argv[2], 'utf8'));
-                const tag = process.argv[3];
-                const expectedBody = readFileSync(process.argv[4], 'utf8').replace(/\r\n/g, '\n').trimEnd();
-                const actualBody = String(release.body ?? '').replace(/\r\n/g, '\n').trimEnd();
-                if (release.tag_name !== tag) {
-                  throw new Error(`Existing GitHub Release tag mismatch: expected ${tag}, received ${release.tag_name}`);
-                }
-                if (release.prerelease !== true || release.make_latest === true || release.make_latest === 'true') {
-                  throw new Error(`Existing v2 Beta GitHub Release ${tag} must be a non-Latest Prerelease`);
-                }
-                if (actualBody !== expectedBody) {
-                  throw new Error(`Existing GitHub Release ${tag} body differs from checked release notes`);
-                }
-                NODE
+          import { readFileSync } from 'node:fs';
+          const release = JSON.parse(readFileSync(process.argv[2], 'utf8'));
+          const tag = process.argv[3];
+          const expectedBody = readFileSync(process.argv[4], 'utf8').replace(/\r\n/g, '\n').trimEnd();
+          const actualBody = String(release.body ?? '').replace(/\r\n/g, '\n').trimEnd();
+          if (release.tag_name !== tag) {
+            throw new Error(`Existing GitHub Release tag mismatch: expected ${tag}, received ${release.tag_name}`);
+          }
+          if (release.prerelease !== true || release.make_latest === true || release.make_latest === 'true') {
+            throw new Error(`Existing v2 Beta GitHub Release ${tag} must be a non-Latest Prerelease`);
+          }
+          if (actualBody !== expectedBody) {
+            throw new Error(`Existing GitHub Release ${tag} body differs from checked release notes`);
+          }
+          NODE
                 if [ "${is_draft}" = "true" ]; then
                   echo "state=draft" >> "${GITHUB_OUTPUT}"
                   echo "finalize=true" >> "${GITHUB_OUTPUT}"
@@ -426,6 +437,7 @@ jobs:
                   echo "Existing matching v2 Beta draft Release found; asset upload will resume in package_release_assets." >> "${GITHUB_STEP_SUMMARY}"
                 elif [ "${RUN_ATTEMPT}" -gt 1 ]; then
                   node bin/release/verify-published-release.mjs \
+                    --dry-run false \
                     --tag "${RELEASE_TAG}" \
                     --body-path dist/release/release-notes.md \
                     --release-json "${release_json}" \
@@ -452,6 +464,7 @@ jobs:
                 fi
                 verification_json="${RUNNER_TEMP}/release-verification.json"
                 node bin/release/verify-published-release.mjs \
+                  --dry-run false \
                   --tag "${RELEASE_TAG}" \
                   --assets-dir dist/release \
                   --body-path dist/release/release-notes.md \
@@ -600,6 +613,7 @@ jobs:
             exit 1
           fi
           node bin/release/verify-published-release.mjs \
+            --dry-run false \
             --tag "${RELEASE_TAG}" \
             --assets-dir dist/release \
             --body-path dist/release/release-notes.md \
@@ -631,6 +645,7 @@ jobs:
             exit 1
           fi
           node bin/release/verify-published-release.mjs \
+            --dry-run false \
             --tag "${RELEASE_TAG}" \
             --assets-dir dist/release \
             --body-path dist/release/release-notes.md \
@@ -648,11 +663,15 @@ jobs:
     permissions:
       contents: read
       packages: write
+    outputs:
+      dockerhub_enabled: ${{ steps.docker_targets.outputs.dockerhub_enabled }}
+      dockerhub_image: ${{ steps.docker_targets.outputs.dockerhub_image }}
     env:
       RELEASE_TAG: ${{ needs.preflight.outputs.release_tag }}
       VERSION_TAG: ${{ needs.preflight.outputs.version_tag }}
       DRY_RUN: ${{ needs.preflight.outputs.dry_run }}
       RELEASE_MAJOR: ${{ needs.preflight.outputs.release_major }}
+      REGISTRY_OPERATION: ${{ needs.inspect_github_release.outputs.state == 'artifact' && 'reuse' || 'publish' }}
     steps:
       - name: Checkout release source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -660,9 +679,11 @@ jobs:
           ref: ${{ github.sha }}
 
       - name: Set up QEMU
+        if: env.RELEASE_MAJOR == '1'
         uses: docker/setup-qemu-action@96fe6ef7f33517b61c61be40b68a1882f3264fb8 # v4.2.0
 
       - name: Set up Docker Buildx
+        if: env.RELEASE_MAJOR == '1' || env.DRY_RUN == 'true' || needs.inspect_github_release.outputs.state != 'artifact'
         uses: docker/setup-buildx-action@37fe631027851001ddb9b187196cc803df7f5f0e # v4.3.0
 
       - name: Prepare Docker publish targets
@@ -702,7 +723,7 @@ jobs:
           } >> "${GITHUB_OUTPUT}"
 
       - name: Login to GitHub Container Registry
-        if: env.DRY_RUN != 'true'
+        if: env.RELEASE_MAJOR == '1' && env.DRY_RUN != 'true'
         uses: docker/login-action@dbcb813823bdd20940b903addbd779551569679f # v4.6.0
         with:
           registry: ghcr.io
@@ -710,7 +731,7 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Login to Docker Hub
-        if: env.DRY_RUN != 'true' && steps.docker_targets.outputs.dockerhub_enabled == 'true'
+        if: env.RELEASE_MAJOR == '1' && env.DRY_RUN != 'true' && steps.docker_targets.outputs.dockerhub_enabled == 'true'
         uses: docker/login-action@dbcb813823bdd20940b903addbd779551569679f # v4.6.0
         with:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
@@ -755,13 +776,13 @@ jobs:
           node-version: '24.22.1'
 
       - name: Setup candidate Go
-        if: env.RELEASE_MAJOR == '2'
+        if: env.RELEASE_MAJOR == '2' && (env.DRY_RUN == 'true' || needs.inspect_github_release.outputs.state != 'artifact')
         uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
           go-version-file: apps/manager-server/go.mod
 
       - name: Build and verify Embedded OCI candidate without publication
-        if: env.RELEASE_MAJOR == '2'
+        if: env.RELEASE_MAJOR == '2' && (env.DRY_RUN == 'true' || needs.inspect_github_release.outputs.state != 'artifact')
         env:
           CPAMP_CANDIDATE_LOAD: '0'
         run: |
@@ -782,7 +803,7 @@ jobs:
             --verify-compose "${candidate_dir}/docker-compose.v2-embedded.yml" \
             --verify-pairing "${candidate_dir}/embedded-release-pairing.json"
 
-      - name: Push and verify v2 Embedded OCI images (dual-track)
+      - name: Publish or reuse immutable v2 Beta image tags
         if: env.RELEASE_MAJOR == '2' && env.DRY_RUN != 'true'
         shell: bash
         env:
@@ -790,148 +811,10 @@ jobs:
           GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
           DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
-        run: |
-          set -euo pipefail
-          candidate_dir="${RUNNER_TEMP}/v2-embedded-candidate"
-          pairing_file="${candidate_dir}/embedded-release-pairing.json"
-          slim_tar="${candidate_dir}/slim.oci.tar"
-          full_tar="${candidate_dir}/full.oci.tar"
-          test -s "${pairing_file}"
-          test -s "${slim_tar}"
-          test -s "${full_tar}"
-
-          if [ -z "${VERSION_TAG}" ] || [[ "${VERSION_TAG}" == "latest" ]] || [[ "${VERSION_TAG}" != *-beta.* ]]; then
-            echo "STOP: invalid VERSION_TAG for v2 Beta push: ${VERSION_TAG}" >&2
-            exit 1
-          fi
-
-          legacy_latest_ref="docker.io/seakee/cpa-manager-plus:latest"
-          pre_latest_digest="$(docker buildx imagetools inspect "${legacy_latest_ref}" --format '{{json .}}' | jq -er '.manifest.digest')"
-          if ! [[ "${pre_latest_digest}" =~ ^sha256:[0-9a-f]{64}$ ]]; then
-            echo "STOP: failed to snapshot valid pre-push digest for ${legacy_latest_ref}: ${pre_latest_digest}" >&2
-            exit 1
-          fi
-          echo "Pre-push ${legacy_latest_ref} digest: ${pre_latest_digest}"
-
-          if ! command -v skopeo >/dev/null 2>&1; then
-            sudo apt-get update
-            sudo apt-get install -y --no-install-recommends skopeo
-          fi
-          skopeo --version
-
-          authfile="${RUNNER_TEMP}/v2-skopeo-auth.json"
-          trap 'rm -f "${authfile}"' EXIT
-          python3 - "${authfile}" <<'PY'
-          import base64, json, os, sys
-          path = sys.argv[1]
-          ghcr_user = os.environ.get("GHCR_USERNAME", "")
-          ghcr_tok = os.environ.get("GHCR_TOKEN", "")
-          dh_user = os.environ.get("DOCKERHUB_USERNAME", "")
-          dh_tok = os.environ.get("DOCKERHUB_TOKEN", "")
-          if not ghcr_user or not ghcr_tok or not dh_user or not dh_tok:
-              raise SystemExit("STOP: missing GHCR or DockerHub credentials for dual-track push")
-          ghcr_auth = base64.b64encode(f"{ghcr_user}:{ghcr_tok}".encode("utf-8")).decode("ascii")
-          dh_auth = base64.b64encode(f"{dh_user}:{dh_tok}".encode("utf-8")).decode("ascii")
-          payload = {
-              "auths": {
-                  "ghcr.io": {"auth": ghcr_auth},
-                  "docker.io": {"auth": dh_auth},
-                  "index.docker.io": {"auth": dh_auth},
-                  "registry-1.docker.io": {"auth": dh_auth},
-              }
-          }
-          fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-          with os.fdopen(fd, "w", encoding="utf-8") as handle:
-              json.dump(payload, handle)
-          PY
-
-          slim_digest="$(jq -er '.images.slim.manifest_digest' "${pairing_file}")"
-          full_digest="$(jq -er '.images.full.manifest_digest' "${pairing_file}")"
-          if ! [[ "${slim_digest}" =~ ^sha256:[0-9a-f]{64}$ ]] || ! [[ "${full_digest}" =~ ^sha256:[0-9a-f]{64}$ ]] || [ "${slim_digest}" = "${full_digest}" ]; then
-            echo "STOP: invalid or non-distinct manifest digests in ${pairing_file}" >&2
-            exit 1
-          fi
-
-          slim_targets=(
-            "ghcr.io/cpamp-hq/cpamp:${VERSION_TAG}"
-            "ghcr.io/cpamp-hq/cpamp:beta"
-            "docker.io/seakee/cpamp:${VERSION_TAG}"
-            "docker.io/seakee/cpamp:beta"
-            "docker.io/seakee/cpa-manager-plus:${VERSION_TAG}"
-            "docker.io/seakee/cpa-manager-plus:beta"
-          )
-          full_targets=(
-            "ghcr.io/cpamp-hq/cpamp:${VERSION_TAG}-full"
-            "ghcr.io/cpamp-hq/cpamp:beta-full"
-            "docker.io/seakee/cpamp:${VERSION_TAG}-full"
-            "docker.io/seakee/cpamp:beta-full"
-            "docker.io/seakee/cpa-manager-plus:${VERSION_TAG}-full"
-            "docker.io/seakee/cpa-manager-plus:beta-full"
-          )
-
-          for dest in "${slim_targets[@]}" "${full_targets[@]}"; do
-            tag_part="${dest##*:}"
-            if [[ "${tag_part}" == "latest" || "${tag_part}" == "1" || "${tag_part}" == 1.* || "${tag_part}" == "preview" ]]; then
-              echo "STOP: forbidden 1.x or latest tag in v2 Beta push list: ${dest}" >&2
-              exit 1
-            fi
-          done
-
-          for dest in "${slim_targets[@]}"; do
-            echo "Pushing verified slim OCI archive (${slim_digest}) -> ${dest}"
-            skopeo copy \
-              --authfile "${authfile}" \
-              --override-os linux \
-              --override-arch amd64 \
-              --preserve-digests \
-              "oci-archive:${slim_tar}" \
-              "docker://${dest}"
-          done
-
-          for dest in "${full_targets[@]}"; do
-            echo "Pushing verified full OCI archive (${full_digest}) -> ${dest}"
-            skopeo copy \
-              --authfile "${authfile}" \
-              --override-os linux \
-              --override-arch amd64 \
-              --preserve-digests \
-              "oci-archive:${full_tar}" \
-              "docker://${dest}"
-          done
-
-          verified_count=0
-          for dest in "${slim_targets[@]}"; do
-            actual_digest="$(docker buildx imagetools inspect "${dest}" --format '{{json .}}' | jq -er '.manifest.digest')"
-            if [ "${actual_digest}" != "${slim_digest}" ]; then
-              echo "STOP: slim digest mismatch for ${dest}: expected ${slim_digest}, got ${actual_digest}" >&2
-              exit 1
-            fi
-            verified_count=$((verified_count + 1))
-          done
-
-          for dest in "${full_targets[@]}"; do
-            actual_digest="$(docker buildx imagetools inspect "${dest}" --format '{{json .}}' | jq -er '.manifest.digest')"
-            if [ "${actual_digest}" != "${full_digest}" ]; then
-              echo "STOP: full digest mismatch for ${dest}: expected ${full_digest}, got ${actual_digest}" >&2
-              exit 1
-            fi
-            verified_count=$((verified_count + 1))
-          done
-
-          if [ "${verified_count}" -ne 12 ]; then
-            echo "STOP: expected 12 verified dual-track tags, verified ${verified_count}" >&2
-            exit 1
-          fi
-
-          post_latest_digest="$(docker buildx imagetools inspect "${legacy_latest_ref}" --format '{{json .}}' | jq -er '.manifest.digest')"
-          if [ "${post_latest_digest}" != "${pre_latest_digest}" ]; then
-            echo "STOP: ${legacy_latest_ref} digest changed during v2 Beta push (${pre_latest_digest} -> ${post_latest_digest})" >&2
-            exit 1
-          fi
-          echo "Verified all 12 v2 Beta dual-track image tags and confirmed ${legacy_latest_ref} stayed at ${post_latest_digest}."
+        run: bash bin/release/publish-v2-oci-tags.sh
 
       - name: Upload Embedded candidate evidence
-        if: env.RELEASE_MAJOR == '2'
+        if: env.RELEASE_MAJOR == '2' && (env.DRY_RUN == 'true' || needs.inspect_github_release.outputs.state != 'artifact')
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: embedded-candidate-${{ needs.preflight.outputs.release_tag }}
@@ -940,15 +823,41 @@ jobs:
             ${{ runner.temp }}/v2-embedded-candidate/docker-compose.v2-embedded.yml
             ${{ runner.temp }}/v2-embedded-candidate/embedded-release-pairing.json
           if-no-files-found: error
+          overwrite: true
           retention-days: 7
 
+      - name: Upload reused Embedded release pairing
+        if: env.RELEASE_MAJOR == '2' && env.DRY_RUN != 'true' && needs.inspect_github_release.outputs.state == 'artifact'
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: embedded-candidate-${{ needs.preflight.outputs.release_tag }}
+          path: |
+            ${{ runner.temp }}/v2-embedded-candidate/docker-compose.v2-embedded.yml
+            ${{ runner.temp }}/v2-embedded-candidate/embedded-release-pairing.json
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 7
+
+  update_dockerhub_overview:
+    name: Update DockerHub overview
+    needs: [preflight, build_and_push_docker]
+    if: needs.preflight.outputs.dry_run != 'true' && needs.build_and_push_docker.outputs.dockerhub_enabled == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout release source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+
       - name: Update DockerHub overview
-        if: env.DRY_RUN != 'true' && steps.docker_targets.outputs.dockerhub_enabled == 'true'
+        continue-on-error: true
         uses: peter-evans/dockerhub-description@1b9a80c056b620d92cedb9d9b5a223409c68ddfa # v5.0.0
         with:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
-          repository: ${{ steps.docker_targets.outputs.dockerhub_image }}
+          repository: ${{ needs.build_and_push_docker.outputs.dockerhub_image }}
           short-description: CPAMP with Dockerized Manager Server
           readme-filepath: ./README.md
 
@@ -1009,7 +918,7 @@ jobs:
           cp "${RUNNER_TEMP}/v2-embedded-candidate/embedded-release-pairing.json" dist/release/
           slot_args=()
           ephemeral_slot_args=()
-          mode_flags=(--allow-v2-beta)
+          mode_flags=(--dry-run false --allow-v2-beta)
           if [ "${DRY_RUN}" = "true" ]; then
             mode_flags=(--dry-run --allow-v2-beta)
             if [ "${EPHEMERAL_SLOT_KEY:-false}" = "true" ]; then
@@ -1025,14 +934,16 @@ jobs:
           node bin/release/generate-release-info.mjs "${RELEASE_TAG}" dist/release/release-info.json \
             "${mode_flags[@]}" --pairing dist/release/embedded-release-pairing.json \
             ${ephemeral_slot_args[@]+"${ephemeral_slot_args[@]}"} ${slot_args[@]+"${slot_args[@]}"}
+          mv "dist/release/native/cpamp-native-v2_${RELEASE_TAG}_linux_amd64.tar.gz" dist/release/
+          rmdir dist/release/native
           (
             cd dist/release
             extra_slots=()
             for f in cpamp-slot_*.tar.gz; do
               [ -e "$f" ] && extra_slots+=("$f")
             done
-            sha256sum native/*.tar.gz ${extra_slots[@]+"${extra_slots[@]}"} management.html docker-compose.v2-embedded.yml \
-              embedded-release-pairing.json release-info.json > checksums.txt
+            sha256sum "cpamp-native-v2_${RELEASE_TAG}_linux_amd64.tar.gz" ${extra_slots[@]+"${extra_slots[@]}"} management.html \
+              docker-compose.v2-embedded.yml embedded-release-pairing.json release-info.json > checksums.txt
           )
           node bin/release/verify-published-release.mjs --tag "${RELEASE_TAG}" \
             --mode assets --assets-dir dist/release "${mode_flags[@]}" \
@@ -1057,6 +968,8 @@ jobs:
             ${ephemeral_slot_args[@]+"${ephemeral_slot_args[@]}"} \
             --candidate dist/release/release-info.json --candidate-assets-dir dist/release \
             > "${RUNNER_TEMP}/versions.json"
+          test -s "${RUNNER_TEMP}/v2-asset-verification.json"
+          test -s "${RUNNER_TEMP}/versions.json"
 
       - name: Upload v2 dry-run bundle and channel evidence
         if: env.DRY_RUN == 'true'
@@ -1161,37 +1074,37 @@ jobs:
               is_draft="$(jq -r '.draft' "${release_json}")"
               if [ "${is_draft}" = "true" ]; then
                 missing_upload_files="$(node --input-type=module - "${RELEASE_TAG}" "${release_json}" dist/release/release-notes.md <<'NODE'
-                import { readFileSync } from 'node:fs';
-                import { buildExpectedReleaseAssets } from './bin/release/verify-published-release.mjs';
-                const tag = process.argv[2];
-                const release = JSON.parse(readFileSync(process.argv[3], 'utf8'));
-                const expectedBody = readFileSync(process.argv[4], 'utf8').replace(/\r\n/g, '\n').trimEnd();
-                const actualBody = String(release.body ?? '').replace(/\r\n/g, '\n').trimEnd();
-                if (release.tag_name !== tag || release.draft !== true || release.prerelease !== true || release.make_latest === true || release.make_latest === 'true') {
-                  throw new Error(`Existing v2 Beta draft Release ${tag} metadata mismatch`);
-                }
-                if (actualBody !== expectedBody) {
-                  throw new Error(`Existing v2 Beta draft Release ${tag} body differs from checked release notes`);
-                }
-                const expected = buildExpectedReleaseAssets('dist/release', tag, { allowV2Beta: true });
-                const byName = new Map(expected.map((asset) => [asset.name, asset]));
-                const uploadedNames = new Set();
-                for (const actual of release.assets ?? []) {
-                  const target = byName.get(actual.name);
-                  if (!target) {
-                    throw new Error(`Existing v2 Beta draft contains unexpected asset: ${actual.name}`);
-                  }
-                  if (actual.state !== 'uploaded' || actual.size !== target.size || actual.digest !== target.digest) {
-                    throw new Error(`Existing v2 Beta draft asset ${actual.name} mismatches verified local asset`);
-                  }
-                  if (uploadedNames.has(actual.name)) {
-                    throw new Error(`Duplicate asset ${actual.name} on v2 Beta draft`);
-                  }
-                  uploadedNames.add(actual.name);
-                }
-                const missing = expected.filter((asset) => !uploadedNames.has(asset.name));
-                process.stdout.write(missing.map((asset) => asset.filePath).join('\n'));
-                NODE
+          import { readFileSync } from 'node:fs';
+          import { buildExpectedReleaseAssets } from './bin/release/verify-published-release.mjs';
+          const tag = process.argv[2];
+          const release = JSON.parse(readFileSync(process.argv[3], 'utf8'));
+          const expectedBody = readFileSync(process.argv[4], 'utf8').replace(/\r\n/g, '\n').trimEnd();
+          const actualBody = String(release.body ?? '').replace(/\r\n/g, '\n').trimEnd();
+          if (release.tag_name !== tag || release.draft !== true || release.prerelease !== true || release.make_latest === true || release.make_latest === 'true') {
+            throw new Error(`Existing v2 Beta draft Release ${tag} metadata mismatch`);
+          }
+          if (actualBody !== expectedBody) {
+            throw new Error(`Existing v2 Beta draft Release ${tag} body differs from checked release notes`);
+          }
+          const expected = buildExpectedReleaseAssets('dist/release', tag, { allowV2Beta: true });
+          const byName = new Map(expected.map((asset) => [asset.name, asset]));
+          const uploadedNames = new Set();
+          for (const actual of release.assets ?? []) {
+            const target = byName.get(actual.name);
+            if (!target) {
+              throw new Error(`Existing v2 Beta draft contains unexpected asset: ${actual.name}`);
+            }
+            if (actual.state !== 'uploaded' || actual.size !== target.size || actual.digest !== target.digest) {
+              throw new Error(`Existing v2 Beta draft asset ${actual.name} mismatches verified local asset`);
+            }
+            if (uploadedNames.has(actual.name)) {
+              throw new Error(`Duplicate asset ${actual.name} on v2 Beta draft`);
+            }
+            uploadedNames.add(actual.name);
+          }
+          const missing = expected.filter((asset) => !uploadedNames.has(asset.name));
+          process.stdout.write(missing.map((asset) => asset.filePath).join('\n'));
+          NODE
                 )"
                 echo "publish=true" >> "${GITHUB_OUTPUT}"
                 echo "finalize=true" >> "${GITHUB_OUTPUT}"
@@ -1203,6 +1116,7 @@ jobs:
                 fi
               elif [ "${is_draft}" = "false" ] && [ "${RUN_ATTEMPT}" -gt 1 ]; then
                 node bin/release/verify-published-release.mjs \
+                  --dry-run false \
                   --tag "${RELEASE_TAG}" \
                   --assets-dir dist/release \
                   --body-path dist/release/release-notes.md \
@@ -1298,6 +1212,7 @@ jobs:
             exit 1
           fi
           node bin/release/verify-published-release.mjs \
+            --dry-run false \
             --tag "${RELEASE_TAG}" \
             --assets-dir dist/release \
             --body-path dist/release/release-notes.md \
@@ -1314,6 +1229,7 @@ jobs:
           name: v2-release-bundle-${{ needs.preflight.outputs.release_tag }}
           path: dist/release
           if-no-files-found: error
+          overwrite: true
           retention-days: 7
 
   publish_github_release:
@@ -1380,12 +1296,15 @@ jobs:
           set -euo pipefail
           test -s dist/release/management.html
           test -s dist/release/release-notes.md
-          test -n "$(find dist/release/native -type f -maxdepth 1 -print -quit)"
           if [ "${RELEASE_MAJOR}" = "2" ]; then
+            test -s "dist/release/cpamp-native-v2_${RELEASE_TAG}_linux_amd64.tar.gz"
             test -s dist/release/docker-compose.v2-embedded.yml
             test -s dist/release/embedded-release-pairing.json
             test -s dist/release/release-info.json
             test -s dist/release/checksums.txt
+            (cd dist/release && sha256sum --strict -c checksums.txt)
+          else
+            test -n "$(find dist/release/native -type f -maxdepth 1 -print -quit)"
           fi
 
       - name: Reuse matching GitHub Release
@@ -1421,6 +1340,7 @@ jobs:
           fi
 
           node bin/release/verify-published-release.mjs \
+            --dry-run false \
             --tag "${RELEASE_TAG}" \
             --assets-dir dist/release \
             --body-path dist/release/release-notes.md \
@@ -1455,6 +1375,7 @@ jobs:
           fi
 
           node bin/release/verify-published-release.mjs \
+            --dry-run false \
             --tag "${RELEASE_TAG}" \
             --assets-dir dist/release \
             --body-path dist/release/release-notes.md \
@@ -1494,6 +1415,7 @@ jobs:
             exit 1
           fi
           node bin/release/verify-published-release.mjs \
+            --dry-run false \
             --tag "${RELEASE_TAG}" \
             --assets-dir dist/release \
             --body-path dist/release/release-notes.md \
@@ -1513,13 +1435,38 @@ jobs:
     with:
       allow_v2_beta: ${{ needs.preflight.outputs.release_major == '2' }}
     secrets: inherit
+
+  reconcile_v2_beta_aliases:
+    name: Reconcile v2 Beta image aliases
+    needs: [preflight, publish_github_release, publish_update_index]
+    if: needs.preflight.outputs.release_major == '2' && needs.preflight.outputs.dry_run != 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    env:
+      RELEASE_TAG: ${{ needs.preflight.outputs.release_tag }}
+      VERSION_TAG: ${{ needs.preflight.outputs.version_tag }}
+      REGISTRY_OPERATION: aliases
+    steps:
+      - name: Checkout release source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+
+      - name: Reconcile published Beta aliases by digest
+        shell: bash
+        env:
+          GHCR_USERNAME: ${{ github.actor }}
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+        run: bash bin/release/publish-v2-oci-tags.sh
+
   notify_telegram:
     name: Notify Telegram
-    needs:
-      - preflight
-      - publish_github_release
-      - publish_update_index
-    if: needs.preflight.outputs.dry_run != 'true' && github.run_attempt == 1
+    needs: [preflight, publish_github_release, publish_update_index, reconcile_v2_beta_aliases]
+    if: ${{ always() && needs.preflight.result == 'success' && needs.preflight.outputs.dry_run != 'true' && github.run_attempt == 1 && needs.publish_github_release.result == 'success' && needs.publish_update_index.result == 'success' && (needs.preflight.outputs.release_major == '1' || needs.reconcile_v2_beta_aliases.result == 'success') }}
     runs-on: ubuntu-latest
     permissions:
       contents: read

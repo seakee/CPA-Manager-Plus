@@ -603,6 +603,65 @@ describe('v2 beta release content continuity', () => {
       })
     ).toThrow();
   });
+
+  it('supports --allow-v2-ancestor only for tagged v2 Beta reruns/recovery while rejecting non-ancestors', () => {
+    const tagSha = 'a'.repeat(40);
+    const newerV2Sha = 'c'.repeat(40);
+    const unrelatedSha = 'd'.repeat(40);
+    const makeGit = (isAncestor) => (args) => {
+      if (args[0] === 'rev-parse' && args[2] === `${v2Tag}^{commit}`) return tagSha;
+      if (args[0] === 'rev-parse' && args[2] === `refs/tags/${v2Tag}^{commit}`) return tagSha;
+      if (args[0] === 'rev-parse' && args[2] === 'origin/v2^{commit}') return newerV2Sha;
+      if (args[0] === 'merge-base' && args[1] === '--is-ancestor') {
+        if (isAncestor) return '';
+        throw new Error('not an ancestor');
+      }
+      if (args[0] === 'show') {
+        const relPath = args[1].split(':')[1];
+        return readFileSync(new URL(`../${relPath}`, import.meta.url), 'utf8');
+      }
+      throw new Error(`Unexpected git call: ${args.join(' ')}`);
+    };
+
+    // First attempt (default allowV2Ancestor=false) rejects moved origin/v2 HEAD.
+    expect(() =>
+      validateReleaseTopology({
+        tag: v2Tag,
+        sha: tagSha,
+        v2Ref: 'origin/v2',
+        dryRun: false,
+        allowV2Beta: true,
+        git: makeGit(true),
+      })
+    ).toThrow(/is not the current origin\/v2/);
+
+    // Rerun/recovery with allowV2Ancestor=true accepts an ancestor commit matching the tag.
+    expect(
+      validateReleaseTopology({
+        tag: v2Tag,
+        sha: tagSha,
+        v2Ref: 'origin/v2',
+        allowV2Ancestor: true,
+        dryRun: false,
+        allowV2Beta: true,
+        git: makeGit(true),
+      })
+    ).toMatchObject({ candidateSha: tagSha, sourceRef: 'origin/v2', sourceSha: newerV2Sha });
+
+    // Non-ancestor commit still fails closed even with allowV2Ancestor=true.
+    expect(() =>
+      validateReleaseTopology({
+        tag: v2Tag,
+        sha: unrelatedSha,
+        v2Ref: 'origin/v2',
+        allowV2Ancestor: true,
+        dryRun: false,
+        allowV2Beta: true,
+        requireTagRef: false,
+        git: makeGit(false),
+      })
+    ).toThrow(/is an ancestor of origin\/v2/);
+  });
 });
 
 describe('v2 slot archive verification in verify-published-release', () => {
