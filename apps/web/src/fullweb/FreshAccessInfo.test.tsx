@@ -688,5 +688,30 @@ describe('FreshAccessInfo', () => {
     );
   });
 
+  it.each(['zh-CN', 'zh-TW', 'en', 'ru'] as const)(
+    'renders Linux Native access recovery command alongside Docker recovery in %s',
+    async (locale) => {
+      setFullWebLanguage(locale);
+      const fetchMock = vi.fn<typeof fetch>();
+      await mount(
+        fetchMock,
+        { kind: 'admin', value: 'secret-admin-key' },
+        {
+          info: managedInfo,
+          completionRecovery: true,
+        }
+      );
 
+      const rendered = JSON.stringify(renderer.toJSON());
+      expect(rendered).toContain('docker exec -u 10002:10002 <container> cpamp access show');
+      const nativeHelp = byID('access-info-recover-native-help');
+      const nativeText = nativeHelp.children
+        .map((c) => (typeof c === 'string' ? c : c.children.join('')))
+        .join('');
+      expect(nativeText).toContain(accessInfoText('recoverNativeHelp', locale));
+      expect(nativeText).toContain(
+        'sudo env USAGE_DATA_DIR=/opt/cpamp/data /opt/cpamp/bin/cpamp access show'
+      );
+    }
+  );
 });

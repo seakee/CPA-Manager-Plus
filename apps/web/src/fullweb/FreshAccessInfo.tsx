@@ -815,6 +815,8 @@ export function AccessInfoSummary({
       ? effective.externalBaseUrl
       : '';
   const recoveryCommand = 'docker exec -u 10002:10002 <container> cpamp access show';
+  const nativeRecoveryCommand =
+    'sudo env USAGE_DATA_DIR=/opt/cpamp/data /opt/cpamp/bin/cpamp access show';
   const recoveryText = completionRecovery && effective.ready && managementUrl
     ? [
         `${a('consoleUrlLabel', language)}: ${managementUrl}`,
@@ -1139,6 +1141,9 @@ export function AccessInfoSummary({
           )}
           <p className="journey-help">
             {a('recoverDockerHelp', language)} <code className="info-val">{recoveryCommand}</code>
+          </p>
+          <p className="journey-help" data-testid={`${testIdPrefix}-recover-native-help`}>
+            {a('recoverNativeHelp', language)} <code className="info-val">{nativeRecoveryCommand}</code>
           </p>
         </div>
       )}
