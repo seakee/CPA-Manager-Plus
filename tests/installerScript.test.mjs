@@ -6087,4 +6087,107 @@ exit 22
       rmSync(externalDir, { recursive: true, force: true });
     }
   });
+
+  it('validate_target_data_dir_ready avoids GNU find -quit on empty, dotfile, and unreadable dirs', () => {
+    const upgradeScriptPath = path.join(repoRoot, 'bin/upgrade-cpamp-v2.sh');
+    const candidateScriptPath = path.join(repoRoot, 'bin/release/build-embedded-candidate.sh');
+    const upgradeScriptSource = readFileSync(upgradeScriptPath, 'utf8');
+    const candidateScriptSource = readFileSync(candidateScriptPath, 'utf8');
+    expect(upgradeScriptSource).not.toContain('-quit');
+    expect(candidateScriptSource).not.toContain('-quit');
+
+    const upgradeSyntax = spawnSync('bash', ['-n', upgradeScriptPath], {
+      cwd: repoRoot,
+      encoding: 'utf8',
+    });
+    expect(upgradeSyntax.status, upgradeSyntax.stderr).toBe(0);
+
+    const fnMatch = upgradeScriptSource.match(/^validate_target_data_dir_ready\(\) \{\n[\s\S]*?\n\}/m);
+    expect(fnMatch, 'validate_target_data_dir_ready definition not found').not.toBeNull();
+
+    const workRoot = mkdtempSync(path.join(os.tmpdir(), 'cpamp-upgrade-find-shim-'));
+    const fakeBin = path.join(workRoot, 'bin');
+    const emptyDir = path.join(workRoot, 'empty-dir');
+    const hiddenDir = path.join(workRoot, 'hidden-dir');
+    const manyEntriesDir = path.join(workRoot, 'many-entries-dir');
+    const unreadableDir = path.join(workRoot, 'unreadable-dir');
+    mkdirSync(fakeBin, { mode: 0o755 });
+    mkdirSync(emptyDir, { mode: 0o755 });
+    mkdirSync(hiddenDir, { mode: 0o755 });
+    mkdirSync(manyEntriesDir, { mode: 0o755 });
+    mkdirSync(unreadableDir, { mode: 0o755 });
+    writeFileSync(path.join(hiddenDir, '.hidden'), 'dotfile');
+    for (let i = 0; i < 300; i += 1) {
+      writeFileSync(path.join(manyEntriesDir, `entry-${String(i).padStart(3, '0')}`), 'x');
+    }
+
+    const realFind = ['/usr/bin/find', '/bin/find'].find((candidate) => existsSync(candidate));
+    const findShim = path.join(fakeBin, 'find');
+    writeFileSync(
+      findShim,
+      `#!/bin/sh
+for arg in "$@"; do
+  if [ "$arg" = "-quit" ]; then
+    echo "find: unrecognized: -quit" >&2
+    exit 1
+  fi
+done
+${realFind ? `exec ${JSON.stringify(realFind)} "$@"` : 'exit 1'}
+`,
+      { mode: 0o755 }
+    );
+    chmodSync(findShim, 0o755);
+
+    const runCheck = (dir) =>
+      spawnSync(
+        'bash',
+        [
+          '-c',
+          `set -euo pipefail
+fail() { printf 'Upgrade stopped: %s\\n' "$*" >&2; exit 1; }
+${fnMatch[0]}
+validate_target_data_dir_ready "$1" 1
+`,
+          'bash',
+          dir,
+        ],
+        {
+          cwd: repoRoot,
+          encoding: 'utf8',
+          env: {
+            ...process.env,
+            PATH: `${fakeBin}${path.delimiter}${process.env.PATH || ''}`,
+          },
+        }
+      );
+
+    try {
+      const emptyRes = runCheck(emptyDir);
+      expect(emptyRes.status, emptyRes.stderr).toBe(0);
+      expect(combinedOutput(emptyRes)).not.toContain('unrecognized: -quit');
+
+      const hiddenRes = runCheck(hiddenDir);
+      expect(hiddenRes.status).toBe(1);
+      expect(combinedOutput(hiddenRes)).toMatch(/not empty/);
+      expect(combinedOutput(hiddenRes)).toContain('.hidden');
+      expect(combinedOutput(hiddenRes)).not.toContain('unrecognized: -quit');
+
+      const manyRes = runCheck(manyEntriesDir);
+      expect(manyRes.status).toBe(1);
+      expect(combinedOutput(manyRes)).toMatch(/not empty/);
+      expect(combinedOutput(manyRes)).not.toContain('unrecognized: -quit');
+
+      if (typeof process.getuid !== 'function' || process.getuid() !== 0) {
+        chmodSync(unreadableDir, 0o000);
+        const unreadableRes = runCheck(unreadableDir);
+        expect(unreadableRes.status).toBe(1);
+        expect(combinedOutput(unreadableRes)).toContain(
+          'Failed to inspect target data directory entries'
+        );
+      }
+    } finally {
+      chmodSync(unreadableDir, 0o755);
+      rmSync(workRoot, { recursive: true, force: true });
+    }
+  });
 });

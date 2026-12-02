@@ -61,7 +61,16 @@ if [[ "$output" != /* ]]; then
   exit 2
 fi
 if [[ -e "$output" ]]; then
-  if [[ ! -d "$output" ]] || [[ -n "$(find "$output" -mindepth 1 -print -quit)" ]]; then
+  if [[ ! -d "$output" ]]; then
+    echo "STOP: OCI output directory must be empty." >&2
+    exit 2
+  fi
+  output_entries="$(LC_ALL=C ls -A -- "$output" && printf .)" || {
+    echo "STOP: failed to inspect OCI output directory: $output" >&2
+    exit 2
+  }
+  output_entries="${output_entries%.}"
+  if [[ -n "$output_entries" ]]; then
     echo "STOP: OCI output directory must be empty." >&2
     exit 2
   fi

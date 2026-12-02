@@ -418,6 +418,85 @@ describe('bin/cpamp-docker-storage.sh prepare and migrate', () => {
     expect(fx.getState().calls.some(c => c[0] === 'run')).toBe(false);
   });
 
+  it('prepare checks empty, dotfile-only, non-empty, large, and unreadable dirs without GNU find -quit', () => {
+    expect(readFileSync(storageHelperPath, 'utf8')).not.toContain('-quit');
+    const fx = createFakeDockerHarness();
+    const shimDir = mkdtempSync(path.join(tmpdir(), 'cpamp-busybox-find-shim-'));
+    tempRoots.push(shimDir);
+    const realFind = ['/usr/bin/find', '/bin/find'].find((candidate) => existsSync(candidate));
+    const findShimPath = path.join(shimDir, 'find');
+    writeFileSync(
+      findShimPath,
+      `#!/bin/sh
+for arg in "$@"; do
+  if [ "$arg" = "-quit" ]; then
+    echo "find: unrecognized: -quit" >&2
+    exit 1
+  fi
+done
+${realFind ? `exec ${JSON.stringify(realFind)} "$@"` : 'exit 1'}
+`,
+      { mode: 0o755 }
+    );
+    chmodSync(findShimPath, 0o755);
+
+    const shimEnv = {
+      PATH: `${shimDir}:${fx.binDir}:${path.dirname(process.execPath)}:${process.env.PATH || ''}`,
+    };
+
+    const emptyDir = path.join(fx.root, 'empty-dir');
+    mkdirSync(emptyDir, { mode: 0o755 });
+    const emptyRes = fx.run(['prepare', '--data-dir', emptyDir], { env: shimEnv });
+    expect(emptyRes.status, emptyRes.stderr).toBe(0);
+    expect(emptyRes.stderr).not.toContain('unrecognized: -quit');
+    expect(readFileSync(path.join(emptyDir, '.cpamp-storage-id'), 'utf8').trim()).toBe(
+      'cpamp-storage-' + 'b'.repeat(32)
+    );
+
+    const hiddenOnlyDir = path.join(fx.root, 'hidden-only-dir');
+    mkdirSync(hiddenOnlyDir, { mode: 0o755 });
+    writeFileSync(path.join(hiddenOnlyDir, '.hidden'), 'secret');
+    const hiddenRes = fx.run(['prepare', '--data-dir', hiddenOnlyDir], { env: shimEnv });
+    expect(hiddenRes.status).not.toBe(0);
+    expect(hiddenRes.stderr).toMatch(/not empty/);
+    expect(hiddenRes.stderr).toContain('.hidden');
+    expect(hiddenRes.stderr).not.toContain('unrecognized: -quit');
+
+    const nonEmptyDir = path.join(fx.root, 'non-empty-dir');
+    mkdirSync(nonEmptyDir, { mode: 0o755 });
+    writeFileSync(path.join(nonEmptyDir, 'keep.txt'), 'occupied');
+    const nonEmptyRes = fx.run(['prepare', '--data-dir', nonEmptyDir], { env: shimEnv });
+    expect(nonEmptyRes.status).not.toBe(0);
+    expect(nonEmptyRes.stderr).toMatch(/not empty/);
+    expect(nonEmptyRes.stderr).toContain('keep.txt');
+    expect(nonEmptyRes.stderr).not.toContain('unrecognized: -quit');
+
+    const manyEntriesDir = path.join(fx.root, 'many-entries-dir');
+    mkdirSync(manyEntriesDir, { mode: 0o755 });
+    for (let i = 0; i < 300; i += 1) {
+      writeFileSync(path.join(manyEntriesDir, `entry-${String(i).padStart(3, '0')}`), 'x');
+    }
+    const manyRes = fx.run(['prepare', '--data-dir', manyEntriesDir], { env: shimEnv });
+    expect(manyRes.status).toBe(1);
+    expect(manyRes.stderr).toMatch(/not empty/);
+    expect(manyRes.stderr).not.toContain('unrecognized: -quit');
+
+    if (typeof process.getuid !== 'function' || process.getuid() !== 0) {
+      const unreadableDir = path.join(fx.root, 'unreadable-dir');
+      mkdirSync(unreadableDir, { mode: 0o755 });
+      chmodSync(unreadableDir, 0o111);
+      try {
+        const unreadableRes = fx.run(['prepare', '--data-dir', unreadableDir], { env: shimEnv });
+        expect(unreadableRes.status).not.toBe(0);
+        expect(unreadableRes.stderr).toContain('Failed to inspect --data-dir entries');
+      } finally {
+        chmodSync(unreadableDir, 0o755);
+      }
+    }
+
+    expect(fx.getState().calls.filter(c => c[0] === 'run')).toHaveLength(1);
+  });
+
   it('prepare creates directory, runs storage-check, initializes .cpamp-storage-id, and writes lossless env file verified by real Compose', () => {
     const fx = createFakeDockerHarness({
       pullable: {
