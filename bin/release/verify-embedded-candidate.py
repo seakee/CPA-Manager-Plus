@@ -179,7 +179,20 @@ def check_amd64_elf(data, name):
     require(executable_load, "ELF has no executable entry segment: " + name)
 
 
-def check_manager_linker_identity(raw_flags, module, source_sha):
+VERSION_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._+-]{0,127}$")
+
+
+def validate_expected_version(expected_version):
+    require(isinstance(expected_version, str) and
+            VERSION_RE.fullmatch(expected_version) is not None,
+            "invalid candidate version")
+    require(expected_version.lower() not in ("latest", "unknown"),
+            "candidate version must not be latest or unknown")
+    return expected_version
+
+
+def check_manager_linker_identity(raw_flags, module, source_sha, expected_version=CANDIDATE_VERSION):
+    expected_version = validate_expected_version(expected_version)
     require(isinstance(raw_flags, str) and raw_flags, "Manager linker flags missing")
     try:
         tokens = shlex.split(raw_flags)
@@ -207,7 +220,7 @@ def check_manager_linker_identity(raw_flags, module, source_sha):
     require(set(assignments) == {version_key, commit_key, build_date_key},
             "Manager compiled source/version stamp mismatch")
     require(assignments[commit_key] == source_sha and
-            assignments[version_key] == CANDIDATE_VERSION,
+            assignments[version_key] == expected_version,
             "Manager compiled source/version stamp mismatch")
     build_date = assignments[build_date_key]
     require(BUILD_DATE_RE.fullmatch(build_date) is not None,
@@ -232,7 +245,7 @@ def check_startup_config(config, role):
                 "final image Entrypoint/Cmd mismatch: " + role)
 
 
-def check_go_binary(data, role, source_sha):
+def check_go_binary(data, role, source_sha, expected_version=CANDIDATE_VERSION):
     # 'go version -m' reads compiled Go buildinfo without running the candidate.
     # The module/path are derived from the ELF, not OCI labels or file names.
     with tempfile.TemporaryDirectory(prefix="cpamp-r1-go-meta-") as directory:
@@ -263,14 +276,17 @@ def check_go_binary(data, role, source_sha):
             options.get("CGO_ENABLED") == "0",
             "Go compiled target mismatch: " + role)
     if role == "manager":
-        check_manager_linker_identity(options.get("-ldflags", ""), module, source_sha)
+        check_manager_linker_identity(options.get("-ldflags", ""), module, source_sha,
+                                      expected_version=expected_version)
     return {"module": module, "entrypoint": parsed["path"],
             "goTarget": "linux/amd64",
             "managerCompiledSourceClaim": source_sha if role == "manager" else None}
 
-def check_go_binaries(files, source_sha):
+def check_go_binaries(files, source_sha, expected_version=CANDIDATE_VERSION):
+    expected_version = validate_expected_version(expected_version)
     components = {
-        component: check_go_binary(files[path], component, source_sha)
+        component: check_go_binary(files[path], component, source_sha,
+                                   expected_version=expected_version)
         for component, path in GO_BINARIES.items()
     }
     manager_identity = components["manager"]
@@ -281,6 +297,9 @@ def check_go_binaries(files, source_sha):
         "managerCompiledSourceClaim": manager_identity["managerCompiledSourceClaim"],
         "components": components,
     }
+
+
+verify_go_build_identity = check_go_binaries
 
 
 def final_files(archive, layers, diff_ids, wanted, forbidden=()):
@@ -323,7 +342,8 @@ def final_files(archive, layers, diff_ids, wanted, forbidden=()):
     require(set(wanted) <= set(result), "missing packaged files: " +
             ", ".join(sorted(set(wanted) - set(result))))
     return result, permissions
-def inspect(path, role, source_sha, event, root_license, seed):
+def inspect(path, role, source_sha, event, root_license, seed, expected_version=CANDIDATE_VERSION):
+    expected_version = validate_expected_version(expected_version)
     require(path.is_file(), "missing OCI archive: " + str(path))
     with tarfile.open(path, mode="r:*") as archive:
         layout = json_object(read_member(archive, "oci-layout", 4096), "oci-layout")
@@ -365,7 +385,7 @@ def inspect(path, role, source_sha, event, root_license, seed):
                 "source identity label mismatch")
         require(labels.get("org.opencontainers.image.source") == SOURCE,
                 "source repository mismatch")
-        require(labels.get("org.opencontainers.image.version") == CANDIDATE_VERSION,
+        require(labels.get("org.opencontainers.image.version") == expected_version,
                 "candidate version identity mismatch")
         require(labels.get("io.cpamp.candidate.event") == event and
                 labels.get("io.cpamp.candidate.role") == role,
@@ -383,7 +403,7 @@ def inspect(path, role, source_sha, event, root_license, seed):
             inventory, "cpamp", files.__getitem__, cpa_bundled=cpa_bundled
         )
         image_evidence.validate_provenance(
-            provenance, "cpamp", CANDIDATE_VERSION, source_sha, files.__getitem__,
+            provenance, "cpamp", expected_version, source_sha, files.__getitem__,
             cpa_bundled=cpa_bundled,
         )
         require(provenance["platform"] == "linux/amd64", "provenance platform mismatch")
@@ -392,7 +412,7 @@ def inspect(path, role, source_sha, event, root_license, seed):
                 require(modes[path_] & 0o111 and not modes[path_] & 0o6000,
                         "final image file is not safely executable: " + path_)
                 check_amd64_elf(files[path_], path_)
-        compiled_identity = check_go_binaries(files, source_sha)
+        compiled_identity = check_go_binaries(files, source_sha, expected_version=expected_version)
         if cpa_bundled:
             require(hashlib.sha256(files["/usr/local/bin/cli-proxy-api"]).hexdigest() == CPA_SHA,
                     "official CPA v8.0.55 executable hash mismatch")
@@ -459,7 +479,11 @@ def inspect(path, role, source_sha, event, root_license, seed):
             **extra,
         }
 
-def verify(paths, source_sha, event, root):
+verify_archive = inspect
+
+
+def verify(paths, source_sha, event, root, expected_version=CANDIDATE_VERSION):
+    expected_version = validate_expected_version(expected_version)
     require(re.fullmatch(r"[0-9a-f]{40}", source_sha) is not None, "invalid source SHA")
     require(re.fullmatch(r"[A-Za-z0-9._-]{8,128}", event) is not None, "invalid build event")
     license_bytes = (root / "LICENSE").read_bytes()
@@ -467,7 +491,7 @@ def verify(paths, source_sha, event, root):
     inventory_bytes = (root / "bin/release/embedded-third-party-inventory.txt").read_bytes()
     api_contract_bytes = (root / "tests/fixtures/r1-embedded-api-transport.json").read_bytes()
     result = {role: inspect(paths[role], role, source_sha, event,
-                            license_bytes, seed)
+                            license_bytes, seed, expected_version=expected_version)
               for role in ROLES}
     for role in ROLES:
         require(result[role]["packagedFiles"][image_evidence.SOURCE_INVENTORY] == digest(inventory_bytes),
@@ -492,7 +516,7 @@ def verify(paths, source_sha, event, root):
         "status": "STRUCTURAL_CANDIDATE_EVIDENCE_ONLY_NOT_RELEASE_QUALIFIED",
         "sourceCommitClaim": source_sha,
         "candidateBuildEventClaim": event,
-        "candidateVersionClaim": CANDIDATE_VERSION,
+        "candidateVersionClaim": expected_version,
         "platform": "linux/amd64",
         "images": result,
         "licenseCoverage": {role: result[role]["licenseCoverage"] for role in ROLES},
@@ -512,6 +536,9 @@ def verify(paths, source_sha, event, root):
             "production release, beta, mutable aliases or channels",
         ],
     }
+
+
+verify_candidate = verify
 
 
 def parse_compose_service_images(compose_text):
@@ -556,7 +583,8 @@ def parse_compose_service_images(compose_text):
 API_CONTRACT_ID = "cpamp-r1-embedded-public-api-transport-v1"
 
 
-def verify_archive_anchor(path, role, evidence, pairing, source_commit):
+def verify_archive_anchor(path, role, evidence, pairing, source_commit, expected_version=CANDIDATE_VERSION):
+    expected_version = validate_expected_version(expected_version)
     require(path.is_file(), "missing OCI archive: " + str(path))
     ev_img = evidence["images"][role]
     actual_archive_sha = digest(path.read_bytes())
@@ -594,6 +622,8 @@ def verify_archive_anchor(path, role, evidence, pairing, source_commit):
         labels = (config.get("config") or {}).get("Labels") or {}
         require(labels.get("org.opencontainers.image.revision") == source_commit,
                 "OCI archive revision label mismatch against source_commit: " + role)
+        require(labels.get("org.opencontainers.image.version") == expected_version,
+                "OCI archive version label mismatch: " + role)
         require(labels.get("io.cpamp.candidate.role") == role,
                 "OCI archive role label mismatch: " + role)
         if evidence.get("candidateBuildEventClaim"):
@@ -615,7 +645,7 @@ def verify_archive_anchor(path, role, evidence, pairing, source_commit):
                 "/usr/local/share/licenses/cli-proxy-api/LICENSE",
             })
         files, _ = final_files(archive, layers, rootfs.get("diff_ids") or [], wanted, FORBIDDEN[role])
-        compiled_identity = check_go_binaries(files, source_commit)
+        compiled_identity = check_go_binaries(files, source_commit, expected_version=expected_version)
         require(compiled_identity.get("managerCompiledSourceClaim") ==
                 ev_img["goBinaryIdentity"].get("managerCompiledSourceClaim"),
                 "OCI archive Go binary source claim mismatch: " + role)
@@ -626,9 +656,10 @@ def verify_archive_anchor(path, role, evidence, pairing, source_commit):
                 "OCI archive binary SHA256 mismatch: " + role)
         provenance = json_object(files[image_evidence.PROVENANCE], "component provenance")
         require(provenance.get("sourceCommit") == source_commit and
+                provenance.get("version") == expected_version and
                 provenance.get("role") == "cpamp" and
                 provenance.get("cpaBundled", True) is cpa_bundled,
-                "OCI archive provenance sourceCommit/role mismatch: " + role)
+                "OCI archive provenance sourceCommit/version/role mismatch: " + role)
         require(digest(files[image_evidence.PROVENANCE]) == ev_img["packagedFiles"][image_evidence.PROVENANCE] and
                 digest(files[image_evidence.PROVENANCE]) == pairing["images"][role]["release_provenance_sha256"],
                 "OCI archive provenance SHA256 mismatch: " + role)
@@ -700,7 +731,7 @@ def _expected_role_tag(version, role):
     return f"{base_tag}-full" if role == "full" else base_tag
 
 
-def verify_rendered_pairing(evidence, compose_path, pairing_path, archive_paths=None):
+def verify_rendered_pairing(evidence, compose_path, pairing_path, archive_paths=None, expected_version=None):
     require(type(evidence) is dict and evidence.get("schemaVersion") == 1,
             "invalid candidate evidence for pairing verification")
     require(compose_path.is_file(), "missing rendered compose file: " + str(compose_path))
@@ -714,6 +745,15 @@ def verify_rendered_pairing(evidence, compose_path, pairing_path, archive_paths=
     source_commit = evidence.get("sourceCommitClaim")
     image_evidence.identity(version, source_commit)
     require(version.lower() != "latest", "pairing version must not be latest")
+    archive_version = validate_expected_version(
+        expected_version if expected_version is not None
+        else evidence.get("candidateVersionClaim", CANDIDATE_VERSION)
+    )
+    if expected_version is not None:
+        require(evidence.get("candidateVersionClaim") == archive_version,
+                "candidate evidence candidateVersionClaim mismatch against --version")
+        require(version == archive_version,
+                "pairing version mismatch against --version")
     require(pairing.get("source_commit") == source_commit, "pairing source_commit mismatch")
     for role in ROLES:
         require(evidence["images"][role]["goBinaryIdentity"].get("managerCompiledSourceClaim") == source_commit,
@@ -795,7 +835,8 @@ def verify_rendered_pairing(evidence, compose_path, pairing_path, archive_paths=
         archive = archive_paths[role]
         require(isinstance(archive, Path) and archive.is_file(),
                 f"missing required OCI archive for {role}: {archive}")
-        verify_archive_anchor(archive, role, evidence, pairing, source_commit)
+        verify_archive_anchor(archive, role, evidence, pairing, source_commit,
+                              expected_version=archive_version)
     renderer = Path(__file__).with_name("render-embedded-compose.mjs")
     require(renderer.is_file(), "missing compose/pairing renderer: " + str(renderer))
     node_env = dict(os.environ)
@@ -814,6 +855,8 @@ def verify_rendered_pairing(evidence, compose_path, pairing_path, archive_paths=
             "--compose", str(compose_path),
             "--pairing", str(pairing_file),
         ]
+        if expected_version is not None:
+            cli_args.extend(["--version", archive_version])
         for role in ROLES:
             cli_args.extend([f"--{role}-oci", str(archive_paths[role])])
         cmd = ["node", str(renderer), *cli_args]
@@ -839,6 +882,7 @@ def main():
     parser.add_argument("--full", type=Path, help="Full OCI archive from same local build event")
     parser.add_argument("--source-commit")
     parser.add_argument("--build-event")
+    parser.add_argument("--version", help="Expected candidate/release version (default: 2.0.0-r1candidate)")
     parser.add_argument("--source-root", type=Path, default=Path("."))
     parser.add_argument("--out", type=Path)
     parser.add_argument("--evidence", type=Path, help="Existing candidate-evidence.json for rendered pairing check")
@@ -853,7 +897,8 @@ def main():
             role: getattr(args, role) or (args.evidence.parent / f"{role}.oci.tar")
             for role in ROLES
         }
-        verify_rendered_pairing(evidence, args.verify_compose, args.verify_pairing, archives)
+        verify_rendered_pairing(evidence, args.verify_compose, args.verify_pairing, archives,
+                                expected_version=args.version)
         print("VERIFIED RENDERED COMPOSE AND PAIRING AGAINST CANDIDATE EVIDENCE: " + str(args.verify_pairing) +
               " (Go build identity certified via go version -m; static port template -> container 18317/tcp only; "
               "host bind [HOST_IP:]PORT is the deployer choice via CPAMP_PUBLIC_PORT)")
@@ -861,15 +906,18 @@ def main():
     require(all(getattr(args, role) is not None for role in ROLES) and
             args.source_commit and args.build_event and args.out is not None,
             "--slim, --full, --source-commit, --build-event and --out are required")
+    expected_version = args.version if args.version is not None else CANDIDATE_VERSION
     evidence = verify({role: getattr(args, role) for role in ROLES},
-                      args.source_commit, args.build_event, args.source_root)
+                      args.source_commit, args.build_event, args.source_root,
+                      expected_version=expected_version)
     args.out.parent.mkdir(parents=True, exist_ok=True)
     args.out.write_text(json.dumps(evidence, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     if args.verify_compose is not None or args.verify_pairing is not None:
         require(args.verify_compose is not None and args.verify_pairing is not None,
                 "both --verify-compose and --verify-pairing must be supplied together")
         verify_rendered_pairing(evidence, args.verify_compose, args.verify_pairing,
-                                {role: getattr(args, role) for role in ROLES})
+                                {role: getattr(args, role) for role in ROLES},
+                                expected_version=args.version)
     print("STRUCTURAL CANDIDATE EVIDENCE ONLY; Release/Registry/Channel STOP: " + str(args.out))
 
 if __name__ == "__main__":

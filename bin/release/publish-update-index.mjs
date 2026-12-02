@@ -526,6 +526,8 @@ const parseCliOptions = (argumentsList) => {
     (options.candidateAssetsDir !== undefined || options.candidateInfoPath !== undefined)
   )
     throw new Error('Candidate release inputs require --dry-run');
+  if (options.dryRun !== true && options.allowEphemeralSlotKey === true)
+    throw new Error('--allow-ephemeral-slot-key requires --dry-run');
   return options;
 };
 

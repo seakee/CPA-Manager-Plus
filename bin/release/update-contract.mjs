@@ -114,15 +114,28 @@ export const assertBooleanOption = (options, name, fallback = false) => {
   return value;
 };
 
-// The release workflow validators still require a dry-run for v2 rehearsal.
-export function assertV2Rehearsal(raw, options = {}) {
+// Gate M3 for v2 Beta release/rehearsal producers and verifiers:
+// v2.x.y-beta.N is unlocked for both dry-run and real publish when allowV2Beta === true;
+// v2.x.y Stable and v2.x.y-rc.N remain fail-closed via assertSupportedVersion;
+// ephemeral slot keys strictly require dryRun === true.
+export function assertV2BetaPublishAllowed(raw, options = {}) {
   const allowV2Beta = assertBooleanOption(options, 'allowV2Beta');
   const dryRun = assertBooleanOption(options, 'dryRun');
+  const allowEphemeralSlotKey = assertBooleanOption(options, 'allowEphemeralSlotKey');
+  if (allowEphemeralSlotKey && !dryRun) {
+    throw new Error('--allow-ephemeral-slot-key requires dryRun === true');
+  }
   if (!isV2Version(raw)) return;
-  if (!(allowV2Beta === true && dryRun === true))
+  if (!allowV2Beta) {
     throw new Error(
-      'Unqualified v2 Embedded release: v2 rehearsal is fail-closed (Gate M3); the v2 beta DRY_RUN opt-in requires dryRun === true and allowV2Beta === true'
+      'Unqualified v2 Embedded release: v2 release contract is fail-closed (Gate M3); explicit allowV2Beta === true is required'
     );
+  }
+  assertSupportedVersion(raw, { allowV2Beta });
+}
+
+export function assertV2Rehearsal(raw, options = {}) {
+  return assertV2BetaPublishAllowed(raw, options);
 }
 
 /**

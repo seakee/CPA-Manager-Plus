@@ -884,8 +884,10 @@ class DockerContracts(unittest.TestCase):
     def test_candidate_builder_passes_real_args_for_all_roles(self):
         text = (ROOT / "bin/release/build-embedded-candidate.sh").read_text()
         block = text.split("  args=(", 1)[1].split("\n  )", 1)[0]
+        self.assertIn('candidate_version="2.0.0-r1candidate"', text)
         self.assertIn('--build-arg "SOURCE_COMMIT=$source_sha"', block)
-        self.assertIn("--build-arg VERSION=2.0.0-r1candidate", block)
+        self.assertIn('--build-arg "VERSION=$candidate_version"', block)
+        self.assertIn('--label "org.opencontainers.image.version=$candidate_version"', block)
         self.assertIn('--build-arg "BUILD_DATE=$build_date"', block)
         subprocess.run(["bash", "-n", "bin/release/build-embedded-candidate.sh"], cwd=ROOT, check=True)
 

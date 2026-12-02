@@ -444,11 +444,22 @@ describe('v2 beta published release verification', () => {
     return assetsDir;
   };
 
-  it('verifies six local assets and all five checksums without a remote Release object', () => {
+  it('verifies six local assets and all five checksums in both dry-run and real-publish modes', () => {
     const assetsDir = checksummedFixture();
     expect(verifyLocalReleaseAssets({ tag: v2Tag, assetsDir, dryRun: true, allowV2Beta: true }))
       .toMatchObject({ mode: 'assets', expectedAssets: 6, complete: true });
-    expect(() => verifyLocalReleaseAssets({ tag: v2Tag, assetsDir, allowV2Beta: true })).toThrow(/fail-closed/);
+    expect(verifyLocalReleaseAssets({ tag: v2Tag, assetsDir, dryRun: false, allowV2Beta: true }))
+      .toMatchObject({ mode: 'assets', expectedAssets: 6, complete: true });
+    expect(() => verifyLocalReleaseAssets({ tag: v2Tag, assetsDir })).toThrow(/fail-closed/);
+    expect(() =>
+      verifyLocalReleaseAssets({
+        tag: v2Tag,
+        assetsDir,
+        dryRun: false,
+        allowV2Beta: true,
+        allowEphemeralSlotKey: true,
+      })
+    ).toThrow(/requires dryRun === true/);
     writeFileSync(path.join(assetsDir, 'management.html'), 'changed panel bytes');
     expect(() => verifyLocalReleaseAssets({ tag: v2Tag, assetsDir, dryRun: true, allowV2Beta: true })).toThrow(/checksums/);
   });
@@ -710,13 +721,15 @@ describe('v2 beta published release verification', () => {
     ).toThrow(/Unexpected v2 release asset directory: extra/);
   });
 
-  it('requires DRY_RUN and --allow-v2-beta together on the verification CLI', () => {
-    const directory = makeV2ReleaseFixture();
-    const assets = buildExpectedReleaseAssets(directory, v2Tag, {
-      dryRun: true,
+  it('requires --allow-v2-beta on the verification CLI and supports both dry-run and real v2 Beta modes', () => {
+    const assetsDir = makeV2ReleaseFixture();
+    const assets = buildExpectedReleaseAssets(assetsDir, v2Tag, {
+      dryRun: false,
       allowV2Beta: true,
     });
-    const releaseJson = path.join(directory, 'github-release.json');
+    const directory = mkdtempSync(path.join(tmpdir(), 'cpamp-v2-cli-'));
+    temporaryDirectories.push(directory);
+    const releaseJson = path.join(directory, 'release.json');
     writeFileSync(releaseJson, JSON.stringify(v2Release({ assets })));
     const bodyPath = path.join(directory, 'body.md');
     writeFileSync(bodyPath, '# v2 Beta\n');
@@ -740,18 +753,66 @@ describe('v2 beta published release verification', () => {
     delete env.DRY_RUN;
 
     expect(() =>
-      execFileSync(process.execPath, [...baseArgs, '--allow-v2-beta', 'true'], {
+      execFileSync(process.execPath, baseArgs, {
         env,
         stdio: 'pipe',
       })
     ).toThrow(/v2 release verification is fail-closed/);
 
-    const stdout = execFileSync(
+    for (const forbiddenTag of ['v2.0.0', 'v2.0.0-rc.1']) {
+      expect(() =>
+        execFileSync(
+          process.execPath,
+          [script, '--tag', forbiddenTag, '--release-json', releaseJson, '--body-path', bodyPath, '--prerelease', 'true', '--mode', 'metadata', '--allow-v2-beta', 'true'],
+          { env, stdio: 'pipe' }
+        )
+      ).toThrow(/only v2\.x\.y-beta\.N is enabled/);
+    }
+
+    expect(() =>
+      execFileSync(
+        process.execPath,
+        [...baseArgs, '--allow-v2-beta', 'true', '--allow-ephemeral-slot-key'],
+        { env, stdio: 'pipe' }
+      )
+    ).toThrow(/--allow-ephemeral-slot-key requires --dry-run/);
+
+    const liveMetadataStdout = execFileSync(
+      process.execPath,
+      [...baseArgs, '--allow-v2-beta', 'true'],
+      { env, stdio: 'pipe' }
+    ).toString();
+    expect(liveMetadataStdout).toContain('6/6');
+
+    const livePublishedStdout = execFileSync(
+      process.execPath,
+      [
+        script,
+        '--tag',
+        v2Tag,
+        '--assets-dir',
+        assetsDir,
+        '--release-json',
+        releaseJson,
+        '--body-path',
+        bodyPath,
+        '--prerelease',
+        'true',
+        '--mode',
+        'published',
+        '--allow-v2-beta',
+        'true',
+      ],
+      { env, stdio: 'pipe' }
+    ).toString();
+    expect(livePublishedStdout).toContain('6/6');
+
+    const dryRunStdout = execFileSync(
       process.execPath,
       [...baseArgs, '--allow-v2-beta', 'true', '--dry-run', 'true'],
       { env, stdio: 'pipe' }
     ).toString();
-    expect(stdout).toContain('6/6');
+    expect(dryRunStdout).toContain('6/6');
   });
 
   it('never reports an incomplete or mutated v2 asset set as complete', () => {

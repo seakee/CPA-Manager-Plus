@@ -9,6 +9,8 @@ import {
   assertSupportedVersion,
   assertV2AssetBindings,
   assertV2AssetSet,
+  assertV2BetaPublishAllowed,
+  assertV2Rehearsal,
   assertV2UpgradeGuideUrl,
   compareVersions,
   expectedV2AssetNames,
@@ -268,7 +270,18 @@ describe('v2 beta release contract', () => {
     expect(assertSupportedVersion('v1.14.10').core[0]).toBe('1');
   });
 
-  it('requires explicit opt-in for the producer and both gates for release rehearsal', () => {
+  it('unlocks v2 Beta for both dry-run and real publish with explicit allowV2Beta while keeping Stable/RC and ephemeral keys fail-closed', () => {
+    expect(() => assertV2BetaPublishAllowed(v2Tag, { allowV2Beta: true, dryRun: false })).not.toThrow();
+    expect(() => assertV2Rehearsal(v2Tag, { allowV2Beta: true, dryRun: false })).not.toThrow();
+    expect(() => assertV2Rehearsal(v2Tag, { allowV2Beta: true, dryRun: true })).not.toThrow();
+    expect(() =>
+      assertV2BetaPublishAllowed(v2Tag, {
+        allowV2Beta: true,
+        dryRun: false,
+        allowEphemeralSlotKey: true,
+      })
+    ).toThrow(/requires dryRun === true/);
+
     for (const options of [{}, { dryRun: true }])
       expect(() => generateReleaseInfo(v2Tag, v2SourceCommit, 'not notes', options)).toThrow(
         /explicit v2 beta opt-in/
@@ -278,30 +291,31 @@ describe('v2 beta release contract', () => {
       dryRun: false,
       pairing: v2Pairing(),
     })).toEqual(makeV2Info());
-    expect(() => generateReleaseInfo('v2.0.0-rc.1', v2SourceCommit, 'not notes', {
-      allowV2Beta: true,
-    })).toThrow(/only v2.x.y-beta.N is enabled/);
+    for (const forbidden of ['v2.0.0-rc.1', 'v2.0.0']) {
+      expect(() =>
+        generateReleaseInfo(forbidden, v2SourceCommit, 'not notes', {
+          allowV2Beta: true,
+          dryRun: false,
+        })
+      ).toThrow(/only v2.x.y-beta.N is enabled/);
+      expect(() =>
+        assertV2BetaPublishAllowed(forbidden, { allowV2Beta: true, dryRun: false })
+      ).toThrow(/only v2.x.y-beta.N is enabled/);
+    }
     expect(() =>
       generateReleaseInfo(v2Tag, v2SourceCommit, v2Notes(), {
         allowV2Beta: 'true',
         dryRun: true,
       })
     ).toThrow(/allowV2Beta must be a boolean/);
-    expect(() =>
-      generateReleaseInfo('v2.0.0', v2SourceCommit, v2Notes(), {
-        allowV2Beta: true,
-        dryRun: true,
-      })
-    ).toThrow(/only v2.x.y-beta.N is enabled/);
 
-    // Asset builder: the gate rejects before the first readFileSync. A directory
-    // containing invalid JSON proves the file was never parsed.
+    // Asset builder: missing allowV2Beta fails closed before the first readFileSync.
     const directory = mkdtempSync(path.join(tmpdir(), 'cpamp-v2-gate-'));
     try {
       writeFileSync(path.join(directory, 'release-info.json'), '{not json');
-      for (const options of [{}, { allowV2Beta: true }, { dryRun: true }])
+      for (const options of [{}, { dryRun: true }, { dryRun: false }])
         expect(() => buildExpectedReleaseAssets(directory, v2Tag, options)).toThrow(
-          /DRY_RUN opt-in/
+          /fail-closed/
         );
       expect(() =>
         buildExpectedReleaseAssets(directory, v2Tag, {
@@ -310,14 +324,21 @@ describe('v2 beta release contract', () => {
         })
       ).toThrow(/dryRun must be a boolean/);
       expect(() =>
-        buildExpectedReleaseAssets('/nonexistent-v2-assets', v2Tag, { allowV2Beta: true })
-      ).toThrow(/DRY_RUN opt-in/);
+        buildExpectedReleaseAssets(directory, v2Tag, {
+          allowV2Beta: true,
+          dryRun: false,
+          allowEphemeralSlotKey: true,
+        })
+      ).toThrow(/requires dryRun === true/);
+      expect(() =>
+        buildExpectedReleaseAssets('/nonexistent-v2-assets', v2Tag, { dryRun: true })
+      ).toThrow(/fail-closed/);
     } finally {
       rmSync(directory, { recursive: true, force: true });
     }
 
-    // Published/draft/metadata verifiers: same boundary, same fail-closed path
-    // even with a well-formed release object.
+    // Published/draft/metadata verifiers: fail closed without allowV2Beta;
+    // enforce the exact six-asset invariant for both dryRun=true and dryRun=false when allowV2Beta=true.
     const release = {
       tag_name: v2Tag,
       draft: false,
@@ -328,21 +349,19 @@ describe('v2 beta release contract', () => {
       assets: [],
     };
     const base = { release, tag: v2Tag, prerelease: true, body: '# v2 Beta\n' };
-    expect(() => verifyPublishedRelease({ ...base, assets: [] })).toThrow(/DRY_RUN opt-in/);
-    expect(() => verifyDraftRelease({ ...base, assets: [] })).toThrow(/DRY_RUN opt-in/);
-    expect(() => verifyPublishedReleaseMetadata(base)).toThrow(/DRY_RUN opt-in/);
-    expect(() => verifyPublishedRelease({ ...base, assets: [], allowV2Beta: true })).toThrow(
-      /DRY_RUN opt-in/
-    );
+    expect(() => verifyPublishedRelease({ ...base, assets: [] })).toThrow(/fail-closed/);
+    expect(() => verifyDraftRelease({ ...base, assets: [] })).toThrow(/fail-closed/);
+    expect(() => verifyPublishedReleaseMetadata(base)).toThrow(/fail-closed/);
     expect(() => verifyPublishedRelease({ ...base, assets: [], dryRun: true })).toThrow(
-      /DRY_RUN opt-in/
+      /fail-closed/
     );
-    // With both flags the exact six-asset invariant still rejects empty input.
+    expect(() =>
+      verifyPublishedRelease({ ...base, assets: [], allowV2Beta: true, dryRun: false })
+    ).toThrow(/asset set mismatch/);
     expect(() =>
       verifyPublishedRelease({ ...base, assets: [], allowV2Beta: true, dryRun: true })
     ).toThrow(/asset set mismatch/);
   });
-
   it('builds a schema 2 beta record with 4 single-image slim/full references and unprefixed tags', () => {
     expect(v2DockerVersionTag(v2Tag)).toBe('2.0.0-beta.1');
     expect(v2DockerRoleTag(v2Tag, 'slim')).toBe('2.0.0-beta.1');

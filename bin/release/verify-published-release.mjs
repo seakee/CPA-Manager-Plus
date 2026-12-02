@@ -500,13 +500,12 @@ const runCli = () => {
   if (allowEphemeralSlotKey && !dryRun) {
     fail('--allow-ephemeral-slot-key requires --dry-run');
   }
-  // Dry-run scope for v2: zero GitHub Release, update-index, image-tag and
-  // registry writes. The only permitted side effect is the local `--result-path`
-  // diagnostic report (stdout remains the authoritative result).
-  if (parseVersion(tag).core[0] === '2' && !(allowV2Beta && dryRun))
-    fail(
-      'v2 release verification is fail-closed (Gate M3); DRY_RUN and --allow-v2-beta are both required'
-    );
+  if (parseVersion(tag).core[0] === '2') {
+    if (!allowV2Beta) {
+      fail('v2 release verification is fail-closed (Gate M3); --allow-v2-beta is required');
+    }
+    assertSupportedVersion(tag, { allowV2Beta });
+  }
   const slotPublicKeyHex =
     options['slot-public-key'] !== undefined
       ? resolveSlotPublicKeyHex(options['slot-public-key'])
@@ -527,8 +526,8 @@ const runCli = () => {
   const releaseJsonPath = requiredOption(options, 'release-json');
   const prerelease = booleanOption(options, 'prerelease');
   const mode = options.mode || 'artifact';
-  if (mode !== 'artifact' && mode !== 'draft' && mode !== 'metadata') {
-    fail('--mode must be assets, artifact, draft, or metadata');
+  if (mode !== 'artifact' && mode !== 'published' && mode !== 'draft' && mode !== 'metadata') {
+    fail('--mode must be assets, artifact, published, draft, or metadata');
   }
 
   const release = JSON.parse(readFileSync(releaseJsonPath, 'utf8'));

@@ -5,11 +5,57 @@
 # step never rebuilds and never substitutes another candidate source.
 set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
-if [[ $# -ne 1 ]]; then
-  echo "Usage: bash bin/release/build-embedded-candidate.sh ABSOLUTE_EMPTY_OUTPUT_DIR" >&2
+candidate_version="2.0.0-r1candidate"
+version_flag_seen=0
+positional=()
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --version)
+      if [[ $# -lt 2 ]]; then
+        echo "Usage: bash bin/release/build-embedded-candidate.sh [--version VERSION] ABSOLUTE_EMPTY_OUTPUT_DIR" >&2
+        exit 2
+      fi
+      if [[ "$version_flag_seen" -eq 1 ]]; then
+        echo "STOP: duplicate --version flag." >&2
+        exit 2
+      fi
+      candidate_version="$2"
+      version_flag_seen=1
+      shift 2
+      ;;
+    --version=*)
+      if [[ "$version_flag_seen" -eq 1 ]]; then
+        echo "STOP: duplicate --version flag." >&2
+        exit 2
+      fi
+      candidate_version="${1#--version=}"
+      version_flag_seen=1
+      shift
+      ;;
+    -*)
+      echo "Usage: bash bin/release/build-embedded-candidate.sh [--version VERSION] ABSOLUTE_EMPTY_OUTPUT_DIR" >&2
+      exit 2
+      ;;
+    *)
+      positional+=("$1")
+      shift
+      ;;
+  esac
+done
+if [[ ${#positional[@]} -ne 1 ]]; then
+  echo "Usage: bash bin/release/build-embedded-candidate.sh [--version VERSION] ABSOLUTE_EMPTY_OUTPUT_DIR" >&2
   exit 2
 fi
-output="$1"
+if [[ -z "$candidate_version" ]] || [[ "${#candidate_version}" -gt 128 ]] || [[ ! "$candidate_version" =~ ^[A-Za-z0-9][A-Za-z0-9._+-]*$ ]]; then
+  echo "STOP: invalid candidate version: $candidate_version" >&2
+  exit 2
+fi
+candidate_version_lower="$(printf '%s' "$candidate_version" | tr '[:upper:]' '[:lower:]')"
+if [[ "$candidate_version_lower" == "latest" || "$candidate_version_lower" == "unknown" ]]; then
+  echo "STOP: candidate version must not be latest or unknown: $candidate_version" >&2
+  exit 2
+fi
+output="${positional[0]}"
 if [[ "$output" != /* ]]; then
   echo "Use an absolute empty output directory outside the repository." >&2
   exit 2
@@ -92,11 +138,11 @@ for role in slim full; do
     --platform linux/amd64
     --build-arg "SOURCE_COMMIT=$source_sha"
     --build-arg "BUILD_DATE=$build_date"
-    --build-arg VERSION=2.0.0-r1candidate
+    --build-arg "VERSION=$candidate_version"
     --tag "cpamp-r1-$role:candidate"
     --label "org.opencontainers.image.revision=$source_sha"
     --label "org.opencontainers.image.source=https://github.com/cpamp-hq/cpamp"
-    --label "org.opencontainers.image.version=2.0.0-r1candidate"
+    --label "org.opencontainers.image.version=$candidate_version"
     --label "io.cpamp.candidate.event=$event"
     --label "io.cpamp.candidate.role=$role"
     --provenance=false
@@ -114,6 +160,7 @@ for role in slim full; do
 done
 
 python3 "$snapshot/bin/release/verify-embedded-candidate.py" \
+  --version "$candidate_version" \
   --source-root "$snapshot" --source-commit "$source_sha" --build-event "$event" \
   --slim "$output/slim.oci.tar" \
   --full "$output/full.oci.tar" \
@@ -123,17 +170,18 @@ if [[ -d "$PWD/node_modules" ]]; then
   export NODE_PATH="$PWD/node_modules${NODE_PATH:+:$NODE_PATH}"
 fi
 node "$snapshot/bin/release/render-embedded-compose.mjs" \
+  --version "$candidate_version" \
   --evidence "$output/candidate-evidence.json" \
   --compose-out "$output/docker-compose.v2-embedded.yml" \
   --pairing-out "$output/embedded-release-pairing.json"
 
 python3 "$snapshot/bin/release/verify-embedded-candidate.py" \
+  --version "$candidate_version" \
   --evidence "$output/candidate-evidence.json" \
   --slim "$output/slim.oci.tar" \
   --full "$output/full.oci.tar" \
   --verify-compose "$output/docker-compose.v2-embedded.yml" \
   --verify-pairing "$output/embedded-release-pairing.json"
-
 # Opt-in local load. The OCI archive stays the verified evidence artifact; the
 # engine loads the docker-format tar exported by the SAME build invocation. The
 # loaded image ID must equal the recorded imageConfigDigest, and the transport's

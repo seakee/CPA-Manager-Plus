@@ -7,9 +7,16 @@ on:
         type: boolean
         default: true
         required: true
+      allow_v2_beta:
+        description: 'Publish verified v2 Beta channel instead of 1.x channels'
+        type: boolean
+        default: false
   workflow_call:
     inputs:
       dry_run:
+        type: boolean
+        default: false
+      allow_v2_beta:
         type: boolean
         default: false
       withdraw_release:
@@ -46,9 +53,11 @@ jobs:
           set -euo pipefail
           args=()
           if [ "${DRY_RUN}" = "true" ]; then args+=(--dry-run); fi
+          if [ "${ALLOW_V2_BETA}" = "true" ]; then args+=(--allow-v2-beta); fi
           node bin/release/publish-update-index.mjs "${args[@]}"
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           DRY_RUN: ${{ inputs.dry_run }}
+          ALLOW_V2_BETA: ${{ inputs.allow_v2_beta }}
           WITHDRAW_RELEASE: ${{ inputs.withdraw_release }}
           RESTORE_RELEASE: ${{ inputs.restore_release }}

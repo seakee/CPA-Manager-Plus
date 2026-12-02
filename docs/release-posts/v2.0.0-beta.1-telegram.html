@@ -1,13 +1,12 @@
 <b>CPAMP v2.0.0-beta.1 · 首个 v2 Beta 预发布版本</b>
 
-<b>更新内容</b>
-• Embedded 采用单容器部署，提供 <code>slim</code>（<code>2.0.0-beta.1</code>）与内置固定 CPA v8.0.55 的 <code>full</code>（<code>2.0.0-beta.1-full</code>）两种镜像变体，以 <code>docker-compose.v2-embedded.yml</code> 锁定 <code>@sha256</code> 摘要并通过 <code>embedded-release-pairing.json</code> 记录配对。
-• Native 提供 linux/amd64 包 <code>cpamp-native-v2_v2.0.0-beta.1_linux_amd64.tar.gz</code>，包含三项 CPAMP 服务与 CPA v8.0.55。
-• 保留 <code>management.html</code> Lite 面板，供明确选择 Beta 版本的用户尝鲜。
+<b>核心更新</b>
+• <b>CPAMP 品牌与双轨镜像迁移</b>：仓库迁至 <code>cpamp-hq/cpamp</code>（旧链接自动 301 兼容）；主镜像发布至 <code>seakee/cpamp</code> 与 <code>ghcr.io/cpamp-hq/cpamp</code>（<code>2.0.0-beta.1</code> / <code>2.0.0-beta.1-full</code> / <code>beta</code> / <code>beta-full</code>），Docker Hub <code>seakee/cpa-manager-plus</code> 同步推送同摘要 Beta 别名且不触碰 1.x <code>:latest</code>；统一为 <code>cpamp</code> / <code>cpampctl</code> / <code>CPAMP_*</code> 命名并兼容 <code>CPA_MANAGER_*</code>。
+• <b>v2 单容器与多形态部署</b>：提供 Embedded 单容器（<code>slim</code> 与内置 CPA v8.0.55 的 <code>full</code>，附 <code>@sha256</code> 锁定 Compose 与配对清单）、可选宿主机单目录 Bind 存储（<code>docker-compose.bind.yml</code>）、受控 1.x → v2 升级脚本（<code>bin/upgrade-cpamp-v2.sh</code>），以及 <code>linux/amd64</code> Native 原生包与签名槽位更新包。
+• <b>关键修复与体验优化</b>：完善 CPA 插件目录连续性与不兼容回滚门禁、修复更新状态滞留与 API Key 用量精确展示、保障采集器重启后身份用量连续性、完成前端依赖安全升级并统一页眉页脚与更新中心体验。
 
-<b>注意事项</b>
-• 真实发布、更新通道写入与通知仍须维护者显式授权；v2 使用独立的 <code>update-index-v2.json</code>，不影响 1.x 更新索引与镜像别名。
-• <code>releases/latest</code> 与 <code>install-cpamp.sh</code> 默认继续服务 1.x Stable，不会自动切换至 v2。
-• 1.x 到 v2 需要备份、迁移与恢复式回滚，不支持直接覆盖旧版单二进制；Beta 仅支持 linux/amd64。
+<b>升级与范围提示</b>
+• 本版本为 Beta 预发布，<code>releases/latest</code>、<code>install-cpamp.sh</code> 与 <code>seakee/cpa-manager-plus:latest</code> 仍保持 1.x Stable，不会自动切换至 v2。
+• 1.x → v2 不支持单二进制原地覆盖，迁移前请务必备份 <code>data.key</code> 与完整数据目录；首个 Beta 仅支持 <code>linux/amd64</code> 与 CPA <code>v8.0.55</code>。
 
-<a href="https://github.com/cpamp-hq/cpamp/blob/v2.0.0-beta.1/docs/release-notes/v2.0.0-beta.1-zh.md">阅读完整说明与升级注意事项</a>
+<a href="https://github.com/cpamp-hq/cpamp/blob/v2.0.0-beta.1/docs/release-notes/v2.0.0-beta.1-zh.md">查看完整更新说明</a> · <a href="https://cpamp-docs.seakee.dev/next/">v2 部署与升级文档</a>
