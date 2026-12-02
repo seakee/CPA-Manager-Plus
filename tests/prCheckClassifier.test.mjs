@@ -205,7 +205,9 @@ describe('PR check classifier', () => {
   });
 
   it('runs frontend checks for README changes', () => {
-    expect(classifyChangedFiles(['README.md'])).toEqual({ ...noChecks, frontend: true });
+    for (const filePath of ['README.md', 'README_CN.md', 'README_JA.md']) {
+      expect(classifyChangedFiles([filePath])).toEqual({ ...noChecks, frontend: true });
+    }
   });
 
   it('runs frontend checks for the legacy Pages redirect site', () => {

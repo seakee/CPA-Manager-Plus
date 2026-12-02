@@ -323,7 +323,8 @@ The preflight validates all of the following before building or publishing:
 - for `1.x`, the candidate SHA is the current `main` tip, `main` is a
   two-parent `dev -> main` promotion merge, `dev` is the two-parent release-PR
   merge, the final `main` tree exactly matches the promoted `dev` tree, and the
-  release merge introduces exactly the three versioned release files and no
+  release merge introduces exactly the three required versioned release files
+  (plus optional `docs/release-notes/<tag>-ja.md` when included) and no
   unrelated changes.
 
 There is no commit-log or previous-tag fallback. A missing note or post stops
@@ -431,8 +432,9 @@ both evidence files are non-empty before uploading `v2-release-dry-run-<tag>`.
 Release jobs share a non-canceling `release-publish` concurrency group, so two
 tags cannot publish concurrently. `release-telegram-recovery.yml` supports
 recovering Telegram notifications for both 1.x tags (dispatched from `main`,
-verifying the 3 immutable 1.x files) and published v2 Beta tags (dispatched
-from `v2`, verifying all 4 immutable v2 files including `-ja.md`).
+verifying the 3 required immutable 1.x files plus optional `-ja.md` when
+present) and published v2 Beta tags (dispatched from `v2`, verifying all 4
+immutable v2 files including `-ja.md`).
 Telegram delivery is deliberately non-blocking after the GitHub Release is
 created. The job summary records `sent`, `skipped-config`,
 `skipped-missing-post`, `skipped-invalid-thread`, or `failed-delivery` without

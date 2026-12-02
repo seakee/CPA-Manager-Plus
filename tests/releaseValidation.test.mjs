@@ -896,6 +896,72 @@ ${JSON.stringify(beta2Metadata, null, 2)}
       })
     ).toThrow(/is an ancestor of origin\/v2/);
   });
+
+  it('rejects trailing-slash or domain-variant Telegram/QQ links in en and ja release notes', () => {
+    const tag = 'v2.0.0-beta.2';
+    const link = (lang) =>
+      `https://github.com/cpamp-hq/cpamp/blob/${tag}/docs/release-notes/${tag}-${lang}.md`;
+    const zh = `Notes ${link('en')} ${link('ja')} https://github.com/cpamp-hq/cpamp/issues https://t.me/cpa_mp https://qm.qq.com/q/p75iBd47Xc`;
+    const enClean = `Notes ${link('zh')} ${link('ja')} https://github.com/cpamp-hq/cpamp/issues`;
+    const jaClean = `Notes ${link('zh')} ${link('en')} https://github.com/cpamp-hq/cpamp/issues`;
+    for (const leaked of [
+      'https://t.me/cpa_mp/',
+      'https://telegram.me/cpa_mp',
+      'https://qm.qq.com/q/p75iBd47Xc/',
+    ]) {
+      expect(() =>
+        validateReleaseNotes({
+          tag,
+          chinese: zh,
+          english: `${enClean} ${leaked}`,
+          japanese: jaClean,
+          enforceFeedbackChannels: true,
+        })
+      ).toThrow(/English release notes must not include Chinese-only Telegram or QQ group links/);
+
+      expect(() =>
+        validateReleaseNotes({
+          tag,
+          chinese: zh,
+          english: enClean,
+          japanese: `${jaClean} ${leaked}`,
+          enforceFeedbackChannels: true,
+        })
+      ).toThrow(/Japanese release notes must not include Chinese-only Telegram or QQ group links/);
+    }
+  });
+
+  it('accepts a 1.x release PR merge that includes optional Japanese release notes', () => {
+    const tag = 'v1.15.0';
+    const mainSha = '1'.repeat(40);
+    const mainPrev = '2'.repeat(40);
+    const devSha = '3'.repeat(40);
+    const devPrev = '4'.repeat(40);
+    const devBranch = '5'.repeat(40);
+    const treeSha = '6'.repeat(40);
+    const git = (args) => {
+      if (args[0] === 'rev-parse' && args[2] === `${mainSha}^{commit}`) return mainSha;
+      if (args[0] === 'rev-parse' && args[2] === 'origin/main^{commit}') return mainSha;
+      if (args[0] === 'rev-parse' && args[2] === 'origin/dev^{commit}') return devSha;
+      if (args[0] === 'rev-parse' && args[2] === `refs/tags/${tag}^{commit}`) return mainSha;
+      if (args[0] === 'rev-parse' && args[2] === `${mainSha}^{tree}`) return treeSha;
+      if (args[0] === 'rev-parse' && args[2] === `${devSha}^{tree}`) return treeSha;
+      if (args[0] === 'rev-list' && args[4] === mainSha) return `${mainSha} ${mainPrev} ${devSha}`;
+      if (args[0] === 'rev-list' && args[4] === devSha) return `${devSha} ${devPrev} ${devBranch}`;
+      if (args[0] === 'diff' && args[1] === '--name-status') {
+        return [
+          `A\tdocs/release-notes/${tag}-zh.md`,
+          `A\tdocs/release-notes/${tag}-en.md`,
+          `A\tdocs/release-notes/${tag}-ja.md`,
+          `A\tdocs/release-posts/${tag}-telegram.html`,
+        ].join('\n');
+      }
+      throw new Error(`Unexpected git call: ${args.join(' ')}`);
+    };
+
+    const result = validateReleaseTopology({ tag, sha: mainSha, git });
+    expect(result.changes).toHaveLength(4);
+  });
 });
 
 describe('v2 slot archive verification in verify-published-release', () => {

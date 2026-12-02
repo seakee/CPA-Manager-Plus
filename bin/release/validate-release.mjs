@@ -157,6 +157,8 @@ export const validateReleaseNotes = ({
   }
 
   if (enforceFeedbackChannels) {
+    const prohibitedNonChineseFeedbackPattern =
+      /https?:\/\/(?:t\.me|telegram\.me|qm\.qq\.com)(?:\/|$)/i;
     if (!chinese.includes(githubIssuesUrl)) {
       fail(`Chinese release notes must include GitHub Issues feedback link ${githubIssuesUrl}`);
     }
@@ -169,14 +171,22 @@ export const validateReleaseNotes = ({
     if (!english.includes(githubIssuesUrl)) {
       fail(`English release notes must include GitHub Issues feedback link ${githubIssuesUrl}`);
     }
-    if (english.includes(telegramGroupUrl) || english.includes(qqGroupUrl)) {
+    if (
+      english.includes(telegramGroupUrl) ||
+      english.includes(qqGroupUrl) ||
+      prohibitedNonChineseFeedbackPattern.test(english)
+    ) {
       fail('English release notes must not include Chinese-only Telegram or QQ group links');
     }
     if (hasJapanese) {
       if (!japanese.includes(githubIssuesUrl)) {
         fail(`Japanese release notes must include GitHub Issues feedback link ${githubIssuesUrl}`);
       }
-      if (japanese.includes(telegramGroupUrl) || japanese.includes(qqGroupUrl)) {
+      if (
+        japanese.includes(telegramGroupUrl) ||
+        japanese.includes(qqGroupUrl) ||
+        prohibitedNonChineseFeedbackPattern.test(japanese)
+      ) {
         fail('Japanese release notes must not include Chinese-only Telegram or QQ group links');
       }
     }
@@ -355,9 +365,13 @@ export const validateReleaseTopology = ({
   const devParents = commitParents(git, devSha);
   if (devParents.length !== 2) fail(`Current dev ${devSha} must be the release PR merge commit`);
 
-  const expected = releasePaths(tag);
-  const expectedFiles = new Set(Object.values(expected));
   const changes = changedNames(git, devParents[0], devSha);
+  const includeJapanese = changes.some(
+    ({ status, path: filePath }) =>
+      status === 'A' && filePath === `docs/release-notes/${tag}-ja.md`
+  );
+  const expected = releasePaths(tag, { includeJapanese });
+  const expectedFiles = new Set(Object.values(expected));
   const changedFiles = new Set(changes.map(({ path: filePath }) => filePath));
   const invalidChanges = changes.filter(
     ({ status, path: filePath }) => status !== 'A' || !expectedFiles.has(filePath)
