@@ -111,6 +111,7 @@ export function SiwcBindDialog({
   const [pollRetrying, setPollRetrying] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [copiedUrl, setCopiedUrl] = useState<string | null>(null);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   if (open !== prevOpen) {
     setPrevOpen(open);
@@ -126,6 +127,7 @@ export function SiwcBindDialog({
       setPollRetrying(false);
       setSubmitting(false);
       setCopiedUrl(null);
+      setErrorMessage(null);
     }
   }
 
@@ -261,6 +263,7 @@ export function SiwcBindDialog({
     setPollRetrying(false);
     setSubmitting(false);
     setCopiedUrl(null);
+    setErrorMessage(null);
     setPhase('select');
   }, [abortCurrentRun]);
 
@@ -342,6 +345,8 @@ export function SiwcBindDialog({
           submittingRef.current = false;
           clearTimersAndAbort();
           setSubmitting(false);
+          const detail = typeof statusResponse.error === 'string' ? statusResponse.error.trim() : '';
+          setErrorMessage(detail || null);
           setPhase('error');
           return 'error';
         }
@@ -396,6 +401,7 @@ export function SiwcBindDialog({
     setPollRetrying(false);
     setSubmitting(false);
     setCopiedUrl(null);
+    setErrorMessage(null);
     setPhase('starting');
 
     const startHandle = createSiwcStart(targetName, {
@@ -818,6 +824,9 @@ export function SiwcBindDialog({
               <div className={oauthStyles.dialogStateTitle} role="alert">
                 {t(`siwc.${phase}`)}
               </div>
+              {phase === 'error' && errorMessage && (
+                <p className={oauthStyles.dialogStateHint}>{errorMessage}</p>
+              )}
               <div className={oauthStyles.dialogStateActions}>
                 {phase !== 'unsupported' && (
                   <Button variant="primary" size="sm" onClick={handleRestart}>

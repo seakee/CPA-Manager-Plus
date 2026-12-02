@@ -640,7 +640,81 @@ describe('SiwcBindDialog', () => {
     });
 
     expect(readText(renderer.toJSON())).toContain('siwc.error');
+    expect(readText(renderer.toJSON())).toContain('access_denied');
     expect(mocks.cancelV8OAuthSession).not.toHaveBeenCalled();
+  });
+
+  it('displays backend error detail on status error and clears it on restart or reopen', async () => {
+    const detail = 'Failed to exchange SIWC authorization code; start a new binding';
+    mocks.authFilesList.mockResolvedValue({
+      files: [makeCodexTarget({ name: 'codex-1.json' })],
+    });
+    mocks.getV8OAuthStatus.mockResolvedValueOnce({
+      status: 'error',
+      error: `  ${detail}  `,
+    });
+
+    const renderer = await mount(
+      <SiwcBindDialog open onClose={vi.fn()} onViewAccounts={vi.fn()} />
+    );
+
+    await act(async () => {
+      findButton(renderer, 'siwc.start').props.onClick();
+      await flushMicrotasks();
+    });
+
+    const firstPoll = activeTimersByDelay(3000)[0];
+    await act(async () => {
+      firstPoll.callback();
+      await flushMicrotasks();
+    });
+
+    const errorText = readText(renderer.toJSON());
+    expect(errorText).toContain('siwc.error');
+    expect(errorText).toContain(detail);
+    expect(mocks.cancelV8OAuthSession).not.toHaveBeenCalled();
+
+    await act(async () => {
+      findButton(renderer, 'siwc.retry').props.onClick();
+      await flushMicrotasks();
+    });
+    expect(readText(renderer.toJSON())).not.toContain(detail);
+    expect(findButton(renderer, 'siwc.start')).toBeDefined();
+
+    // Trigger a second error with backend detail, then close & reopen -> error detail must be cleared.
+    mocks.getV8OAuthStatus.mockResolvedValueOnce({
+      status: 'error',
+      error: detail,
+    });
+    await act(async () => {
+      findButton(renderer, 'siwc.start').props.onClick();
+      await flushMicrotasks();
+    });
+    const secondPolls = activeTimersByDelay(3000);
+    const secondPoll = secondPolls[secondPolls.length - 1]!;
+    await act(async () => {
+      secondPoll.callback();
+      await flushMicrotasks();
+    });
+    expect(readText(renderer.toJSON())).toContain(detail);
+
+    await act(async () => {
+      renderer.update(<SiwcBindDialog open={false} onClose={vi.fn()} onViewAccounts={vi.fn()} />);
+      await flushMicrotasks();
+    });
+    await act(async () => {
+      renderer.update(<SiwcBindDialog open onClose={vi.fn()} onViewAccounts={vi.fn()} />);
+      await flushMicrotasks();
+    });
+
+    mocks.startSiwcBind.mockRejectedValueOnce(Object.assign(new Error('boom'), { status: 500 }));
+    await act(async () => {
+      findButton(renderer, 'siwc.start').props.onClick();
+      await flushMicrotasks();
+    });
+    const reopenedErrorText = readText(renderer.toJSON());
+    expect(reopenedErrorText).toContain('siwc.error');
+    expect(reopenedErrorText).not.toContain(detail);
   });
 
   it('cancels the active session immediately on close while waiting, on the captured connection', async () => {
