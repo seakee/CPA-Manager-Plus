@@ -13,15 +13,18 @@ from unittest.mock import patch
 
 REPO = Path(__file__).resolve().parents[1]
 OFFICIAL_SHA = "e48c85c75a19adae186cbee590f6e6143fd8085417d8066b545e8533877175f7"
+OFFICIAL_ARM64_SHA = "4a5b43cc3700d36c72b7c1953e9b11eca0888c13b789ea2f99471117504a7d5d"
 
 
-def stage_renderer(root, fixture_sha):
+def stage_renderer(root, fixture_sha, fixture_arm64_sha=None):
     root = Path(root)
     root.mkdir(parents=True, exist_ok=True)
     source = (REPO / "bin/release/render-embedded-compose.mjs").read_text()
     # Test-only snapshot: no mutable pin, setter, production runCli, or CLI dispatch.
     source = source.split("export function runCli(", 1)[0]
     source = source.replace(OFFICIAL_SHA, fixture_sha)
+    if fixture_arm64_sha is not None:
+        source = source.replace(OFFICIAL_ARM64_SHA, fixture_arm64_sha)
     source = source.replace(
         "const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');",
         "const repoRoot = " + json.dumps(str(REPO)) + ";",
@@ -93,18 +96,20 @@ def create_archives(root):
             path = root / name
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(content)
-        fixture_sha = hashlib.sha256(fixtures.ROLE_BINARIES["ingress"]).hexdigest()
+        fixture_sha = hashlib.sha256(fixtures.ROLE_BINARIES_BY_ARCH["amd64"]["ingress"]).hexdigest()
+        fixture_arm64_sha = hashlib.sha256(fixtures.ROLE_BINARIES_BY_ARCH["arm64"]["ingress"]).hexdigest()
         api = files["tests/fixtures/r1-embedded-api-transport.json"]
         archives = {}
         for role in fixtures.subject.ROLES:
             archives[role] = root / (role + ".oci.tar")
             fixtures.make_oci(archives[role], role, license_bytes, api_contract=api)
         with patch.object(fixtures.subject, "CPA_SHA", fixture_sha), patch.object(
+                fixtures.subject, "CPA_ARM64_SHA", fixture_arm64_sha), patch.object(
                 fixtures.subject, "CPA_LICENSE_SHA", hashlib.sha256(b"official").hexdigest()):
             receipt = fixtures.subject.verify(archives, fixtures.SHA, fixtures.EVENT, root)
         (root / "candidate-evidence.json").write_text(json.dumps(receipt))
-        module, runner = stage_renderer(root, fixture_sha)
-        return {"module": str(module), "runner": str(runner), "sha": fixture_sha}
+        module, runner = stage_renderer(root, fixture_sha, fixture_arm64_sha)
+        return {"module": str(module), "runner": str(runner), "sha": fixture_sha, "arm64Sha": fixture_arm64_sha}
     finally:
         fixtures.EmbeddedCandidateContracts.tearDownClass()
 

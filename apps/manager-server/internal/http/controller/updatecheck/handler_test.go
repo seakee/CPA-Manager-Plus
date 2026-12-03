@@ -245,7 +245,7 @@ func TestUpdateCheckHandlerSlotRoutesAndAuth(t *testing.T) {
 	}
 
 	svc := updatechecksvc.New(st, "v2.0.0-beta.1", strings.Repeat("b", 40), false)
-	svc.WithLauncherClient(client)
+	svc.WithLauncherClient(client).WithHostPlatform("linux", "amd64")
 	var snapshotFail bool
 	svc.WithPreSlotSnapshot(func(_ context.Context, target string) (string, int, error) {
 		if snapshotFail {
@@ -518,7 +518,7 @@ func TestUpdateCheckHandlerPreSwitchFenceWithAppContextAndTrialHoldGate(t *testi
 	}
 
 	appCtx := app.FromExisting(cfg, st, nil, time.Now().UnixMilli(), nil, nil, nil, "cpamp")
-	appCtx.UpdateCheckService.WithLauncherClient(client)
+	appCtx.UpdateCheckService.WithLauncherClient(client).WithHostPlatform("linux", "amd64")
 	h := &Handler{App: appCtx}
 
 	gate := middleware.NewTrialHoldGate(false, tokenFile)
@@ -754,7 +754,7 @@ func TestUpdateCheckHandlerSlotSwitchClientAttemptIDValidationAndPassthrough(t *
 	}
 
 	appCtx := app.FromExisting(cfg, st, nil, time.Now().UnixMilli(), nil, nil, nil, "cpamp")
-	appCtx.UpdateCheckService.WithLauncherClient(launcherClient)
+	appCtx.UpdateCheckService.WithLauncherClient(launcherClient).WithHostPlatform("linux", "amd64")
 	h := &Handler{App: appCtx}
 
 	// Malformed attempt_id on activate -> 400 invalid_request

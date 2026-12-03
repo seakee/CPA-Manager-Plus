@@ -97,6 +97,18 @@ function isInProgressPhase(phase?: SlotPrepareOperation['phase']): boolean {
   return phase === 'downloading' || phase === 'verifying' || phase === 'staging';
 }
 
+function findMatchedSlotAsset(
+  assets: ReadonlyArray<SlotAsset> | undefined,
+  hostPlatform?: string
+): SlotAsset | undefined {
+  if (!assets?.length) return undefined;
+  const normalizedHostPlatform = hostPlatform?.trim();
+  if (normalizedHostPlatform) {
+    return assets.find((asset) => asset.platform === normalizedHostPlatform);
+  }
+  return assets.find((asset) => asset.platform.startsWith('linux/'));
+}
+
 interface ParsedSemver {
   major: number;
   minor: number;
@@ -609,9 +621,12 @@ export function ManagerUpdatePage({
   }, [activeSelfUpdate?.staged_slots, optimisticStaged]);
 
   const targetVersion = info?.release.version ?? '';
-  const targetHasSlotAsset = Boolean(
-    info?.distribution.slot?.assets?.some((asset: SlotAsset) => asset.platform.startsWith('linux/'))
+  const hostPlatform = status?.host_platform;
+  const matchedSlotAsset = useMemo(
+    () => findMatchedSlotAsset(info?.distribution.slot?.assets, hostPlatform),
+    [info?.distribution.slot?.assets, hostPlatform]
   );
+  const targetHasSlotAsset = Boolean(matchedSlotAsset);
   const directSlotUpgradeReady = Boolean(
     available &&
       info &&
@@ -2509,12 +2524,7 @@ export function ManagerUpdatePage({
     info && ['stable', 'rc', 'beta'].includes(info.release.stage)
       ? t('manager_updates.' + info.release.stage)
       : info?.release.stage || '';
-  const matchedSlotAssetSize = useMemo(() => {
-    const assets = info?.distribution.slot?.assets;
-    if (!assets?.length) return 0;
-    const linuxAsset = assets.find((asset) => asset.platform.startsWith('linux/')) ?? assets[0];
-    return linuxAsset?.size ?? 0;
-  }, [info]);
+  const matchedSlotAssetSize = matchedSlotAsset?.size ?? 0;
 
   const showRollbackControl = Boolean(
     activeSelfUpdate?.active_slot &&

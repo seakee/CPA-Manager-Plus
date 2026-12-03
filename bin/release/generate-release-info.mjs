@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -25,6 +25,7 @@ import {
   v2DockerVersionTag,
   v2DockerRoleTag,
   v2NativeArchiveName,
+  v2NativeArchiveNames,
   v2ReleaseLanguages,
   v2SlotArchiveName,
 } from './update-contract.mjs';
@@ -546,18 +547,63 @@ const normalizeSlotDistributionInput = (tag, options = {}) => {
   const assets = [...(explicitAssets || []), ...fromArchives];
   if (assets.length === 0) return undefined;
   return {
-    assets: assets.map((asset) => ({
-      name: asset.name,
-      platform: asset.platform,
-      sha256: asset.sha256,
-      size: asset.size,
-      min_base_epoch: asset.min_base_epoch,
-      schema_generation: asset.schema_generation,
-    })),
+    assets: assets
+      .map((asset) => ({
+        name: asset.name,
+        platform: asset.platform,
+        sha256: asset.sha256,
+        size: asset.size,
+        min_base_epoch: asset.min_base_epoch,
+        schema_generation: asset.schema_generation,
+      }))
+      .sort((left, right) => (left.name < right.name ? -1 : left.name > right.name ? 1 : 0)),
   };
 };
 
-const buildV2ReleaseInfo = (tag, sha, metadata, pairingInput, slotDistribution) => {
+const normalizeNativeDistributionInput = (tag, options = {}) => {
+  const expectedNames = v2NativeArchiveNames(tag, v2Platforms);
+  const archivePaths = [
+    ...(options.nativeArchive ? [options.nativeArchive] : []),
+    ...(Array.isArray(options.nativeArchives) ? options.nativeArchives : []),
+  ];
+  if (archivePaths.length === 0) {
+    return expectedNames;
+  }
+  const seenNames = new Set();
+  for (const archivePath of archivePaths) {
+    if (!existsSync(archivePath) || !statSync(archivePath).isFile()) {
+      throw new Error(`Native archive not found: ${archivePath}`);
+    }
+    const bytes = readFileSync(archivePath);
+    if (bytes.length < 2 || bytes[0] !== 0x1f || bytes[1] !== 0x8b) {
+      throw new Error(`Native archive ${archivePath} must be a non-empty gzip tarball`);
+    }
+    const actualName = path.basename(archivePath);
+    if (!expectedNames.includes(actualName)) {
+      throw new Error(
+        `Unexpected native archive filename ${actualName} for ${tag}; expected one of ${expectedNames.join(', ')}`
+      );
+    }
+    if (seenNames.has(actualName)) {
+      throw new Error(`Duplicate native archive provided: ${actualName}`);
+    }
+    seenNames.add(actualName);
+  }
+  const missingNames = expectedNames.filter((name) => !seenNames.has(name));
+  if (missingNames.length > 0) {
+    throw new Error(`Missing required native archive(s) for ${tag}: ${missingNames.join(', ')}`);
+  }
+  return expectedNames;
+};
+
+const buildV2ReleaseInfo = (
+  tag,
+  sha,
+  metadata,
+  pairingInput,
+  nativeAssetNames,
+  slotDistribution
+) => {
   const pairing = validateV2Pairing(pairingInput, { tag, sourceCommit: sha });
   const versionTag = v2DockerVersionTag(tag);
   const images = v2ImageRegistries.flatMap((registry) =>
@@ -571,7 +617,7 @@ const buildV2ReleaseInfo = (tag, sha, metadata, pairingInput, slotDistribution) 
   );
   const distribution = {
     docker: { version_tag: versionTag, images },
-    native: { assets: [v2NativeArchiveName(tag)] },
+    native: { assets: nativeAssetNames },
     compose: { filename: v2EmbeddedComposeFilename, sha256: pairing.compose.sha256 },
   };
   if (slotDistribution !== undefined) {
@@ -601,7 +647,7 @@ const buildV2ReleaseInfo = (tag, sha, metadata, pairingInput, slotDistribution) 
       },
     },
     tag,
-    { allowV2Beta: true }
+    { allowV2Beta: true, requireDualArch: true }
   );
 };
 
@@ -612,8 +658,16 @@ export function generateReleaseInfo(tag, sha, chineseNotes, options = {}) {
     throw new Error('--allow-ephemeral-slot-key requires dryRun === true');
   }
   if (parseVersion(tag).core[0] === '2') {
+    const nativeAssetNames = normalizeNativeDistributionInput(tag, options);
     const slotDistribution = normalizeSlotDistributionInput(tag, options);
-    return buildV2ReleaseInfo(tag, sha, metadata, options.pairing, slotDistribution);
+    return buildV2ReleaseInfo(
+      tag,
+      sha,
+      metadata,
+      options.pairing,
+      nativeAssetNames,
+      slotDistribution
+    );
   }
   return validateInfo(
     {
@@ -636,6 +690,7 @@ const parseCliArguments = (argumentsList) => {
     dryRun: process.env.DRY_RUN === 'true',
     explicitDryRun: false,
     allowEphemeralSlotKey: false,
+    nativeArchives: [],
     slotArchives: [],
   };
   const positional = [];
@@ -672,6 +727,10 @@ const parseCliArguments = (argumentsList) => {
       const value = argumentsList[++index];
       if (!value) throw new Error('--slot-archive requires a path');
       options.slotArchives.push(value);
+    } else if (argument === '--native-archive') {
+      const value = argumentsList[++index];
+      if (!value) throw new Error('--native-archive requires a path');
+      options.nativeArchives.push(value);
     } else if (argument === '--slot-info') {
       const value = argumentsList[++index];
       if (!value) throw new Error('--slot-info requires a path');
@@ -720,6 +779,9 @@ const runCli = () => {
     infoOptions.pairing = JSON.parse(readFileSync(options.pairingPath, 'utf8'));
     if (options.slotArchives.length > 0) {
       infoOptions.slotArchives = options.slotArchives;
+    }
+    if (options.nativeArchives.length > 0) {
+      infoOptions.nativeArchives = options.nativeArchives;
     }
     if (options.slotInfoPath) {
       infoOptions.slot = JSON.parse(readFileSync(options.slotInfoPath, 'utf8'));

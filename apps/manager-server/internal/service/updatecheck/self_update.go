@@ -129,6 +129,25 @@ func (s *Service) SetCurrentSchemaGeneration(gen int) {
 	s.currentSchemaGen = gen
 }
 
+// WithHostPlatform overrides the reported host OS/architecture (intended for tests
+// exercising Linux slot workflows on non-Linux developer hosts).
+func (s *Service) WithHostPlatform(goos, goarch string) *Service {
+	s.SetHostPlatform(goos, goarch)
+	return s
+}
+
+// SetHostPlatform overrides the reported host OS/architecture.
+func (s *Service) SetHostPlatform(goos, goarch string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if trimmed := strings.TrimSpace(goos); trimmed != "" {
+		s.hostOS = trimmed
+	}
+	if trimmed := strings.TrimSpace(goarch); trimmed != "" {
+		s.slotArch = trimmed
+	}
+}
+
 func (s *Service) slotActivateTimeout() time.Duration {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -138,22 +157,19 @@ func (s *Service) slotActivateTimeout() time.Duration {
 	return DefaultSlotActivateTimeout
 }
 
-func (s *Service) slotSettings() (launcher *LauncherClient, currentVer, baseVer, activeSlot string, schemaGen int, fenceFn PreActivateFenceFunc, snapFn PreSlotSnapshotFunc, slotArch, releaseBase string) {
+func (s *Service) slotSettings() (launcher *LauncherClient, currentVer, baseVer, activeSlot string, schemaGen int, fenceFn PreActivateFenceFunc, snapFn PreSlotSnapshotFunc, hostPlatform, releaseBase string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	schemaGen = s.currentSchemaGen
 	if schemaGen < 1 {
 		schemaGen = 1
 	}
-	slotArch = strings.TrimSpace(s.slotArch)
-	if slotArch == "" {
-		slotArch = "amd64"
-	}
+	hostPlatform = s.hostPlatformLocked()
 	releaseBase = strings.TrimRight(s.releaseBaseURL, "/")
 	if releaseBase == "" {
 		releaseBase = Repository
 	}
-	return s.launcher, s.current, s.baseImageVersion, s.activeSlot, schemaGen, s.preActivateFence, s.preSlotSnapshot, slotArch, releaseBase
+	return s.launcher, s.current, s.baseImageVersion, s.activeSlot, schemaGen, s.preActivateFence, s.preSlotSnapshot, hostPlatform, releaseBase
 }
 
 func (s *Service) attachSelfUpdateStatus(ctx context.Context, out Status) Status {
@@ -276,8 +292,22 @@ func findSlotAssetForPlatform(info ReleaseInfo, platform string) (SlotAsset, boo
 	return SlotAsset{}, false
 }
 
+func resolveSlotPlatform(hostPlatform string) (string, error) {
+	platform := strings.TrimSpace(hostPlatform)
+	switch platform {
+	case "linux/amd64", "linux/arm64":
+		return platform, nil
+	default:
+		return "", &SelfUpdateError{
+			Code:       "unsupported_platform",
+			Message:    fmt.Sprintf("unsupported host platform %q for slot self-update", platform),
+			HTTPStatus: http.StatusUnprocessableEntity,
+		}
+	}
+}
+
 func (s *Service) PrepareSlot(ctx context.Context, input PrepareSlotInput) (SelfUpdateStatus, error) {
-	launcher, _, baseVer, _, schemaGen, _, _, slotArch, releaseBase := s.slotSettings()
+	launcher, _, baseVer, _, schemaGen, _, _, hostPlatform, releaseBase := s.slotSettings()
 	if launcher == nil {
 		return SelfUpdateStatus{}, &SelfUpdateError{
 			Code:       "self_update_unsupported",
@@ -350,7 +380,10 @@ func (s *Service) PrepareSlot(ctx context.Context, input PrepareSlotInput) (Self
 		}
 	}
 
-	platform := "linux/" + slotArch
+	platform, err := resolveSlotPlatform(hostPlatform)
+	if err != nil {
+		return SelfUpdateStatus{}, err
+	}
 	asset, ok := findSlotAssetForPlatform(*st.Target, platform)
 	if !ok {
 		return SelfUpdateStatus{}, &SelfUpdateError{
@@ -382,7 +415,7 @@ func (s *Service) PrepareSlot(ctx context.Context, input PrepareSlotInput) (Self
 }
 
 func (s *Service) UploadSlot(ctx context.Context, version string, body io.Reader, contentLength int64) (SelfUpdateStatus, error) {
-	launcher, _, baseVer, _, schemaGen, _, _, slotArch, _ := s.slotSettings()
+	launcher, _, baseVer, _, schemaGen, _, _, hostPlatform, _ := s.slotSettings()
 	if launcher == nil {
 		return SelfUpdateStatus{}, &SelfUpdateError{
 			Code:       "self_update_unsupported",
@@ -407,6 +440,11 @@ func (s *Service) UploadSlot(ctx context.Context, version string, body io.Reader
 			Message:    "slot archive exceeds 192 MiB limit",
 			HTTPStatus: http.StatusRequestEntityTooLarge,
 		}
+	}
+
+	platform, err := resolveSlotPlatform(hostPlatform)
+	if err != nil {
+		return SelfUpdateStatus{}, err
 	}
 
 	var expectedSHA256 string
@@ -436,7 +474,7 @@ func (s *Service) UploadSlot(ctx context.Context, version string, body io.Reader
 					HTTPStatus: http.StatusUnprocessableEntity,
 				}
 			}
-			if asset, ok := findSlotAssetForPlatform(*matched, "linux/"+slotArch); ok {
+			if asset, ok := findSlotAssetForPlatform(*matched, platform); ok {
 				expectedSHA256 = asset.SHA256
 			}
 		}

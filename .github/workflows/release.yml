@@ -224,14 +224,7 @@ jobs:
           mkdir -p dist/release/native
           cp apps/web/dist/panel/management.html dist/release/management.html
           if [ "${RELEASE_MAJOR}" = "2" ]; then
-            cp "dist/native/cpamp-native-v2_${RELEASE_TAG}_linux_amd64.tar.gz" dist/release/native/
             used_ephemeral_slot_key="false"
-            slot_stage="${RUNNER_TEMP}/cpamp-slot-stage"
-            rm -rf "${slot_stage}"
-            mkdir -p "${slot_stage}"
-            tar -xzf "dist/release/native/cpamp-native-v2_${RELEASE_TAG}_linux_amd64.tar.gz" \
-              --strip-components=1 -C "${slot_stage}"
-            rm -f "${slot_stage}/share/cpamp/provenance.json"
             slot_key_args=()
             if [ -n "${CPAMP_SLOT_SIGNING_PRIVATE_KEY:-}" ]; then
               slot_key_args+=(
@@ -240,6 +233,7 @@ jobs:
               )
             elif [ "${DRY_RUN}" = "true" ]; then
               slot_dry_keys="${RUNNER_TEMP}/cpamp-slot-dryrun-keys"
+              rm -rf "${slot_dry_keys}"
               node bin/release/cpamp-slot-sign.mjs keygen --key-id cpamp-dry-run-2026 --out-dir "${slot_dry_keys}"
               slot_key_args+=(
                 --private-key "${slot_dry_keys}/cpamp-dry-run-2026.priv.pem"
@@ -252,15 +246,40 @@ jobs:
               echo "CPAMP_SLOT_SIGNING_PRIVATE_KEY secret is required to package ${RELEASE_TAG} slot archive." >&2
               exit 1
             fi
-            node bin/release/package-cpamp-slot.mjs \
-              --root "${slot_stage}" \
-              --version "${RELEASE_TAG}" \
-              --source-commit "${GITHUB_SHA}" \
-              --platform linux/amd64 \
-              --min-base-epoch 1 \
-              --schema-generation 1 \
-              "${slot_key_args[@]}" \
-              --out "dist/release/cpamp-slot_${RELEASE_TAG}_linux_amd64.tar.gz"
+            slot_verify_dry_run="false"
+            slot_verify_ephemeral="false"
+            slot_verify_pubkey=""
+            if [ "${used_ephemeral_slot_key}" = "true" ]; then
+              slot_verify_dry_run="true"
+              slot_verify_ephemeral="true"
+              slot_verify_pubkey="${slot_dry_keys}/cpamp-dry-run-2026.pub.json"
+            fi
+            for arch in amd64 arm64; do
+              native_archive="dist/native/cpamp-native-v2_${RELEASE_TAG}_linux_${arch}.tar.gz"
+              if [ ! -f "${native_archive}" ]; then
+                echo "Missing native v2 archive: ${native_archive}" >&2
+                exit 1
+              fi
+              cp "${native_archive}" dist/release/native/
+              slot_stage="${RUNNER_TEMP}/slot_stage_${arch}"
+              rm -rf "${slot_stage}"
+              mkdir -p "${slot_stage}"
+              tar -xzf "dist/release/native/cpamp-native-v2_${RELEASE_TAG}_linux_${arch}.tar.gz" \
+                --strip-components=1 -C "${slot_stage}"
+              rm -f "${slot_stage}/share/cpamp/provenance.json"
+              slot_out="dist/release/cpamp-slot_${RELEASE_TAG}_linux_${arch}.tar.gz"
+              node bin/release/package-cpamp-slot.mjs \
+                --root "${slot_stage}" \
+                --version "${RELEASE_TAG}" \
+                --source-commit "${GITHUB_SHA}" \
+                --platform "linux/${arch}" \
+                --min-base-epoch 1 \
+                --schema-generation 1 \
+                "${slot_key_args[@]}" \
+                --out "${slot_out}"
+              node --input-type=module -e "import { extractSlotMetadataFromArchive } from './bin/release/generate-release-info.mjs'; import { resolveSlotPublicKeyHex } from './bin/release/cpamp-slot-sign.mjs'; const [archivePath, tag, expectedPlatform, dryRunRaw, ephemeralRaw, publicKeyPath] = process.argv.slice(1); const meta = extractSlotMetadataFromArchive(archivePath, tag, { dryRun: dryRunRaw === 'true', allowEphemeralSlotKey: ephemeralRaw === 'true', ...(publicKeyPath ? { slotPublicKeyHex: resolveSlotPublicKeyHex(publicKeyPath) } : {}) }); if (meta.platform !== expectedPlatform) throw new Error('Expected verified slot platform ' + expectedPlatform + ', got ' + meta.platform);" \
+                "${slot_out}" "${RELEASE_TAG}" "linux/${arch}" "${slot_verify_dry_run}" "${slot_verify_ephemeral}" "${slot_verify_pubkey}"
+            done
             if [ "${used_ephemeral_slot_key}" = "true" ]; then
               cp "${slot_dry_keys}/cpamp-dry-run-2026.pub.json" "dist/release/ephemeral-slot-signing-key.pub.json"
             fi
@@ -678,7 +697,7 @@ jobs:
           ref: ${{ github.sha }}
 
       - name: Set up QEMU
-        if: env.RELEASE_MAJOR == '1'
+        if: env.RELEASE_MAJOR == '1' || env.DRY_RUN == 'true' || needs.inspect_github_release.outputs.state != 'artifact'
         uses: docker/setup-qemu-action@96fe6ef7f33517b61c61be40b68a1882f3264fb8 # v4.2.0
 
       - name: Set up Docker Buildx
@@ -914,6 +933,7 @@ jobs:
           fi
           cp "${RUNNER_TEMP}/v2-embedded-candidate/docker-compose.v2-embedded.yml" dist/release/
           cp "${RUNNER_TEMP}/v2-embedded-candidate/embedded-release-pairing.json" dist/release/
+          native_args=()
           slot_args=()
           ephemeral_slot_args=()
           mode_flags=(--dry-run false --allow-v2-beta)
@@ -923,25 +943,38 @@ jobs:
               ephemeral_slot_args+=(--allow-ephemeral-slot-key --slot-public-key "${RUNNER_TEMP}/ephemeral-slot-signing-key.pub.json")
             fi
           fi
-          if [ -f "dist/release/cpamp-slot_${RELEASE_TAG}_linux_amd64.tar.gz" ]; then
-            slot_args+=(--slot-archive "dist/release/cpamp-slot_${RELEASE_TAG}_linux_amd64.tar.gz")
-          elif [ "${DRY_RUN}" != "true" ]; then
-            echo "STOP: missing signed slot archive dist/release/cpamp-slot_${RELEASE_TAG}_linux_amd64.tar.gz" >&2
-            exit 1
-          fi
+          for arch in amd64 arm64; do
+            native_archive="dist/release/native/cpamp-native-v2_${RELEASE_TAG}_linux_${arch}.tar.gz"
+            if [ ! -f "${native_archive}" ]; then
+              echo "STOP: missing native archive ${native_archive}" >&2
+              exit 1
+            fi
+            native_args+=(--native-archive "${native_archive}")
+            slot_archive="dist/release/cpamp-slot_${RELEASE_TAG}_linux_${arch}.tar.gz"
+            if [ ! -f "${slot_archive}" ]; then
+              echo "STOP: missing signed slot archive ${slot_archive}" >&2
+              exit 1
+            fi
+            slot_args+=(--slot-archive "${slot_archive}")
+          done
           node bin/release/generate-release-info.mjs "${RELEASE_TAG}" dist/release/release-info.json \
             "${mode_flags[@]}" --pairing dist/release/embedded-release-pairing.json \
-            ${ephemeral_slot_args[@]+"${ephemeral_slot_args[@]}"} ${slot_args[@]+"${slot_args[@]}"}
-          mv "dist/release/native/cpamp-native-v2_${RELEASE_TAG}_linux_amd64.tar.gz" dist/release/
+            ${ephemeral_slot_args[@]+"${ephemeral_slot_args[@]}"} "${native_args[@]}" "${slot_args[@]}"
+          for arch in amd64 arm64; do
+            mv "dist/release/native/cpamp-native-v2_${RELEASE_TAG}_linux_${arch}.tar.gz" dist/release/
+          done
           rmdir dist/release/native
           (
             cd dist/release
-            extra_slots=()
-            for f in cpamp-slot_*.tar.gz; do
-              [ -e "$f" ] && extra_slots+=("$f")
-            done
-            sha256sum "cpamp-native-v2_${RELEASE_TAG}_linux_amd64.tar.gz" ${extra_slots[@]+"${extra_slots[@]}"} management.html \
-              docker-compose.v2-embedded.yml embedded-release-pairing.json release-info.json > checksums.txt
+            sha256sum \
+              "cpamp-native-v2_${RELEASE_TAG}_linux_amd64.tar.gz" \
+              "cpamp-native-v2_${RELEASE_TAG}_linux_arm64.tar.gz" \
+              "cpamp-slot_${RELEASE_TAG}_linux_amd64.tar.gz" \
+              "cpamp-slot_${RELEASE_TAG}_linux_arm64.tar.gz" \
+              management.html \
+              docker-compose.v2-embedded.yml \
+              embedded-release-pairing.json \
+              release-info.json > checksums.txt
           )
           node bin/release/verify-published-release.mjs --tag "${RELEASE_TAG}" \
             --mode assets --assets-dir dist/release "${mode_flags[@]}" \
@@ -1296,6 +1329,9 @@ jobs:
           test -s dist/release/release-notes.md
           if [ "${RELEASE_MAJOR}" = "2" ]; then
             test -s "dist/release/cpamp-native-v2_${RELEASE_TAG}_linux_amd64.tar.gz"
+            test -s "dist/release/cpamp-native-v2_${RELEASE_TAG}_linux_arm64.tar.gz"
+            test -s "dist/release/cpamp-slot_${RELEASE_TAG}_linux_amd64.tar.gz"
+            test -s "dist/release/cpamp-slot_${RELEASE_TAG}_linux_arm64.tar.gz"
             test -s dist/release/docker-compose.v2-embedded.yml
             test -s dist/release/embedded-release-pairing.json
             test -s dist/release/release-info.json

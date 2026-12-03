@@ -19,6 +19,8 @@ import {
   isV2Version,
   v2EmbeddedComposeFilename,
   v2UpdateIndexFilename,
+  v2LegacyPlatforms,
+  v2Platforms,
   repository,
   legacyRepository,
 } from './update-contract.mjs';
@@ -48,7 +50,8 @@ export function verifyCandidate(release, info, sha, options = {}) {
       throw new Error('v2 compose asset digest mismatch');
   }
   const names = release.assets.map((a) => a.name).sort();
-  if (version.core[0] === '2') assertV2AssetSet(names, tag);
+  if (version.core[0] === '2')
+    assertV2AssetSet(names, tag, { platforms: info.supported_platforms.native });
   else if (JSON.stringify(names) !== JSON.stringify(expectedReleaseAssetNames(tag)))
     throw new Error('Incomplete release asset set');
   if (
@@ -87,28 +90,59 @@ export function verifyImage(inspected, info, options = {}) {
       (entry) => entry.role === role && entry.name === name && entry.tag === imageTag
     );
     const roleLabel = manifest?.labels?.['io.cpamp.candidate.role'];
-    // Buildx returns a single image config directly, not a platform-keyed map,
-    // for a linux/amd64 manifest. Accept a single-platform index as well.
-    const config = image?.config ? image : configs[0];
-    const linuxAmd64 = (platform) => platform?.os === 'linux' && platform.architecture === 'amd64';
-    const singlePlatform = manifest?.manifests === undefined
-      ? linuxAmd64(config)
-      : platforms.length === 1 && linuxAmd64(platforms[0].platform);
-    const labels = config?.config?.Labels;
+    const hasVerifiedLabels = (config) => {
+      const labels = config?.config?.Labels;
+      return (
+        labels?.['org.opencontainers.image.revision'] === info.release.source_commit &&
+        labels?.['org.opencontainers.image.version'] === tag.slice(1) &&
+        labels?.['org.opencontainers.image.source'] === repository &&
+        labels?.['io.cpamp.candidate.role'] === role
+      );
+    };
     if (
       !record ||
       !/^sha256:[0-9a-f]{64}$/.test(manifest?.digest) ||
       record.digest !== manifest.digest ||
-      (roleLabel !== undefined && roleLabel !== role) ||
-      (!image?.config && configs.length !== 1) ||
-      !singlePlatform ||
-      labels?.['org.opencontainers.image.revision'] !== info.release.source_commit ||
-      labels?.['org.opencontainers.image.version'] !== tag.slice(1) ||
-      labels?.['org.opencontainers.image.source'] !== repository ||
-      labels?.['io.cpamp.candidate.role'] !== role
-    )
+      (roleLabel !== undefined && roleLabel !== role)
+    ) {
       throw new Error('Image does not match verified release: ' + tag);
-    return manifest.digest;
+    }
+    if (JSON.stringify(record.platforms) === JSON.stringify(v2LegacyPlatforms)) {
+      // Buildx returns a single image config directly, not a platform-keyed map,
+      // for a linux/amd64 manifest. Accept a single-platform index as well.
+      const config = image?.config ? image : configs[0];
+      const linuxAmd64 = (platform) =>
+        platform?.os === 'linux' && platform.architecture === 'amd64';
+      const singlePlatform =
+        manifest?.manifests === undefined
+          ? linuxAmd64(config)
+          : platforms.length === 1 && linuxAmd64(platforms[0].platform);
+      if ((!image?.config && configs.length !== 1) || !singlePlatform || !hasVerifiedLabels(config)) {
+        throw new Error('Image does not match verified release: ' + tag);
+      }
+      return manifest.digest;
+    }
+    if (JSON.stringify(record.platforms) === JSON.stringify(v2Platforms)) {
+      const dualPlatformIndex =
+        Array.isArray(manifest?.manifests) &&
+        platforms.length === 2 &&
+        ['amd64', 'arm64'].every(
+          (arch) =>
+            platforms.filter((m) => m.platform?.os === 'linux' && m.platform.architecture === arch)
+              .length === 1
+        );
+      const hasBothPlatformConfigs =
+        !image?.config &&
+        configs.length === 2 &&
+        Boolean(image?.['linux/amd64']) &&
+        Boolean(image?.['linux/arm64']) &&
+        configs.every(hasVerifiedLabels);
+      if (!dualPlatformIndex || !hasBothPlatformConfigs) {
+        throw new Error('Image does not match verified release: ' + tag);
+      }
+      return manifest.digest;
+    }
+    throw new Error('Image does not match verified release: ' + tag);
   }
   if (
     !/^sha256:[0-9a-f]{64}$/.test(manifest?.digest) ||
