@@ -60,6 +60,7 @@ type DemoApiCallPayload = {
   method?: string;
   url?: string;
   authIndex?: string;
+  data?: unknown;
 };
 
 export type DemoQuotaStoreState = {
@@ -7570,6 +7571,38 @@ export const getDemoApiCallResult = (payload: DemoApiCallPayload = {}) => {
         subscription_active_until: matchedAuthFile
           ? matchedSubscriptionActiveUntil
           : new Date(now() + 23 * day).toISOString(),
+      };
+    }
+  } else if (requestUrl.includes('/rate-limit-reset-credits/consume')) {
+    let parsedData: Record<string, unknown> | null = null;
+    if (typeof payload.data === 'string' && payload.data.trim()) {
+      try {
+        const parsed = JSON.parse(payload.data);
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+          parsedData = parsed as Record<string, unknown>;
+        }
+      } catch {
+        parsedData = null;
+      }
+    } else if (payload.data && typeof payload.data === 'object' && !Array.isArray(payload.data)) {
+      parsedData = payload.data as Record<string, unknown>;
+    }
+    const creditId = typeof parsedData?.credit_id === 'string' ? parsedData.credit_id.trim() : '';
+    const redeemRequestId =
+      typeof parsedData?.redeem_request_id === 'string' ? parsedData.redeem_request_id.trim() : '';
+    if (!creditId || !redeemRequestId) {
+      statusCode = 400;
+      body = {
+        error: {
+          code: 'invalid_request',
+          message: 'credit_id and redeem_request_id are required',
+        },
+      };
+    } else {
+      body = {
+        code: 'reset',
+        credit: { id: creditId },
+        windows_reset: 2,
       };
     }
   } else if (requestUrl.includes('/rate-limit-reset-credits')) {

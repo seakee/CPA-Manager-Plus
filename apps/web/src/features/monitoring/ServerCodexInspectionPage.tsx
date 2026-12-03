@@ -70,6 +70,7 @@ import {
   codexInspectionTargetTypesToSelection,
   normalizeCodexInspectionTargetTypes,
 } from '@/features/monitoring/model/codexInspectionSettings';
+import { normalizeXaiInferenceUserAgent } from '@/utils/quota/constants';
 import {
   findCancellableRun,
   getRunStatusLabel,
@@ -256,8 +257,10 @@ const resolveServerCodexConfig = (
         ? config.retries
         : DEFAULT_SERVER_CODEX_CONFIG.retries,
     userAgent: config?.userAgent || DEFAULT_SERVER_CODEX_CONFIG.userAgent,
-    xaiInferenceUserAgent:
-      config?.xaiInferenceUserAgent || DEFAULT_SERVER_CODEX_CONFIG.xaiInferenceUserAgent,
+    xaiInferenceUserAgent: normalizeXaiInferenceUserAgent(
+      config?.xaiInferenceUserAgent,
+      DEFAULT_SERVER_CODEX_CONFIG.xaiInferenceUserAgent
+    ),
     xaiInferenceEnabled:
       config?.xaiInferenceEnabled ?? DEFAULT_SERVER_CODEX_CONFIG.xaiInferenceEnabled,
     xaiInferenceModel: config?.xaiInferenceModel || DEFAULT_SERVER_CODEX_CONFIG.xaiInferenceModel,

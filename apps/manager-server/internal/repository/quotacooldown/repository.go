@@ -16,6 +16,7 @@ type Repository interface {
 	UpsertActive(ctx context.Context, cooldown model.QuotaCooldownUpsert) (model.QuotaCooldown, error)
 	ListDue(ctx context.Context, nowMS int64, limit int) ([]model.QuotaCooldown, error)
 	ListActive(ctx context.Context) ([]model.QuotaCooldown, error)
+	GetActiveByID(ctx context.Context, id int64) (model.QuotaCooldown, bool, error)
 	MarkRecovered(ctx context.Context, id int64, recoveredAtMS int64) error
 	MarkSkipped(ctx context.Context, id int64, reason string) error
 	RecordFailure(ctx context.Context, id int64, reason string) error
@@ -185,7 +186,7 @@ func (r *repository) UpsertActive(ctx context.Context, cooldown model.QuotaCoold
 			end,
 			disabled_at_ms = min(disabled_at_ms, ?),
 			last_error = null,
-			updated_at_ms = ?
+			updated_at_ms = max(?, updated_at_ms + 1)
 		where id = ?`,
 			nullString(cooldown.AuthIndex),
 			nullString(cooldown.AccountSnapshot),
@@ -302,7 +303,7 @@ func (r *repository) MarkSkipped(ctx context.Context, id int64, reason string) e
 
 func (r *repository) RecordFailure(ctx context.Context, id int64, reason string) error {
 	now := time.Now().UnixMilli()
-	_, err := r.db.ExecContext(ctx, `update quota_cooldowns set last_error = ?, updated_at_ms = ? where id = ? and status = ?`, nullString(reason), now, id, model.QuotaCooldownStatusActive)
+	_, err := r.db.ExecContext(ctx, `update quota_cooldowns set last_error = ?, updated_at_ms = max(?, updated_at_ms + 1) where id = ? and status = ?`, nullString(reason), now, id, model.QuotaCooldownStatusActive)
 	return err
 }
 
@@ -311,6 +312,11 @@ const selectQuotaCooldowns = `select
 	owner, event_hash, pre_disabled_state, status, disabled_at_ms,
 	recovered_at_ms, last_error, created_at_ms, updated_at_ms
 from quota_cooldowns`
+
+func (r *repository) GetActiveByID(ctx context.Context, id int64) (model.QuotaCooldown, bool, error) {
+	item, found, err := getByID(ctx, r.db, id)
+	return item, found && item.Status == model.QuotaCooldownStatusActive, err
+}
 
 func getByID(ctx context.Context, q queryer, id int64) (model.QuotaCooldown, bool, error) {
 	row := q.QueryRowContext(ctx, selectQuotaCooldowns+` where id = ?`, id)

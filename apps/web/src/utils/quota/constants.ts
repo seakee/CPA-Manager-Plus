@@ -205,11 +205,41 @@ export const XAI_CLI_CHAT_PROXY_BASE_URL = 'https://cli-chat-proxy.grok.com/v1';
 export const DEFAULT_XAI_INSPECTION_MODEL = 'grok-4.5';
 export const DEFAULT_XAI_INSPECTION_PROMPT = 'Reply with exactly OK.';
 // xAI chat-proxy rejects Grok CLI versions older than 1.0.13 with HTTP 426.
-// Keep these identity headers on one version source so future bumps stay synchronized.
-export const XAI_GROK_CLIENT_VERSION = '1.0.44';
+// Keep this single client version source synchronized with apps/manager-server/internal/model/codex_inspection.go.
+export const XAI_GROK_CLIENT_VERSION = '1.0.46';
 export const XAI_GROK_USER_AGENT =
   `grok-pager/${XAI_GROK_CLIENT_VERSION} grok-shell/${XAI_GROK_CLIENT_VERSION} (macos; aarch64)`;
 export const XAI_INFERENCE_USER_AGENT = `xai-grok-workspace/${XAI_GROK_CLIENT_VERSION}`;
+
+export const LEGACY_DEFAULT_XAI_INFERENCE_USER_AGENTS = [
+  'xai-grok-workspace/0.2.101',
+  'xai-grok-workspace/1.0.44',
+] as const;
+
+const LEGACY_DEFAULT_XAI_INFERENCE_USER_AGENT_SET = new Set<string>(
+  LEGACY_DEFAULT_XAI_INFERENCE_USER_AGENTS
+);
+
+export const isLegacyDefaultXaiInferenceUserAgent = (value: string): boolean =>
+  typeof value === 'string' && LEGACY_DEFAULT_XAI_INFERENCE_USER_AGENT_SET.has(value.trim());
+
+export const normalizeXaiInferenceUserAgent = (
+  value: unknown,
+  fallback: string = XAI_INFERENCE_USER_AGENT
+): string => {
+  const trimmed = typeof value === 'string' ? value.trim() : '';
+  if (!trimmed) {
+    const trimmedFallback = typeof fallback === 'string' ? fallback.trim() : '';
+    if (!trimmedFallback || isLegacyDefaultXaiInferenceUserAgent(trimmedFallback)) {
+      return XAI_INFERENCE_USER_AGENT;
+    }
+    return trimmedFallback;
+  }
+  if (isLegacyDefaultXaiInferenceUserAgent(trimmed)) {
+    return XAI_INFERENCE_USER_AGENT;
+  }
+  return trimmed;
+};
 
 export const XAI_REQUEST_HEADERS = {
   Authorization: 'Bearer $TOKEN$',

@@ -222,13 +222,96 @@ export interface CodexRateLimitResetCredit {
   status: string;
   grantedAt: string;
   expiresAt: string;
+  resetType?: string;
+  title?: string | null;
+  description?: string | null;
+  accountId?: string | null;
+}
+
+export interface CodexRateLimitResetCreditObservation {
+  id: string | null;
+  resetType: string | null;
+  status: string | null;
+  grantedAt: string | null;
+  expiresAt: string | null;
+  redeemStartedAt?: string | null;
+  redeemedAt?: string | null;
+  title?: string | null;
+  description?: string | null;
+  accountId?: string | null;
 }
 
 export interface CodexResetCreditsSummary {
   availableCount: number | null;
   credits: CodexRateLimitResetCredit[];
+  rawCredits?: CodexRateLimitResetCreditObservation[];
+  payloadAccountId?: string | null;
   creditsObserved: boolean;
   invalidPayload: boolean;
+}
+
+export interface CodexConsumableResetCredit extends CodexRateLimitResetCredit {
+  resetType: string;
+  expiresAtMs: number;
+  grantedAtMs: number | null;
+}
+
+export type CodexResetCreditSelectionMode = 'auto_fefo' | 'manual';
+
+export type CodexResetCreditSelectionFailureReason =
+  | 'not_realtime'
+  | 'invalid_payload'
+  | 'count_only_no_details'
+  | 'incomplete_credit_details'
+  | 'account_mismatch'
+  | 'duplicate_conflicting_id'
+  | 'invalid_credit_payload'
+  | 'all_credits_expired'
+  | 'no_valid_credits'
+  | 'selected_credit_unavailable';
+
+export interface CodexResetCreditSelectionResult {
+  ok: boolean;
+  mode: CodexResetCreditSelectionMode;
+  selectedCredit: CodexConsumableResetCredit | null;
+  candidates: CodexConsumableResetCredit[];
+  earliestCredit: CodexConsumableResetCredit | null;
+  selectedWasEarliest: boolean;
+  isListTruncated: boolean;
+  observedCount?: number | null;
+  reason?: CodexResetCreditSelectionFailureReason;
+}
+
+export type CodexResetConsumeOutcome =
+  | 'reset'
+  | 'already_redeemed'
+  | 'nothing_to_reset'
+  | 'no_credit'
+  | 'unsupported_credit_id'
+  | 'rejected'
+  | 'outcome_unknown';
+
+export type CodexResetConsumeStatePhase =
+  | 'idle'
+  | 'verifying'
+  | 'confirming'
+  | 'revalidating'
+  | 'consuming'
+  | 'reconciling';
+
+export type CodexResetUnknownReconciliationStatus =
+  | 'still_available_unverified'
+  | 'target_redeeming'
+  | 'unresolved_unknown'
+  | 'target_redeemed'
+  | 'target_expired'
+  | 'target_no_longer_available';
+
+export interface CodexResetUnknownReconciliationResult {
+  status: CodexResetUnknownReconciliationStatus;
+  targetCreditId: string;
+  matchedObservation: CodexRateLimitResetCreditObservation | null;
+  remainingCandidates: CodexConsumableResetCredit[];
 }
 
 export interface CodexUsagePayload {

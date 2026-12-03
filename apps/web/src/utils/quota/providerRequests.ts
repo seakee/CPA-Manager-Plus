@@ -10,6 +10,7 @@ import type {
   ClaudeQuotaWindow,
   ClaudeUsagePayload,
   CodexRateLimitResetCredit,
+  CodexRateLimitResetCreditObservation,
   CodexQuotaWindow,
   CodexSpendControlLimit,
   CodexUsagePayload,
@@ -58,6 +59,7 @@ import {
   XAI_OFFICIAL_API_BASE_URL,
   XAI_OFFICIAL_API_ME_URL,
   XAI_REQUEST_HEADERS,
+  normalizeXaiInferenceUserAgent,
 } from './constants';
 import { parseDevinQuotaPayload } from './devinQuota';
 import { buildAntigravityQuotaGroups, buildKimiQuotaRows } from './builders';
@@ -79,8 +81,17 @@ import {
   parseKimiUsagePayload,
   parseXaiBillingPayload,
 } from './parsers';
-import { resolveCodexChatgptAccountId, resolveCodexPlanType } from './resolvers';
-import { buildCodexQuotaWindowInfos, type CodexQuotaScopeResolution } from './codexQuota';
+import {
+  isCodexChatgptAccountIdInvalid,
+  resolveCodexChatgptAccountId,
+  resolveCodexPlanType,
+} from './resolvers';
+import {
+  buildCodexQuotaWindowInfos,
+  getCodexQuotaWindowUsedPercent,
+  isCodexRateLimitReached,
+  type CodexQuotaScopeResolution,
+} from './codexQuota';
 import {
   buildCodexResetCreditsRequestHeaders,
   buildCodexUsageRequestHeaders,
@@ -89,7 +100,13 @@ import {
   normalizeCodexResetCreditsPayload,
   resolveCodexResetCreditsObservationCount,
 } from './resetCredits';
-import { classifyXaiProbe, parseXaiErrorEnvelope, XaiProbeError } from './xaiErrors';
+import {
+  buildXaiClientOutdatedContext,
+  classifyXaiProbe,
+  formatXaiClientOutdatedDetail,
+  parseXaiErrorEnvelope,
+  XaiProbeError,
+} from './xaiErrors';
 
 const DEFAULT_ANTIGRAVITY_PROJECT_ID = 'bamboo-precept-lgxtn';
 const CODEX_RESET_CREDITS_REQUEST_TIMEOUT_MS = 8000;
@@ -98,6 +115,9 @@ const XAI_LEGACY_BILLING_REQUEST_TIMEOUT_MS = 3000;
 export type CodexQuotaData = {
   planType: string | null;
   windows: CodexQuotaWindow[];
+  /** Fresh /wham/usage evidence, never inferred from cached/model-only windows. */
+  mainRateLimitHealthy?: boolean;
+  mainRateLimitExhausted?: boolean;
   observedAtMs?: number;
   quotaInventoryObserved: boolean;
   subscriptionActiveUntil: string | number | null;
@@ -117,6 +137,7 @@ export type CodexQuotaData = {
   resetCreditsCountEvidenceAtMs?: number | null;
   resetCreditsDetailEvidenceAtMs?: number | null;
   resetCreditsDetailStale?: boolean;
+  resetCreditsObservation?: CodexResetCreditsData | null;
 };
 
 const isCodexRateLimitInventory = (value: unknown): boolean =>
@@ -508,6 +529,9 @@ const resolveCodexSpendControlInfo = (payload: CodexUsagePayload) => {
 export type CodexResetCreditsData = {
   availableCount: number | null;
   credits: CodexRateLimitResetCredit[];
+  rawCredits?: CodexRateLimitResetCreditObservation[];
+  payloadAccountId?: string | null;
+  isRealtime?: boolean;
   creditsObserved: boolean;
   error: string | null;
   observedAtMs?: number;
@@ -515,7 +539,6 @@ export type CodexResetCreditsData = {
   resetCreditsCountEvidenceAtMs?: number | null;
   resetCreditsDetailEvidenceAtMs?: number | null;
 };
-
 
 export const fetchCodexResetCredits = async (
   file: AuthFileItem,
@@ -526,6 +549,20 @@ export const fetchCodexResetCredits = async (
   const authIndex = normalizeAuthIndex(rawAuthIndex);
   if (!authIndex) {
     throw new Error(t('codex_quota.missing_auth_index'));
+  }
+
+  if (isCodexChatgptAccountIdInvalid(file)) {
+    return {
+      availableCount: null,
+      credits: [],
+      rawCredits: [],
+      payloadAccountId: null,
+      isRealtime: false,
+      creditsObserved: false,
+      error: t('codex_quota.invalid_account_id', {
+        defaultValue: 'Codex credential has an invalid or conflicting ChatGPT account ID',
+      }),
+    };
   }
 
   const accountId = resolveCodexChatgptAccountId(file);
@@ -546,6 +583,9 @@ export const fetchCodexResetCredits = async (
       return {
         availableCount: null,
         credits: [],
+        rawCredits: [],
+        payloadAccountId: null,
+        isRealtime: false,
         creditsObserved: false,
         error: getApiCallErrorMessage(result),
       };
@@ -556,6 +596,9 @@ export const fetchCodexResetCredits = async (
       return {
         availableCount: null,
         credits: [],
+        rawCredits: [],
+        payloadAccountId: null,
+        isRealtime: false,
         creditsObserved: false,
         error: t('codex_quota.reset_credits_invalid_payload'),
       };
@@ -569,6 +612,9 @@ export const fetchCodexResetCredits = async (
     return {
       availableCount: payload.availableCount,
       credits: payload.credits,
+      rawCredits: payload.rawCredits ?? [],
+      payloadAccountId: payload.payloadAccountId ?? null,
+      isRealtime: true,
       creditsObserved: payload.creditsObserved,
       error: null,
       observedAtMs,
@@ -581,6 +627,9 @@ export const fetchCodexResetCredits = async (
     return {
       availableCount: null,
       credits: [],
+      rawCredits: [],
+      payloadAccountId: null,
+      isRealtime: false,
       creditsObserved: false,
       error: err instanceof Error ? err.message : 'Failed to fetch Codex reset credits',
     };
@@ -625,10 +674,21 @@ export const fetchCodexQuotaSummary = async (
   const observedAtMs = Date.now();
   const windows = buildCodexQuotaWindows(payload, t, planType, observedAtMs);
   const usageResetCreditsAvailableCount = resolveCodexRateLimitResetCreditsAvailableCount(payload);
+  const mainRateLimit = payload.rate_limit ?? payload.rateLimit;
+  const primaryUsedPercent = getCodexQuotaWindowUsedPercent(
+    mainRateLimit?.primary_window ?? mainRateLimit?.primaryWindow
+  );
+  const mainRateLimitExhausted =
+    isCodexRateLimitReached(payload.rate_limit) || isCodexRateLimitReached(payload.rateLimit);
+  const mainRateLimitHealthy =
+    primaryUsedPercent !== null && primaryUsedPercent >= 0 && !mainRateLimitExhausted &&
+    !payload.rate_limit_reached_type && !payload.rateLimitReachedType;
 
   return {
     planType,
     windows,
+    mainRateLimitHealthy,
+    mainRateLimitExhausted,
     observedAtMs,
     quotaInventoryObserved: hasCodexQuotaInventory(payload),
     subscriptionActiveUntil: resolveCodexSubscriptionActiveUntil(payload),
@@ -652,18 +712,39 @@ export const fetchCodexQuota = async (
 ): Promise<CodexQuotaData> => {
   const summary = await fetchCodexQuotaSummary(file, t, requestScope);
   const resetCredits = await fetchCodexResetCredits(file, t, requestScope);
+  const expectedAccountId = resolveCodexChatgptAccountId(file);
+  const resetCreditsAccountMismatch = (() => {
+    const payloadAccountId =
+      typeof resetCredits.payloadAccountId === 'string'
+        ? resetCredits.payloadAccountId.trim() || null
+        : null;
+    if (payloadAccountId === '__conflicting__') return true;
+    if (expectedAccountId && payloadAccountId && payloadAccountId !== expectedAccountId) {
+      return true;
+    }
+    const items = resetCredits.rawCredits ?? resetCredits.credits;
+    return items.some((item) => {
+      const itemAccountId =
+        typeof item.accountId === 'string' ? item.accountId.trim() || null : null;
+      if (itemAccountId === '__conflicting__') return true;
+      return Boolean(expectedAccountId && itemAccountId && itemAccountId !== expectedAccountId);
+    });
+  })();
 
   const hasResetDetailObservation =
+    !resetCreditsAccountMismatch &&
     !resetCredits.error &&
     resetCredits.creditsObserved &&
     resetCredits.resetCreditsDetailEvidenceAtMs != null;
 
-  const detailCount = resolveCodexResetCreditsObservationCount(
-    resetCredits.availableCount,
-    resetCredits.credits,
-    resetCredits.creditsObserved
-  );
-  const hasResetCountObservation = !resetCredits.error && detailCount !== null;
+  const detailCount = resetCreditsAccountMismatch
+    ? null
+    : resolveCodexResetCreditsObservationCount(
+        resetCredits.availableCount,
+        resetCredits.credits,
+        resetCredits.creditsObserved
+      );
+  const hasResetCountObservation = !resetCreditsAccountMismatch && !resetCredits.error && detailCount !== null;
 
   const rateLimitResetCreditsAvailableCount = hasResetCountObservation
     ? detailCount
@@ -674,7 +755,9 @@ export const fetchCodexQuota = async (
     rateLimitResetCreditsAvailableCount,
     resetCreditsCountSource: hasResetCountObservation ? 'dedicated' : 'summary',
     rateLimitResetCredits: hasResetDetailObservation ? resetCredits.credits : [],
-    rateLimitResetCreditsError: resetCredits.error,
+    rateLimitResetCreditsError: resetCreditsAccountMismatch
+      ? t('codex_quota.reset_account_mismatch')
+      : resetCredits.error,
     resetCreditsEvidenceAtMs: hasResetDetailObservation
       ? resetCredits.resetCreditsEvidenceAtMs
       : hasResetCountObservation
@@ -687,6 +770,7 @@ export const fetchCodexQuota = async (
       ? (resetCredits.resetCreditsDetailEvidenceAtMs ?? resetCredits.observedAtMs ?? null)
       : null,
     resetCreditsDetailStale: hasResetDetailObservation ? false : undefined,
+    resetCreditsObservation: resetCredits,
   };
 };
 
@@ -1672,7 +1756,10 @@ const resolveXaiInferenceRequest = (
     Authorization: 'Bearer $TOKEN$',
     Accept: 'application/json',
     'Content-Type': 'application/json',
-    'User-Agent': normalizeStringValue(userAgent) || XAI_INFERENCE_USER_AGENT,
+    'User-Agent': normalizeXaiInferenceUserAgent(
+      normalizeStringValue(userAgent),
+      XAI_INFERENCE_USER_AGENT
+    ),
   };
   const targetsCliChatProxy =
     usesCliChatProxy || sameXaiBaseUrl(baseUrl, XAI_CLI_CHAT_PROXY_BASE_URL);
@@ -1682,13 +1769,15 @@ const resolveXaiInferenceRequest = (
     const userId = resolveXaiUserId(file);
     if (userId) header['x-userid'] = userId;
   }
-  return { url: `${baseUrl}/responses`, header };
+  return { url: `${baseUrl}/responses`, header, targetsCliChatProxy };
 };
 
 const requestXaiBilling = async (
   authIndex: string,
   url: string,
   header: Record<string, string>,
+  stage: 'billing_weekly' | 'billing_monthly',
+  file: AuthFileItem,
   requestConfig?: AxiosRequestConfig
 ): Promise<{ summary: XaiBillingSummary; statusCode: number | null } | null> => {
   const result = await apiCallApi.request(
@@ -1709,7 +1798,11 @@ const requestXaiBilling = async (
       headers: result.header,
     });
     const decision = classifyXaiProbe({ surface: 'billing', envelope });
-    throw new XaiProbeError(getApiCallErrorMessage(result), envelope, decision);
+    const clientContext =
+      decision.classification === 'client_outdated'
+        ? buildXaiClientOutdatedContext({ stage, file, envelope })
+        : undefined;
+    throw new XaiProbeError(getApiCallErrorMessage(result), envelope, decision, clientContext);
   }
 
   const payload = parseXaiBillingPayload(result.body ?? result.bodyText);
@@ -1732,6 +1825,7 @@ const requestXaiBilling = async (
 
 const requestXaiOfficialApiHealth = async (
   authIndex: string,
+  file: AuthFileItem,
   requestConfig?: AxiosRequestConfig
 ): Promise<{ health: XaiOfficialApiHealth; statusCode: number | null }> => {
   const result = await apiCallApi.request(
@@ -1756,7 +1850,11 @@ const requestXaiOfficialApiHealth = async (
       headers: result.header,
     });
     const decision = classifyXaiProbe({ surface: 'oauth', envelope });
-    throw new XaiProbeError(getApiCallErrorMessage(result), envelope, decision);
+    const clientContext =
+      decision.classification === 'client_outdated'
+        ? buildXaiClientOutdatedContext({ stage: 'official_api', file, envelope })
+        : undefined;
+    throw new XaiProbeError(getApiCallErrorMessage(result), envelope, decision, clientContext);
   }
 
   const userId = normalizeStringValue(payload?.user_id ?? payload?.userId);
@@ -1914,7 +2012,11 @@ export const probeXaiInference = async (
   options?: XaiInferenceProbeOptions
 ): Promise<XaiInferenceProbeResult> => {
   const authIndex = resolveXaiProbeAuthIndex(file, t);
-  const { url, header } = resolveXaiInferenceRequest(file, options?.userAgent, options?.routeMode);
+  const { url, header, targetsCliChatProxy } = resolveXaiInferenceRequest(
+    file,
+    options?.userAgent,
+    options?.routeMode
+  );
   const result = await apiCallApi.request(
     {
       authIndex,
@@ -1948,7 +2050,16 @@ export const probeXaiInference = async (
   }
   if (result.statusCode < 200 || result.statusCode >= 300) {
     const decision = classifyXaiProbe({ surface: 'inference', envelope });
-    throw new XaiProbeError(getApiCallErrorMessage(result), envelope, decision);
+    const clientContext =
+      decision.classification === 'client_outdated'
+        ? buildXaiClientOutdatedContext({
+            stage: targetsCliChatProxy ? 'inference' : 'official_api_inference',
+            file,
+            envelope,
+            effectiveUserAgent: header['User-Agent'],
+          })
+        : undefined;
+    throw new XaiProbeError(getApiCallErrorMessage(result), envelope, decision, clientContext);
   }
   if (!hasCompletedXaiInferenceOutput(result.body)) {
     const classified = classifyXaiProbe({ surface: 'inference', envelope, hasPayload: false });
@@ -1989,8 +2100,22 @@ const requestXaiBillingProbe = async (
         : XAI_LEGACY_BILLING_REQUEST_TIMEOUT_MS,
   };
   const [weeklyResult, monthlyResult] = await Promise.allSettled([
-    requestXaiBilling(authIndex, XAI_BILLING_WEEKLY_URL, requestHeader, requestConfig),
-    requestXaiBilling(authIndex, XAI_BILLING_MONTHLY_URL, requestHeader, legacyRequestConfig),
+    requestXaiBilling(
+      authIndex,
+      XAI_BILLING_WEEKLY_URL,
+      requestHeader,
+      'billing_weekly',
+      file,
+      requestConfig
+    ),
+    requestXaiBilling(
+      authIndex,
+      XAI_BILLING_MONTHLY_URL,
+      requestHeader,
+      'billing_monthly',
+      file,
+      legacyRequestConfig
+    ),
   ]);
   const weeklyProbe = weeklyResult.status === 'fulfilled' ? weeklyResult.value : null;
   const monthlyProbe = monthlyResult.status === 'fulfilled' ? monthlyResult.value : null;
@@ -2007,7 +2132,11 @@ const requestXaiBillingProbe = async (
     monthlyResult.status === 'rejected' && isXaiRateLimitFailure(monthlyResult.reason)
       ? monthlyResult.reason
       : null;
-  const rateLimitFailure = weeklyRateLimitFailure ?? monthlyRateLimitFailure;
+  const weeklyClientOutdated =
+    weeklyFailure instanceof XaiProbeError &&
+    weeklyFailure.decision.classification === 'client_outdated';
+  const rateLimitFailure =
+    weeklyRateLimitFailure ?? (weeklyClientOutdated ? null : monthlyRateLimitFailure);
   const failures = weeklySummary ? [] : weeklyFailure ? [weeklyFailure] : monthlyFailures;
 
   return {
@@ -2084,7 +2213,7 @@ export const probeXaiQuota = async (
   }
 
   try {
-    const officialApiResult = await requestXaiOfficialApiHealth(authIndex, requestConfig);
+    const officialApiResult = await requestXaiOfficialApiHealth(authIndex, file, requestConfig);
     return {
       summary: { ...emptyXaiBillingSummary(), officialApiHealth: officialApiResult.health },
       failures: [],
@@ -2117,7 +2246,10 @@ export const fetchXaiQuota = async (
           return {
             classification: failure.decision.classification,
             statusCode: failure.envelope.statusCode,
-            message: failure.message,
+            message:
+              failure.decision.classification === 'client_outdated' && failure.clientContext
+                ? formatXaiClientOutdatedDetail(failure.clientContext, failure.message)
+                : failure.message,
           };
         }
         return {

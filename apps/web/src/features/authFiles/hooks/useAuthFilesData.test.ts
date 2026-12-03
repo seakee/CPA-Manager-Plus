@@ -335,6 +335,557 @@ describe('useAuthFilesData revalidation', () => {
     expect(hook.getCurrent().files[0].name).toBe('latest.json');
     hook.unmount();
   });
+
+  it('silently refreshes external disabled and enabled transitions without toggling loading', async () => {
+    const initialFile = {
+      id: 'runtime-1',
+      name: 'codex-a.json',
+      type: 'codex',
+      auth_index: 'auth-1',
+      disabled: true,
+    } as AuthFileItem;
+    mocks.list.mockResolvedValueOnce({ files: [initialFile] });
+    const hook = mountUseAuthFilesData('conn-a');
+    await act(async () => {
+      await hook.getCurrent().loadFiles();
+    });
+    expect(hook.getCurrent().loading).toBe(false);
+    expect(hook.getCurrent().files[0].disabled).toBe(true);
+
+    const enableDeferred = createDeferred<{ files: AuthFileItem[] }>();
+    mocks.list.mockReturnValueOnce(enableDeferred.promise);
+    let silentEnable!: Promise<AuthFileItem[] | undefined>;
+    act(() => {
+      silentEnable = hook.getCurrent().loadFiles({ silent: true });
+    });
+    expect(hook.getCurrent().loading).toBe(false);
+    expect(hook.getCurrent().initialLoading).toBe(false);
+    expect(hook.getCurrent().files[0].disabled).toBe(true);
+    await act(async () => {
+      enableDeferred.resolve({ files: [{ ...initialFile, disabled: false }] });
+      await silentEnable;
+    });
+    expect(hook.getCurrent().loading).toBe(false);
+    expect(hook.getCurrent().files[0].disabled).toBe(false);
+
+    const disableDeferred = createDeferred<{ files: AuthFileItem[] }>();
+    mocks.list.mockReturnValueOnce(disableDeferred.promise);
+    let silentDisable!: Promise<AuthFileItem[] | undefined>;
+    act(() => {
+      silentDisable = hook.getCurrent().loadFiles({ silent: true });
+    });
+    expect(hook.getCurrent().loading).toBe(false);
+    await act(async () => {
+      disableDeferred.resolve({ files: [{ ...initialFile, disabled: true }] });
+      await silentDisable;
+    });
+    expect(hook.getCurrent().loading).toBe(false);
+    expect(hook.getCurrent().files[0].disabled).toBe(true);
+    expect(mocks.setStatus).not.toHaveBeenCalled();
+    expect(mocks.patchFields).not.toHaveBeenCalled();
+    hook.unmount();
+  });
+
+  it('preserves loaded files, selection, and clean error/loading state when a silent refresh fails', async () => {
+    const existingFile = {
+      id: 'runtime-1',
+      name: 'codex-a.json',
+      type: 'codex',
+      auth_index: 'auth-1',
+      disabled: false,
+    } as AuthFileItem;
+    mocks.list.mockResolvedValueOnce({ files: [existingFile] });
+    const hook = mountUseAuthFilesData('conn-a');
+    await act(async () => {
+      await hook.getCurrent().loadFiles();
+    });
+    const selectionKey = getAuthFileSelectionKey(existingFile);
+    act(() => {
+      hook.getCurrent().toggleSelect(selectionKey);
+    });
+
+    mocks.list.mockRejectedValueOnce(new Error('transient background timeout'));
+    await act(async () => {
+      expect(await hook.getCurrent().loadFiles({ silent: true })).toBeUndefined();
+    });
+    expect(hook.getCurrent().files).toEqual([existingFile]);
+    expect(hook.getCurrent().hasLoaded).toBe(true);
+    expect(hook.getCurrent().loading).toBe(false);
+    expect(hook.getCurrent().error).toBe('');
+    expect(hook.getCurrent().selectedFiles.has(selectionKey)).toBe(true);
+    expect(mocks.showNotification).not.toHaveBeenCalled();
+
+    mocks.list.mockResolvedValueOnce({ files: [{ ...existingFile, disabled: true }] });
+    await act(async () => {
+      await hook.getCurrent().loadFiles({ silent: true });
+    });
+    expect(hook.getCurrent().files[0].disabled).toBe(true);
+    expect(hook.getCurrent().loading).toBe(false);
+    hook.unmount();
+  });
+
+  it('does not pile up concurrent auth-file list requests for overlapping silent refreshes', async () => {
+    const initialFile = {
+      id: 'runtime-1',
+      name: 'codex-a.json',
+      type: 'codex',
+      auth_index: 'auth-1',
+      disabled: true,
+    } as AuthFileItem;
+    mocks.list.mockResolvedValueOnce({ files: [initialFile] });
+    const hook = mountUseAuthFilesData('conn-a');
+    await act(async () => {
+      await hook.getCurrent().loadFiles();
+    });
+    mocks.list.mockClear();
+
+    const inFlightSilent = createDeferred<{ files: AuthFileItem[] }>();
+    mocks.list.mockReturnValueOnce(inFlightSilent.promise);
+    let firstSilent!: Promise<AuthFileItem[] | undefined>;
+    let secondSilent!: Promise<AuthFileItem[] | undefined>;
+    let thirdSilent!: Promise<AuthFileItem[] | undefined>;
+    act(() => {
+      firstSilent = hook.getCurrent().loadFiles({ silent: true });
+      secondSilent = hook.getCurrent().loadFiles({ silent: true });
+      thirdSilent = hook.getCurrent().loadFiles({ silent: true });
+    });
+    expect(mocks.list).toHaveBeenCalledTimes(1);
+    expect(hook.getCurrent().loading).toBe(false);
+
+    const updatedFile = { ...initialFile, disabled: false };
+    await act(async () => {
+      inFlightSilent.resolve({ files: [updatedFile] });
+      expect(await Promise.all([firstSilent, secondSilent, thirdSilent])).toEqual([
+        [updatedFile],
+        [updatedFile],
+        [updatedFile],
+      ]);
+    });
+    expect(hook.getCurrent().files).toEqual([updatedFile]);
+
+    mocks.list.mockResolvedValueOnce({ files: [{ ...updatedFile, disabled: true }] });
+    await act(async () => {
+      await hook.getCurrent().loadFiles({ silent: true });
+    });
+    expect(mocks.list).toHaveBeenCalledTimes(2);
+    expect(hook.getCurrent().files[0].disabled).toBe(true);
+    hook.unmount();
+  });
+
+  it('keeps manual loading state clean when silent refresh triggers during an in-flight manual refresh', async () => {
+    const initialFile = { name: 'initial.json', disabled: true } as AuthFileItem;
+    const refreshedFile = { name: 'initial.json', disabled: false } as AuthFileItem;
+    mocks.list.mockResolvedValueOnce({ files: [initialFile] });
+    const hook = mountUseAuthFilesData('conn-a');
+    await act(async () => {
+      await hook.getCurrent().loadFiles();
+    });
+    mocks.list.mockClear();
+
+    const manualDeferred = createDeferred<{ files: AuthFileItem[] }>();
+    mocks.list.mockReturnValueOnce(manualDeferred.promise);
+    let manualPromise!: Promise<AuthFileItem[] | undefined>;
+    let silentPromise!: Promise<AuthFileItem[] | undefined>;
+    act(() => {
+      manualPromise = hook.getCurrent().loadFiles();
+    });
+    expect(hook.getCurrent().loading).toBe(true);
+
+    act(() => {
+      silentPromise = hook.getCurrent().loadFiles({ silent: true });
+    });
+    expect(mocks.list).toHaveBeenCalledTimes(1);
+    expect(hook.getCurrent().loading).toBe(true);
+
+    await act(async () => {
+      manualDeferred.resolve({ files: [refreshedFile] });
+      expect(await manualPromise).toEqual([refreshedFile]);
+      expect(await silentPromise).toEqual([refreshedFile]);
+    });
+    expect(hook.getCurrent().loading).toBe(false);
+    expect(hook.getCurrent().files).toEqual([refreshedFile]);
+
+    // Strict manual load failure must not reject a coalesced silent caller or strand loading.
+    const strictManualDeferred = createDeferred<{ files: AuthFileItem[] }>();
+    mocks.list.mockReturnValueOnce(strictManualDeferred.promise);
+    let strictManualPromise!: Promise<AuthFileItem[] | undefined>;
+    let coalescedSilentPromise!: Promise<AuthFileItem[] | undefined>;
+    act(() => {
+      strictManualPromise = hook.getCurrent().loadFiles({ throwOnError: true });
+      coalescedSilentPromise = hook.getCurrent().loadFiles({ silent: true });
+    });
+    expect(hook.getCurrent().loading).toBe(true);
+
+    let manualError: unknown;
+    await act(async () => {
+      strictManualDeferred.reject(new Error('manual refresh failed'));
+      try {
+        await strictManualPromise;
+      } catch (err) {
+        manualError = err;
+      }
+      expect(await coalescedSilentPromise).toBeUndefined();
+    });
+    expect(manualError).toBeInstanceOf(Error);
+    expect(hook.getCurrent().loading).toBe(false);
+    expect(hook.getCurrent().files).toEqual([refreshedFile]);
+    hook.unmount();
+  });
+
+  it('lets manual refresh supersede an in-flight silent refresh cleanly regardless of settlement order', async () => {
+    const initialFile = { name: 'a.json', disabled: true } as AuthFileItem;
+    const staleSilentFile = { name: 'a.json', disabled: true, note: 'stale-silent' } as AuthFileItem;
+    const freshManualFile = { name: 'a.json', disabled: false, note: 'fresh-manual' } as AuthFileItem;
+    mocks.list.mockResolvedValueOnce({ files: [initialFile] });
+    const hook = mountUseAuthFilesData('conn-a');
+    await act(async () => {
+      await hook.getCurrent().loadFiles();
+    });
+    mocks.list.mockClear();
+
+    // Order 1: manual resolves first, older silent resolves late.
+    const silentFirst = createDeferred<{ files: AuthFileItem[] }>();
+    const manualFirst = createDeferred<{ files: AuthFileItem[] }>();
+    mocks.list
+      .mockReturnValueOnce(silentFirst.promise)
+      .mockReturnValueOnce(manualFirst.promise);
+    let silentPromise!: Promise<AuthFileItem[] | undefined>;
+    let manualPromise!: Promise<AuthFileItem[] | undefined>;
+    act(() => {
+      silentPromise = hook.getCurrent().loadFiles({ silent: true });
+    });
+    expect(hook.getCurrent().loading).toBe(false);
+    act(() => {
+      manualPromise = hook.getCurrent().loadFiles();
+    });
+    expect(hook.getCurrent().loading).toBe(true);
+    expect(mocks.list).toHaveBeenCalledTimes(2);
+
+    await act(async () => {
+      manualFirst.resolve({ files: [freshManualFile] });
+      expect(await manualPromise).toEqual([freshManualFile]);
+    });
+    expect(hook.getCurrent().loading).toBe(false);
+    expect(hook.getCurrent().files).toEqual([freshManualFile]);
+
+    await act(async () => {
+      silentFirst.resolve({ files: [staleSilentFile] });
+      expect(await silentPromise).toBeUndefined();
+    });
+    expect(hook.getCurrent().loading).toBe(false);
+    expect(hook.getCurrent().files).toEqual([freshManualFile]);
+
+    // Order 2: older silent resolves first while manual is still in flight.
+    const silentSecond = createDeferred<{ files: AuthFileItem[] }>();
+    const manualSecond = createDeferred<{ files: AuthFileItem[] }>();
+    const newerManualFile = { name: 'a.json', disabled: true, note: 'newer-manual' } as AuthFileItem;
+    mocks.list
+      .mockReturnValueOnce(silentSecond.promise)
+      .mockReturnValueOnce(manualSecond.promise);
+    act(() => {
+      silentPromise = hook.getCurrent().loadFiles({ silent: true });
+      manualPromise = hook.getCurrent().loadFiles();
+    });
+    expect(hook.getCurrent().loading).toBe(true);
+
+    await act(async () => {
+      silentSecond.resolve({ files: [staleSilentFile] });
+      expect(await silentPromise).toBeUndefined();
+    });
+    expect(hook.getCurrent().loading).toBe(true);
+    expect(hook.getCurrent().files).toEqual([freshManualFile]);
+
+    await act(async () => {
+      manualSecond.resolve({ files: [newerManualFile] });
+      expect(await manualPromise).toEqual([newerManualFile]);
+    });
+    expect(hook.getCurrent().loading).toBe(false);
+    expect(hook.getCurrent().files).toEqual([newerManualFile]);
+    hook.unmount();
+  });
+
+  it('discards a stale silent refresh response when a local status mutation commits or is pending', async () => {
+    const enabledFile = {
+      id: 'runtime-1',
+      name: 'codex-a.json',
+      type: 'codex',
+      auth_index: 'auth-1',
+      account: 'a@example.com',
+      disabled: false,
+    } as AuthFileItem;
+    const disabledFile = { ...enabledFile, disabled: true };
+    mocks.list.mockResolvedValueOnce({ files: [enabledFile] });
+    mockAuthFileLookup([enabledFile]);
+    const hook = mountUseAuthFilesData('conn-a');
+    await act(async () => {
+      await hook.getCurrent().loadFiles();
+    });
+    mocks.list.mockClear();
+
+    // Case A: local status toggle completes while silent refresh is in flight.
+    const staleSilent = createDeferred<{ files: AuthFileItem[] }>();
+    mocks.list.mockReturnValueOnce(staleSilent.promise);
+    let silentPromise!: Promise<AuthFileItem[] | undefined>;
+    act(() => {
+      silentPromise = hook.getCurrent().loadFiles({ silent: true });
+    });
+    mocks.setStatus.mockImplementationOnce(async () => {
+      mockAuthFileLookup([disabledFile]);
+      return { status: 'ok', disabled: true, mutationScope: 'credential' };
+    });
+    await act(async () => {
+      await hook.getCurrent().batchSetStatus([getAuthFilePatchTarget(enabledFile)], false);
+    });
+    expect(hook.getCurrent().files[0].disabled).toBe(true);
+
+    await act(async () => {
+      staleSilent.resolve({ files: [enabledFile] });
+      expect(await silentPromise).toBeUndefined();
+    });
+    expect(hook.getCurrent().files[0].disabled).toBe(true);
+    expect(mocks.list).toHaveBeenCalledTimes(1);
+
+    // Case B: local status toggle is still in flight when an earlier silent refresh resolves,
+    // and a new silent trigger while the toggle is pending skips issuing a conflicting list call.
+    const inFlightSilent = createDeferred<{ files: AuthFileItem[] }>();
+    const pendingToggle = createDeferred<{
+      status: string;
+      disabled: boolean;
+      mutationScope: 'credential';
+    }>();
+    mocks.list.mockReturnValueOnce(inFlightSilent.promise);
+    mockAuthFileLookup([disabledFile]);
+    act(() => {
+      silentPromise = hook.getCurrent().loadFiles({ silent: true });
+    });
+    mocks.setStatus.mockReturnValueOnce(pendingToggle.promise);
+    let togglePromise!: Promise<void>;
+    act(() => {
+      togglePromise = hook.getCurrent().batchSetStatus([getAuthFilePatchTarget(disabledFile)], true);
+    });
+    await act(async () => {
+      await Promise.resolve();
+    });
+    // Resolving the earlier silent refresh while the toggle is pending must discard it.
+    await act(async () => {
+      inFlightSilent.resolve({ files: [disabledFile] });
+      expect(await silentPromise).toBeUndefined();
+    });
+    // Now no silent load is in flight, but the toggle is still pending: silent refresh skips cleanly.
+    await act(async () => {
+      expect(await hook.getCurrent().loadFiles({ silent: true })).toBeUndefined();
+    });
+    expect(mocks.list).toHaveBeenCalledTimes(2);
+
+    mockAuthFileLookup([enabledFile]);
+    await act(async () => {
+      pendingToggle.resolve({ status: 'ok', disabled: false, mutationScope: 'credential' });
+      await togglePromise;
+    });
+    expect(hook.getCurrent().files[0].disabled).toBe(false);
+    hook.unmount();
+  });
+
+  it('rejects a stale silent refresh response after switching CPA connection fingerprint', async () => {
+    const connAFile = { id: 'a-1', name: 'a.json', disabled: true } as AuthFileItem;
+    const connBFile = { id: 'b-1', name: 'b.json', disabled: false } as AuthFileItem;
+    mocks.list.mockResolvedValueOnce({ files: [connAFile] });
+    const hook = mountUseAuthFilesData('connection-a');
+    await act(async () => {
+      await hook.getCurrent().loadFiles();
+    });
+
+    const staleConnASilent = createDeferred<{ files: AuthFileItem[] }>();
+    const freshConnBLoad = createDeferred<{ files: AuthFileItem[] }>();
+    mocks.list
+      .mockReturnValueOnce(staleConnASilent.promise)
+      .mockReturnValueOnce(freshConnBLoad.promise);
+
+    let oldSilent!: Promise<AuthFileItem[] | undefined>;
+    let newConnLoad!: Promise<AuthFileItem[] | undefined>;
+    act(() => {
+      oldSilent = hook.getCurrent().loadFiles({ silent: true });
+    });
+    hook.rerender('connection-b');
+    act(() => {
+      newConnLoad = hook.getCurrent().loadFiles();
+    });
+    await act(async () => {
+      freshConnBLoad.resolve({ files: [connBFile] });
+      expect(await newConnLoad).toEqual([connBFile]);
+    });
+    expect(hook.getCurrent().files).toEqual([connBFile]);
+    expect(hook.getCurrent().loading).toBe(false);
+
+    await act(async () => {
+      staleConnASilent.resolve({ files: [{ ...connAFile, disabled: false }] });
+      expect(await oldSilent).toBeUndefined();
+    });
+    expect(hook.getCurrent().files).toEqual([connBFile]);
+    expect(hook.getCurrent().loading).toBe(false);
+    hook.unmount();
+  });
+
+  it('ignores stale pre-switch loadFiles closures without cancelling the new connection or stranding loading', async () => {
+    const connAFile = { id: 'a-1', name: 'a.json', disabled: true } as AuthFileItem;
+    const connBFile = { id: 'b-1', name: 'b.json', disabled: false } as AuthFileItem;
+    mocks.list.mockResolvedValueOnce({ files: [connAFile] });
+    const hook = mountUseAuthFilesData('connection-a');
+    await act(async () => {
+      await hook.getCurrent().loadFiles();
+    });
+    const staleConnALoadFiles = hook.getCurrent().loadFiles;
+
+    const freshConnBLoad = createDeferred<{ files: AuthFileItem[] }>();
+    mocks.list.mockReturnValueOnce(freshConnBLoad.promise);
+    hook.rerender('connection-b');
+    let connBPromise!: Promise<AuthFileItem[] | undefined>;
+    act(() => {
+      connBPromise = hook.getCurrent().loadFiles();
+    });
+    expect(hook.getCurrent().loading).toBe(true);
+    expect(mocks.list).toHaveBeenCalledTimes(2);
+
+    await act(async () => {
+      expect(await staleConnALoadFiles({ silent: true })).toBeUndefined();
+      expect(await staleConnALoadFiles()).toBeUndefined();
+      await expect(staleConnALoadFiles({ throwOnError: true })).rejects.toThrow(
+        'notification.refresh_failed'
+      );
+    });
+    expect(mocks.list).toHaveBeenCalledTimes(2);
+    expect(hook.getCurrent().loading).toBe(true);
+
+    await act(async () => {
+      freshConnBLoad.resolve({ files: [connBFile] });
+      expect(await connBPromise).toEqual([connBFile]);
+    });
+    expect(hook.getCurrent().files).toEqual([connBFile]);
+    expect(hook.getCurrent().hasLoaded).toBe(true);
+    expect(hook.getCurrent().loading).toBe(false);
+    hook.unmount();
+  });
+
+  it('starts a fresh silent refresh instead of coalescing onto an older silent request invalidated by a local mutation', async () => {
+    const initialFile = {
+      id: 'runtime-1',
+      name: 'codex.json',
+      type: 'codex',
+      auth_index: 'auth-1',
+      account: 'a@example.com',
+      disabled: true,
+    } as AuthFileItem;
+    const toggledFile = { ...initialFile, disabled: false };
+    const externallyUpdatedFile = { ...initialFile, disabled: false, note: 'external-update' };
+    mocks.list.mockResolvedValueOnce({ files: [initialFile] });
+    mockAuthFileLookup([initialFile]);
+    const hook = mountUseAuthFilesData('connection-a');
+    await act(async () => {
+      await hook.getCurrent().loadFiles();
+    });
+    mocks.list.mockClear();
+
+    const oldSilent = createDeferred<{ files: AuthFileItem[] }>();
+    const freshSilent = createDeferred<{ files: AuthFileItem[] }>();
+    mocks.list
+      .mockReturnValueOnce(oldSilent.promise)
+      .mockReturnValueOnce(freshSilent.promise);
+    mocks.setStatus.mockImplementationOnce(async () => {
+      mockAuthFileLookup([toggledFile]);
+      return { status: 'ok', disabled: false, mutationScope: 'credential' };
+    });
+
+    let oldSilentPromise!: Promise<AuthFileItem[] | undefined>;
+    act(() => {
+      oldSilentPromise = hook.getCurrent().loadFiles({ silent: true });
+    });
+    expect(mocks.list).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      await hook.getCurrent().batchSetStatus([getAuthFilePatchTarget(initialFile)], true);
+    });
+    expect(hook.getCurrent().files[0].disabled).toBe(false);
+
+    // oldSilent is still in flight, but its revision was invalidated by batchSetStatus:
+    // a new silent refresh must issue a fresh list request rather than coalescing onto doomed oldSilent.
+    let freshSilentPromise!: Promise<AuthFileItem[] | undefined>;
+    act(() => {
+      freshSilentPromise = hook.getCurrent().loadFiles({ silent: true });
+    });
+    expect(mocks.list).toHaveBeenCalledTimes(2);
+
+    await act(async () => {
+      freshSilent.resolve({ files: [externallyUpdatedFile] });
+      expect(await freshSilentPromise).toEqual([externallyUpdatedFile]);
+      oldSilent.resolve({ files: [initialFile] });
+      expect(await oldSilentPromise).toBeUndefined();
+    });
+    expect(hook.getCurrent().files).toEqual([externallyUpdatedFile]);
+    expect(hook.getCurrent().loading).toBe(false);
+    hook.unmount();
+  });
+
+  it('skips silent background refresh while batchDelete is in flight and resumes afterward', async () => {
+    const fileA = {
+      id: 'runtime-a',
+      name: 'a.json',
+      type: 'codex',
+      auth_index: 'auth-a',
+      account: 'a@example.com',
+      disabled: false,
+    } as AuthFileItem;
+    const fileB = {
+      id: 'runtime-b',
+      name: 'b.json',
+      type: 'codex',
+      auth_index: 'auth-b',
+      account: 'b@example.com',
+      disabled: false,
+    } as AuthFileItem;
+    mocks.list.mockResolvedValue({ files: [fileA, fileB] });
+    const hook = mountUseAuthFilesData('connection-a');
+    await act(async () => {
+      await hook.getCurrent().loadFiles();
+    });
+
+    const deleteDeferred = createDeferred<{ deleted: number; failed: never[]; files: string[] }>();
+    mocks.deleteFileByName.mockReturnValueOnce(deleteDeferred.promise);
+    act(() => {
+      hook.getCurrent().batchDelete([fileA]);
+    });
+    const confirmation = mocks.showConfirmation.mock.calls[0]?.[0] as {
+      onConfirm: () => Promise<void>;
+    };
+    let deletePromise!: Promise<void>;
+    act(() => {
+      deletePromise = confirmation.onConfirm();
+    });
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(mocks.deleteFileByName).toHaveBeenCalledTimes(1);
+    const listCallsDuringBatchDelete = mocks.list.mock.calls.length;
+
+    await act(async () => {
+      expect(await hook.getCurrent().loadFiles({ silent: true })).toBeUndefined();
+    });
+    expect(mocks.list).toHaveBeenCalledTimes(listCallsDuringBatchDelete);
+
+    await act(async () => {
+      deleteDeferred.resolve({ deleted: 1, failed: [], files: ['a.json'] });
+      await deletePromise;
+    });
+    expect(hook.getCurrent().files).toEqual([fileB]);
+
+    mocks.list.mockResolvedValueOnce({ files: [{ ...fileB, disabled: true }] });
+    await act(async () => {
+      await hook.getCurrent().loadFiles({ silent: true });
+    });
+    expect(mocks.list).toHaveBeenCalledTimes(listCallsDuringBatchDelete + 1);
+    expect(hook.getCurrent().files).toEqual([{ ...fileB, disabled: true }]);
+    hook.unmount();
+  });
 });
 
 describe('buildPastedAuthJsonPayloads', () => {

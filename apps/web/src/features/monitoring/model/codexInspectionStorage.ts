@@ -16,6 +16,8 @@ import {
   normalizeCodexModelId,
 } from '@/utils/quota/codexQuota';
 import type { QuotaModelScope, QuotaModelScopeKind } from '@/types';
+import { normalizeXaiInferenceUserAgent } from '@/utils/quota/constants';
+import { sanitizeXaiUpstreamDiagnosticText } from '@/utils/quota/xaiErrors';
 import {
   DEFAULT_CODEX_INSPECTION_SETTINGS,
   clampPositiveInteger,
@@ -61,9 +63,10 @@ const sanitizeInspectionSettingsForStorage = (
   timeout: clampPositiveInteger(settings.timeout, DEFAULT_CODEX_INSPECTION_SETTINGS.timeout),
   retries: Math.max(0, Math.floor(normalizeNumberValue(settings.retries) ?? 0)),
   userAgent: readString(settings.userAgent) || DEFAULT_CODEX_INSPECTION_SETTINGS.userAgent,
-  xaiInferenceUserAgent:
-    readString(settings.xaiInferenceUserAgent) ||
-    DEFAULT_CODEX_INSPECTION_SETTINGS.xaiInferenceUserAgent,
+  xaiInferenceUserAgent: normalizeXaiInferenceUserAgent(
+    settings.xaiInferenceUserAgent,
+    DEFAULT_CODEX_INSPECTION_SETTINGS.xaiInferenceUserAgent
+  ),
   xaiInferenceEnabled: readBoolean(settings.xaiInferenceEnabled, false),
   xaiInferenceModel:
     readString(settings.xaiInferenceModel) || DEFAULT_CODEX_INSPECTION_SETTINGS.xaiInferenceModel,
@@ -309,7 +312,7 @@ const serializeResultItemForStorage = (
   usedPercent: item.usedPercent,
   isQuota: item.isQuota,
   autoRecoverEligible: item.autoRecoverEligible,
-  error: item.error,
+  error: sanitizeStoredText(item.error),
   planType: readNullableString(item.planType),
   quotaWindows: (item.quotaWindows ?? []).map(serializeQuotaWindow),
   quotaInventoryObserved: item.quotaInventoryObserved === true,
@@ -355,7 +358,7 @@ const hydrateStoredResultItem = (
     usedPercent: readNullableNumber(value.usedPercent),
     isQuota: readBoolean(value.isQuota, false),
     autoRecoverEligible: readBoolean(value.autoRecoverEligible, false),
-    error: readString(value.error),
+    error: sanitizeStoredText(value.error),
     planType: readNullableString(value.planType),
     quotaWindows: Array.isArray(value.quotaWindows)
       ? value.quotaWindows
@@ -410,17 +413,35 @@ const isSensitiveLogDetailKey = (key: string): boolean => {
     normalized.includes('token') ||
     normalized.includes('secret') ||
     normalized.includes('authorization') ||
-    normalized.includes('key')
+    normalized.includes('key') ||
+    normalized.includes('cookie') ||
+    normalized.includes('password') ||
+    normalized.includes('passwd') ||
+    normalized.includes('credential')
   );
 };
 
+const PRESERVED_LOG_DETAIL_IDENTITY_KEYS: Record<string, true> = {
+  filename: true,
+  displayaccount: true,
+  accountsnapshot: true,
+  authindex: true,
+  key: true,
+};
+
 const sanitizeStringifiedJson = (value: string): string => {
+  const trimmed = value.trim();
+  if (!trimmed) return '';
   try {
-    const sanitized = JSON.stringify(sanitizeLogDetailValue(JSON.parse(value)));
-    return sanitized ?? value;
+    const parsed: unknown = JSON.parse(trimmed);
+    if (parsed !== null && typeof parsed === 'object') {
+      const sanitized = JSON.stringify(sanitizeLogDetailValue(parsed));
+      return sanitized ?? sanitizeXaiUpstreamDiagnosticText(value);
+    }
   } catch {
-    return value;
+    // Fall back to upstream diagnostic text scrubbing below.
   }
+  return sanitizeXaiUpstreamDiagnosticText(value);
 };
 
 const sanitizeLogDetailValue = (value: unknown): unknown => {
@@ -431,7 +452,14 @@ const sanitizeLogDetailValue = (value: unknown): unknown => {
   return Object.fromEntries(
     Object.entries(value).map(([key, item]) => [
       key,
-      isSensitiveLogDetailKey(key) ? '[redacted]' : sanitizeLogDetailValue(item),
+      isSensitiveLogDetailKey(key)
+        ? '[redacted]'
+        : Object.prototype.hasOwnProperty.call(
+              PRESERVED_LOG_DETAIL_IDENTITY_KEYS,
+              key.toLowerCase()
+            )
+          ? item
+          : sanitizeLogDetailValue(item),
     ])
   );
 };

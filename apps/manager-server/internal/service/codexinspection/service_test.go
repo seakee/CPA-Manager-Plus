@@ -5985,6 +5985,790 @@ func assertMixedNeedsReviewRun(t *testing.T, result RunDetail, firstAction strin
 	}
 }
 
+func TestXAIClientVersionDiagnosticHelpers(t *testing.T) {
+	minVersionCases := []struct {
+		name string
+		text string
+		want string
+	}{
+		{
+			name: "extracts required version rather than outdated client version",
+			text: "Your client version 0.2.93 is too old. Please update to version 1.0.13 or later.",
+			want: "1.0.13",
+		},
+		{
+			name: "extracts upgrade to with v prefix",
+			text: "Client deprecated; please upgrade to v1.0.50 immediately.",
+			want: "1.0.50",
+		},
+		{
+			name: "extracts minimum supported version",
+			text: "Minimum supported version is 1.0.13.",
+			want: "1.0.13",
+		},
+		{
+			name: "extracts minimum required version colon",
+			text: "Minimum required version: 1.0.46",
+			want: "1.0.46",
+		},
+		{
+			name: "extracts requires at least version",
+			text: "This API requires at least version 1.1.0",
+			want: "1.1.0",
+		},
+		{
+			name: "extracts comparator phrasing",
+			text: "Client >= 1.2.3 is required",
+			want: "1.2.3",
+		},
+		{
+			name: "preserves prerelease suffix",
+			text: "minimum version: 1.2.3-beta.1",
+			want: "1.2.3-beta.1",
+		},
+		{
+			name: "extracts colon without space",
+			text: "minimum version:1.0.13",
+			want: "1.0.13",
+		},
+		{
+			name: "extracts minimum client version phrasing",
+			text: "minimum client version is 1.0.13",
+			want: "1.0.13",
+		},
+		{
+			name: "extracts JSON minimum_version field",
+			text: `{"error":"Client too old","minimum_version":"1.0.13"}`,
+			want: "1.0.13",
+		},
+		{
+			name: "ignores angle-bracketed rejected version before update phrase",
+			text: "<version>0.2.93</version> Please update to version 1.0.13",
+			want: "1.0.13",
+		},
+		{
+			name: "ignores standalone HTML tag version",
+			text: "<p>0.2.93</p>",
+			want: "",
+		},
+		{
+			name: "ignores non-word-boundary substring cat least",
+			text: "cat least 0.2.93",
+			want: "",
+		},
+		{
+			name: "ignores plain client version without minimum phrasing",
+			text: "Your client version 0.2.93 is too old.",
+			want: "",
+		},
+	}
+	for _, tc := range minVersionCases {
+		t.Run("minVersion_"+tc.name, func(t *testing.T) {
+			if got := extractXAIMinimumClientVersion(tc.text); got != tc.want {
+				t.Fatalf("extractXAIMinimumClientVersion(%q) = %q, want %q", tc.text, got, tc.want)
+			}
+		})
+	}
+
+	sanitizeCases := []struct {
+		name  string
+		value string
+		kind  string
+		want  string
+	}{
+		{"valid version", "0.2.93", "version", "0.2.93"},
+		{"valid v-prefixed prerelease version", "v1.0.46-rc.1", "x-grok-client-version", "v1.0.46-rc.1"},
+		{"valid semver beta version", "1.2.3-beta.1", "version", "1.2.3-beta.1"},
+		{"overlong version redacted", "1.0.46-aaaaaaaaaaaaaaaaaaaaaaaaaaaa", "version", "[redacted]"},
+		{"sk marker in prerelease version redacted", "1.0.46-sk-1234567890abcdef", "version", "[redacted]"},
+		{"bearer marker in prerelease version redacted", "0.0-Bearer.mysecret", "version", "[redacted]"},
+		{"xai marker in prerelease version redacted", "0.0-xai-secret12345", "version", "[redacted]"},
+		{"secret in version redacted", "Bearer secret-token", "version", "[redacted]"},
+		{"valid custom ua", "my-custom-agent/2.0", "user-agent", "my-custom-agent/2.0"},
+		{"valid grok billing ua", model.DefaultXAIGrokUserAgent, "user-agent", model.DefaultXAIGrokUserAgent},
+		{"valid workspace custom suffix ua", "xai-grok-workspace/0.2.101-custom", "user-agent", "xai-grok-workspace/0.2.101-custom"},
+		{"bearer ua redacted", "Bearer sk-leak", "user-agent", "[redacted]"},
+		{"api-key ua redacted", "x-api-key: 123456789012345", "user-agent", "[redacted]"},
+		{"basic auth ua redacted", "Basic YWRtaW46cGFzczEy", "user-agent", "[redacted]"},
+		{"jwt ua redacted", "eyJhbGciOiJIUzI1NiJ9.eyJ1aWQiOiIxIn0.abc_def_ghi_jkl_mno", "user-agent", "[redacted]"},
+		{"uuid ua redacted", "550e8400-e29b-41d4-a716-446655440000", "user-agent", "[redacted]"},
+		{"token keyword redacted", "custom-Token-agent/1.0", "user-agent", "[redacted]"},
+		{"xai key prefix outside workspace redacted", "xai-custom-agent/1.0", "user-agent", "[redacted]"},
+		{"24-char alnum run redacted", "agent/1.0 abcdefghijklmnopqrstuvwx", "user-agent", "[redacted]"},
+		{"overlong ua redacted", strings.Repeat("a-", 41), "user-agent", "[redacted]"},
+		{"control char ua redacted", "agent/1.0\nX-Extra: 1", "user-agent", "[redacted]"},
+	}
+	for _, tc := range sanitizeCases {
+		t.Run("sanitize_"+tc.name, func(t *testing.T) {
+			if got := sanitizeXAIClientHeaderValue(tc.value, tc.kind); got != tc.want {
+				t.Fatalf("sanitizeXAIClientHeaderValue(%q, %q) = %q, want %q", tc.value, tc.kind, got, tc.want)
+			}
+		})
+	}
+
+	scrubbed := sanitizeXAIUpstreamDiagnosticText(
+		`Update required: Bearer "quoted-secret-1" Bearer: colon-secret-2 Bearer abc:defsecret3 sk-leak123 xai-secret-api-key-123456789012 eyJhbGciOiJIUzI1NiJ9.eyJ1aWQiOiIxIn0.sig_secret_value xai-grok-workspace/1.0.46`,
+	)
+	for _, leaked := range []string{
+		"quoted-secret-1",
+		"colon-secret-2",
+		"defsecret3",
+		"sk-leak123",
+		"xai-secret-api-key-123456789012",
+		"sig_secret_value",
+	} {
+		if strings.Contains(scrubbed, leaked) {
+			t.Fatalf("sanitizeXAIUpstreamDiagnosticText leaked %q in %q", leaked, scrubbed)
+		}
+	}
+	if !strings.Contains(scrubbed, "xai-grok-workspace/1.0.46") {
+		t.Fatalf("sanitizeXAIUpstreamDiagnosticText stripped benign workspace UA: %q", scrubbed)
+	}
+
+	scrubbedHeaders := sanitizeXAIUpstreamDiagnosticText(
+		"Authorization: Basic dXNlcjpwYXNz\nCookie: session=cookie-secret-4\nx-api-key: api-key-secret-5\nPlease update to version 1.0.13",
+	)
+	for _, leaked := range []string{"dXNlcjpwYXNz", "cookie-secret-4", "api-key-secret-5"} {
+		if strings.Contains(scrubbedHeaders, leaked) {
+			t.Fatalf("sanitizeXAIUpstreamDiagnosticText leaked header secret %q in %q", leaked, scrubbedHeaders)
+		}
+	}
+	if !strings.Contains(scrubbedHeaders, "1.0.13") {
+		t.Fatalf("sanitizeXAIUpstreamDiagnosticText stripped benign line after headers: %q", scrubbedHeaders)
+	}
+
+	scrubbedJSON := sanitizeXAIUpstreamDiagnosticText(
+		`{"error":"Your client version 1.0.46 is too old Bearer \"quoted-tok\" Basic \"dXNlcjpwYXNz\"","access_token":"eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.jwt_secret","refresh_token":"rt_secret_999","api_key":"xai-secret-api-key-123456789012","credential":"cred-secret-1","client_credential":"cc-secret-2"}`,
+	)
+	for _, leaked := range []string{
+		"quoted-tok",
+		"dXNlcjpwYXNz",
+		"jwt_secret",
+		"rt_secret_999",
+		"xai-secret-api-key-123456789012",
+		"cred-secret-1",
+		"cc-secret-2",
+	} {
+		if strings.Contains(scrubbedJSON, leaked) {
+			t.Fatalf("sanitizeXAIUpstreamDiagnosticText leaked JSON field %q in %q", leaked, scrubbedJSON)
+		}
+	}
+	if scrubbedKV := sanitizeXAIUpstreamDiagnosticText("credential=cred-plain-2 client_credential=cc-plain-3"); strings.Contains(scrubbedKV, "cred-plain-2") || strings.Contains(scrubbedKV, "cc-plain-3") {
+		t.Fatalf("sanitizeXAIUpstreamDiagnosticText leaked KV credential in %q", scrubbedKV)
+	}
+	file := authFile{
+		"name": "xai-conflict.json",
+		"headers": map[string]any{
+			"Authorization":         "Bearer secret-should-never-leak",
+			"Cookie":                "session=secret-cookie",
+			"x-api-key":             "xai-secret-api-key-123456789012",
+			"x-xai-token-auth":      "xai-grok-cli",
+			"X-Grok-Client-Version": "0.2.93",
+		},
+		"metadata": map[string]any{
+			"headers": map[string]any{
+				"x-grok-client-version": "0.2.101",
+			},
+		},
+		"attributes": map[string]any{
+			"Header:User-Agent": "Bearer sk-leak",
+		},
+	}
+	snapshot, err := json.Marshal(file)
+	if err != nil {
+		t.Fatalf("marshal authFile snapshot: %v", err)
+	}
+	conflicts := detectXAIAuthHeaderConflicts(file, model.DefaultXAIGrokClientVersion)
+	wantConflicts := []xaiClientHeaderConflict{
+		{Header: "x-grok-client-version", Value: "0.2.93"},
+		{Header: "user-agent", Value: "[redacted]"},
+	}
+	if !reflect.DeepEqual(conflicts, wantConflicts) {
+		t.Fatalf("detectXAIAuthHeaderConflicts() = %#v, want %#v", conflicts, wantConflicts)
+	}
+	if got := formatXAIHeaderConflicts(conflicts); got != "x-grok-client-version:0.2.93;user-agent:[redacted]" {
+		t.Fatalf("formatXAIHeaderConflicts() = %q", got)
+	}
+	afterSnapshot, err := json.Marshal(file)
+	if err != nil {
+		t.Fatalf("marshal authFile after detection: %v", err)
+	}
+	if string(afterSnapshot) != string(snapshot) {
+		t.Fatalf("detectXAIAuthHeaderConflicts mutated authFile: before=%s after=%s", snapshot, afterSnapshot)
+	}
+
+	matchingFile := authFile{
+		"headers": map[string]any{
+			"x-grok-client-version": model.DefaultXAIGrokClientVersion,
+			"User-Agent":            model.DefaultXAIGrokUserAgent,
+			"Authorization":         "Bearer should-never-be-read",
+		},
+		"attributes": map[string]any{
+			"header:user-agent": model.DefaultXAIInferenceUserAgent,
+		},
+	}
+	if conflicts := detectXAIAuthHeaderConflicts(matchingFile, model.DefaultXAIGrokClientVersion); len(conflicts) != 0 {
+		t.Fatalf("matching 1.0.46 headers reported conflicts: %#v", conflicts)
+	}
+
+	multiValueFile := authFile{
+		"headers": map[string]any{
+			"X-Grok-Client-Version": []any{model.DefaultXAIGrokClientVersion, "0.2.93"},
+			"User-Agent":            []string{model.DefaultXAIGrokUserAgent, "legacy-agent/0.1"},
+		},
+	}
+	wantMultiConflicts := []xaiClientHeaderConflict{
+		{Header: "x-grok-client-version", Value: "0.2.93"},
+		{Header: "user-agent", Value: "legacy-agent/0.1"},
+	}
+	if got := detectXAIAuthHeaderConflicts(multiValueFile, model.DefaultXAIGrokClientVersion); !reflect.DeepEqual(got, wantMultiConflicts) {
+		t.Fatalf("multi-value array header conflicts = %#v, want %#v", got, wantMultiConflicts)
+	}
+}
+
+func TestRunXAIBillingAndInferenceHeadersWithLegacyAndCustomUserAgent(t *testing.T) {
+	tests := []struct {
+		name                  string
+		persistedInferenceUA  string
+		wantInferenceUAHeader string
+	}{
+		{
+			name:                  "empty persisted UA uses current default",
+			persistedInferenceUA:  "",
+			wantInferenceUAHeader: "xai-grok-workspace/1.0.46",
+		},
+		{
+			name:                  "legacy 0.2.101 persisted in manager_config_v1 upgrades to 1.0.46",
+			persistedInferenceUA:  "xai-grok-workspace/0.2.101",
+			wantInferenceUAHeader: "xai-grok-workspace/1.0.46",
+		},
+		{
+			name:                  "legacy 1.0.44 persisted in manager_config_v1 upgrades to 1.0.46",
+			persistedInferenceUA:  "xai-grok-workspace/1.0.44",
+			wantInferenceUAHeader: "xai-grok-workspace/1.0.46",
+		},
+		{
+			name:                  "user custom UA preserved verbatim with 1.0.46 client version",
+			persistedInferenceUA:  "my-custom-agent/2.0",
+			wantInferenceUAHeader: "my-custom-agent/2.0",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			type capturedCall struct {
+				Method string
+				URL    string
+				Header map[string]string
+			}
+			var mu sync.Mutex
+			var calls []capturedCall
+			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch {
+				case r.URL.Path == "/v0/management/auth-files" && r.Method == http.MethodGet:
+					_, _ = w.Write([]byte(`{"files":[{"name":"xai-auth.json","auth_index":"xai-1","provider":"xai","auth_kind":"oauth","account":"xai@example.com","user":{"id":"user-1"}}]}`))
+				case r.URL.Path == "/v0/management/api-call" && r.Method == http.MethodPost:
+					var payload struct {
+						Method string            `json:"method"`
+						URL    string            `json:"url"`
+						Header map[string]string `json:"header"`
+					}
+					if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
+						t.Fatalf("decode api-call payload: %v", err)
+					}
+					mu.Lock()
+					calls = append(calls, capturedCall{
+						Method: payload.Method,
+						URL:    payload.URL,
+						Header: payload.Header,
+					})
+					mu.Unlock()
+					switch {
+					case strings.Contains(payload.URL, "format=credits"):
+						_, _ = w.Write([]byte(`{"status_code":200,"body":{"config":{"credit_usage_percent":12,"current_period":{"end":"2026-07-22T00:00:00Z"}}}}`))
+					case strings.HasSuffix(payload.URL, "/responses"):
+						_, _ = w.Write([]byte(xaiCompletedInferenceAPICallResponse))
+					case strings.Contains(payload.URL, "/billing"):
+						_, _ = w.Write([]byte(`{"status_code":200,"body":{"config":{"monthly_limit":10000,"used":2500,"billing_period_end":"2026-08-01T00:00:00Z"}}}`))
+					default:
+						t.Fatalf("unexpected URL %q", payload.URL)
+					}
+				default:
+					http.NotFound(w, r)
+				}
+			}))
+			t.Cleanup(upstream.Close)
+
+			db := newCodexInspectionTestStore(t)
+			managerCfg := newCodexInspectionManagerConfig(upstream.URL)
+			managerCfg.CodexInspection.TargetTypes = []string{model.CodexInspectionTargetXAI}
+			managerCfg.CodexInspection.TargetType = model.CodexInspectionTargetXAI
+			managerCfg.CodexInspection.XAIInferenceEnabled = true
+			managerCfg.CodexInspection.XAIInferenceUserAgent = tc.persistedInferenceUA
+			managerCfg.CodexInspection.AutoActionMode = model.CodexInspectionAutoActionNone
+			if err := db.SaveManagerConfig(context.Background(), managerCfg); err != nil {
+				t.Fatalf("save manager config: %v", err)
+			}
+
+			detail, err := newCodexInspectionTestService(t, db).Run(context.Background(), RunRequest{TriggerType: "manual"})
+			if err != nil {
+				t.Fatalf("run xAI inspection: %v", err)
+			}
+			if len(detail.Results) != 1 || detail.Results[0].ErrorKind != "inference_healthy" || detail.Results[0].Action != "keep" {
+				t.Fatalf("xAI results = %#v", detail.Results)
+			}
+			if detail.Run.Settings.XAIInferenceUserAgent != tc.wantInferenceUAHeader {
+				t.Fatalf("run settings xaiInferenceUserAgent = %q, want %q", detail.Run.Settings.XAIInferenceUserAgent, tc.wantInferenceUAHeader)
+			}
+
+			mu.Lock()
+			recorded := append([]capturedCall(nil), calls...)
+			mu.Unlock()
+			if len(recorded) != 3 {
+				t.Fatalf("api-call count = %d, want 3 (%#v)", len(recorded), recorded)
+			}
+			var sawWeekly, sawMonthly, sawInference bool
+			for _, call := range recorded {
+				if call.Header["x-grok-client-version"] != "1.0.46" {
+					t.Fatalf("%s x-grok-client-version = %q, want 1.0.46", call.URL, call.Header["x-grok-client-version"])
+				}
+				if call.Header["x-xai-token-auth"] != "xai-grok-cli" {
+					t.Fatalf("%s x-xai-token-auth = %q, want xai-grok-cli", call.URL, call.Header["x-xai-token-auth"])
+				}
+				switch {
+				case strings.Contains(call.URL, "format=credits"):
+					sawWeekly = true
+					if call.Header["User-Agent"] != "grok-pager/1.0.46 grok-shell/1.0.46 (macos; aarch64)" {
+						t.Fatalf("weekly billing User-Agent = %q", call.Header["User-Agent"])
+					}
+				case strings.HasSuffix(call.URL, "/responses"):
+					sawInference = true
+					if call.Header["User-Agent"] != tc.wantInferenceUAHeader {
+						t.Fatalf("inference User-Agent = %q, want %q", call.Header["User-Agent"], tc.wantInferenceUAHeader)
+					}
+				case strings.Contains(call.URL, "/billing"):
+					sawMonthly = true
+					if call.Header["User-Agent"] != "grok-pager/1.0.46 grok-shell/1.0.46 (macos; aarch64)" {
+						t.Fatalf("monthly billing User-Agent = %q", call.Header["User-Agent"])
+					}
+				}
+			}
+			if !sawWeekly || !sawMonthly || !sawInference {
+				t.Fatalf("missing xAI calls: weekly=%v monthly=%v inference=%v", sawWeekly, sawMonthly, sawInference)
+			}
+		})
+	}
+}
+
+func TestRunXAIOfficialAPIPathsOmitCLIChatProxyHeaders(t *testing.T) {
+	tests := []struct {
+		name         string
+		authFilesRaw string
+		billingResp  string
+		wantMeCall   bool
+	}{
+		{
+			name:         "direct using_api api_key credential omits CLI headers on /v1/responses",
+			authFilesRaw: `{"files":[{"name":"xai-api.json","auth_index":"xai-api-1","provider":"xai","auth_kind":"api_key","using_api":true,"account":"api@example.com","user":{"id":"user-api"}}]}`,
+			billingResp:  `{"status_code":200,"body":{"config":{"credit_usage_percent":10,"current_period":{"end":"2026-07-22T00:00:00Z"}}}}`,
+			wantMeCall:   false,
+		},
+		{
+			name:         "403 fallback omits CLI headers on /v1/me and /v1/responses",
+			authFilesRaw: `{"files":[{"name":"xai-fallback.json","auth_index":"xai-fb-1","provider":"xai","account":"fb@example.com","user":{"id":"user-fb"}}]}`,
+			billingResp:  `{"status_code":403,"body":{"error":"Access denied"}}`,
+			wantMeCall:   true,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			var sawMe, sawOfficialResponses synchronizedCounter
+			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch {
+				case r.URL.Path == "/v0/management/auth-files" && r.Method == http.MethodGet:
+					_, _ = w.Write([]byte(tc.authFilesRaw))
+				case r.URL.Path == "/v0/management/api-call" && r.Method == http.MethodPost:
+					var payload struct {
+						URL    string            `json:"url"`
+						Header map[string]string `json:"header"`
+					}
+					if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
+						t.Fatalf("decode api-call payload: %v", err)
+					}
+					switch payload.URL {
+					case xaiOfficialAPIMeURL:
+						sawMe.increment()
+						for _, forbidden := range []string{"x-xai-token-auth", "x-grok-client-version", "x-userid"} {
+							if _, exists := payload.Header[forbidden]; exists {
+								t.Fatalf("official /v1/me unexpectedly carried %q in %#v", forbidden, payload.Header)
+							}
+						}
+						_, _ = w.Write([]byte(`{"status_code":200,"body":{"user_id":"u-1","team_id":"t-1","team_blocked":false}}`))
+					case xaiOfficialAPIBaseURL + "/responses":
+						sawOfficialResponses.increment()
+						for _, forbidden := range []string{"x-xai-token-auth", "x-grok-client-version", "x-userid"} {
+							if _, exists := payload.Header[forbidden]; exists {
+								t.Fatalf("official /v1/responses unexpectedly carried %q in %#v", forbidden, payload.Header)
+							}
+						}
+						_, _ = w.Write([]byte(xaiCompletedInferenceAPICallResponse))
+					default:
+						_, _ = w.Write([]byte(tc.billingResp))
+					}
+				default:
+					http.NotFound(w, r)
+				}
+			}))
+			t.Cleanup(upstream.Close)
+
+			db := newCodexInspectionTestStore(t)
+			managerCfg := newCodexInspectionManagerConfig(upstream.URL)
+			managerCfg.CodexInspection.TargetTypes = []string{model.CodexInspectionTargetXAI}
+			managerCfg.CodexInspection.TargetType = model.CodexInspectionTargetXAI
+			managerCfg.CodexInspection.XAIInferenceEnabled = true
+			managerCfg.CodexInspection.AutoActionMode = model.CodexInspectionAutoActionNone
+			if err := db.SaveManagerConfig(context.Background(), managerCfg); err != nil {
+				t.Fatalf("save manager config: %v", err)
+			}
+
+			detail, err := newCodexInspectionTestService(t, db).Run(context.Background(), RunRequest{TriggerType: "manual"})
+			if err != nil {
+				t.Fatalf("run xAI inspection: %v", err)
+			}
+			if len(detail.Results) != 1 || detail.Results[0].ErrorKind != "inference_healthy" {
+				t.Fatalf("results = %#v", detail.Results)
+			}
+			if tc.wantMeCall && sawMe.load() != 1 {
+				t.Fatalf("/v1/me call count = %d, want 1", sawMe.load())
+			}
+			if !tc.wantMeCall && sawMe.load() != 0 {
+				t.Fatalf("/v1/me call count = %d, want 0", sawMe.load())
+			}
+			if sawOfficialResponses.load() != 1 {
+				t.Fatalf("official /v1/responses call count = %d, want 1", sawOfficialResponses.load())
+			}
+		})
+	}
+}
+
+func TestRunXAIBillingHTTP426PreservesNonDestructiveInvariantsAndDiagnostics(t *testing.T) {
+	for _, autoActionMode := range []string{
+		model.CodexInspectionAutoActionDisable,
+		model.CodexInspectionAutoActionDelete,
+	} {
+		t.Run("autoActionMode_"+autoActionMode, func(t *testing.T) {
+			var requestedURLs synchronizedStringList
+			var mutationCount synchronizedCounter
+			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch {
+				case r.URL.Path == "/v0/management/auth-files" && r.Method == http.MethodGet:
+					_, _ = w.Write([]byte(`{"files":[{"name":"xai-426.json","auth_index":"xai-426-1","provider":"xai","auth_kind":"oauth","account":"billing426@example.com"}]}`))
+				case r.URL.Path == "/v0/management/api-call" && r.Method == http.MethodPost:
+					var payload struct {
+						URL string `json:"url"`
+					}
+					if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
+						t.Fatalf("decode api-call payload: %v", err)
+					}
+					requestedURLs.append(payload.URL)
+					_, _ = w.Write([]byte(`{"status_code":426,"body":{"error":"Your client version 1.0.46 is too old. Please update to version 1.0.50 or later."}}`))
+				case strings.HasPrefix(r.URL.Path, "/v0/management/auth-files"):
+					mutationCount.increment()
+					w.WriteHeader(http.StatusOK)
+					_, _ = w.Write([]byte(`{"ok":true}`))
+				default:
+					http.NotFound(w, r)
+				}
+			}))
+			t.Cleanup(upstream.Close)
+
+			db := newCodexInspectionTestStore(t)
+			managerCfg := newCodexInspectionManagerConfig(upstream.URL)
+			managerCfg.CodexInspection.TargetTypes = []string{model.CodexInspectionTargetXAI}
+			managerCfg.CodexInspection.TargetType = model.CodexInspectionTargetXAI
+			managerCfg.CodexInspection.XAIInferenceEnabled = false
+			managerCfg.CodexInspection.Retries = 2
+			managerCfg.CodexInspection.AutoActionMode = autoActionMode
+			managerCfg.CodexInspection.AutoRecoverEnabled = true
+			if err := db.SaveManagerConfig(context.Background(), managerCfg); err != nil {
+				t.Fatalf("save manager config: %v", err)
+			}
+
+			detail, err := newCodexInspectionTestService(t, db).Run(context.Background(), RunRequest{TriggerType: "manual"})
+			if err != nil {
+				t.Fatalf("run xAI billing 426 inspection: %v", err)
+			}
+			if mutationCount.load() != 0 {
+				t.Fatalf("HTTP 426 triggered %d auth-file mutations, want 0", mutationCount.load())
+			}
+			urls := requestedURLs.snapshot()
+			if len(urls) != 2 {
+				t.Fatalf("billing 426 requests = %d (%#v), want 2 (0 retries, no fallback)", len(urls), urls)
+			}
+			for _, requestedURL := range urls {
+				if requestedURL == xaiOfficialAPIMeURL {
+					t.Fatalf("HTTP 426 fell back to official API /v1/me: %#v", urls)
+				}
+			}
+			if len(detail.Results) != 1 {
+				t.Fatalf("results = %#v", detail.Results)
+			}
+			item := detail.Results[0]
+			if item.ErrorKind != "client_outdated" || item.Action != "keep" || item.IsQuota || item.AutoRecoverEligible {
+				t.Fatalf("billing 426 result = %#v, want client_outdated/keep/non-quota/non-recoverable", item)
+			}
+			if item.ActionReason != "monitoring.xai_inspection_reason_client_outdated" {
+				t.Fatalf("actionReason = %q", item.ActionReason)
+			}
+			if item.StatusCode == nil || *item.StatusCode != http.StatusUpgradeRequired {
+				t.Fatalf("statusCode = %#v, want 426", item.StatusCode)
+			}
+			if item.ExecutedAction != "" {
+				t.Fatalf("executedAction = %q, want empty", item.ExecutedAction)
+			}
+			for _, expected := range []string{
+				"stage=billing_weekly",
+				"clientVersion=1.0.46",
+				"requiredMinVersion=1.0.50",
+			} {
+				if !strings.Contains(item.ErrorDetail, expected) {
+					t.Fatalf("ErrorDetail %q missing %q", item.ErrorDetail, expected)
+				}
+			}
+
+			logEntry := requireInspectionLog(t, detail.Logs, "monitoring.xai_inspection_log_server_complete")
+			logDetail := requireInspectionLogDetail(t, logEntry)
+			if logDetail["requestStage"] != "billing_weekly" ||
+				logDetail["clientVersion"] != "1.0.46" ||
+				logDetail["requiredMinVersion"] != "1.0.50" {
+				t.Fatalf("billing 426 log detail = %#v", logDetail)
+			}
+			if _, exists := logDetail["customInferenceUserAgent"]; exists {
+				t.Fatalf("billing 426 log unexpectedly set customInferenceUserAgent: %#v", logDetail)
+			}
+			if _, exists := logDetail["customHeaderConflict"]; exists {
+				t.Fatalf("billing 426 log unexpectedly set customHeaderConflict: %#v", logDetail)
+			}
+		})
+	}
+}
+
+func TestRunXAIInferenceHTTP426ReportsSanitizedConflictsWithoutLeakingSecrets(t *testing.T) {
+	var inferenceCalls synchronizedCounter
+	var mutationCount synchronizedCounter
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path == "/v0/management/auth-files" && r.Method == http.MethodGet:
+			_, _ = w.Write([]byte(`{"files":[{"name":"xai-inf-426.json","auth_index":"xai-inf-1","provider":"xai","auth_kind":"oauth","account":"inf426@example.com","headers":{"x-grok-client-version":"0.2.93","Authorization":"Bearer secret-should-never-leak"},"attributes":{"header:user-agent":"Bearer sk-leak"}}]}`))
+		case r.URL.Path == "/v0/management/api-call" && r.Method == http.MethodPost:
+			var payload struct {
+				URL string `json:"url"`
+			}
+			if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
+				t.Fatalf("decode api-call payload: %v", err)
+			}
+			switch {
+			case strings.Contains(payload.URL, "format=credits"):
+				_, _ = w.Write([]byte(`{"status_code":200,"body":{"config":{"credit_usage_percent":15,"current_period":{"end":"2026-07-22T00:00:00Z"}}}}`))
+			case strings.HasSuffix(payload.URL, "/responses"):
+				inferenceCalls.increment()
+				_, _ = w.Write([]byte(`{"status_code":426,"body":{"error":"Your client version 0.2.93 is too old. Please update to version 1.0.13 or later. Rejected Bearer secret-should-never-leak sk-leak"}}`))
+			case strings.Contains(payload.URL, "/billing"):
+				_, _ = w.Write([]byte(`{"status_code":200,"body":{"config":{"monthly_limit":10000,"used":1000,"billing_period_end":"2026-08-01T00:00:00Z"}}}`))
+			default:
+				t.Fatalf("unexpected URL %q", payload.URL)
+			}
+		case strings.HasPrefix(r.URL.Path, "/v0/management/auth-files"):
+			mutationCount.increment()
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(`{"ok":true}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(upstream.Close)
+
+	db := newCodexInspectionTestStore(t)
+	managerCfg := newCodexInspectionManagerConfig(upstream.URL)
+	managerCfg.CodexInspection.TargetTypes = []string{model.CodexInspectionTargetXAI}
+	managerCfg.CodexInspection.TargetType = model.CodexInspectionTargetXAI
+	managerCfg.CodexInspection.XAIInferenceEnabled = true
+	managerCfg.CodexInspection.XAIInferenceUserAgent = "my-custom-agent/2.0"
+	managerCfg.CodexInspection.Retries = 2
+	managerCfg.CodexInspection.AutoActionMode = model.CodexInspectionAutoActionDelete
+	managerCfg.CodexInspection.AutoRecoverEnabled = true
+	if err := db.SaveManagerConfig(context.Background(), managerCfg); err != nil {
+		t.Fatalf("save manager config: %v", err)
+	}
+
+	detail, err := newCodexInspectionTestService(t, db).Run(context.Background(), RunRequest{TriggerType: "manual"})
+	if err != nil {
+		t.Fatalf("run xAI inference 426 inspection: %v", err)
+	}
+	if inferenceCalls.load() != 1 {
+		t.Fatalf("inference calls = %d, want 1 (0 retries on 426)", inferenceCalls.load())
+	}
+	if mutationCount.load() != 0 {
+		t.Fatalf("inference 426 triggered %d auth-file mutations, want 0", mutationCount.load())
+	}
+	if len(detail.Results) != 1 {
+		t.Fatalf("results = %#v", detail.Results)
+	}
+	item := detail.Results[0]
+	if item.ErrorKind != "client_outdated" || item.Action != "keep" || item.IsQuota || item.AutoRecoverEligible {
+		t.Fatalf("inference 426 result = %#v", item)
+	}
+	if item.StatusCode == nil || *item.StatusCode != http.StatusUpgradeRequired {
+		t.Fatalf("statusCode = %#v, want 426", item.StatusCode)
+	}
+	for _, expected := range []string{
+		"stage=inference",
+		"clientVersion=1.0.46",
+		"requiredMinVersion=1.0.13",
+		"customInferenceUserAgent=my-custom-agent/2.0",
+		"customAuthHeaders=x-grok-client-version:0.2.93;user-agent:[redacted]",
+	} {
+		if !strings.Contains(item.ErrorDetail, expected) {
+			t.Fatalf("ErrorDetail %q missing %q", item.ErrorDetail, expected)
+		}
+	}
+
+	logEntry := requireInspectionLog(t, detail.Logs, "monitoring.xai_inspection_log_server_complete")
+	logDetail := requireInspectionLogDetail(t, logEntry)
+	if logDetail["requestStage"] != "inference" ||
+		logDetail["clientVersion"] != "1.0.46" ||
+		logDetail["requiredMinVersion"] != "1.0.13" ||
+		logDetail["customInferenceUserAgent"] != "my-custom-agent/2.0" ||
+		logDetail["customHeaderConflict"] != "x-grok-client-version:0.2.93;user-agent:[redacted]" {
+		t.Fatalf("inference 426 log detail = %#v", logDetail)
+	}
+
+	serialized, err := json.Marshal(detail)
+	if err != nil {
+		t.Fatalf("marshal run detail: %v", err)
+	}
+	serializedText := string(serialized)
+	for _, secret := range []string{"secret-should-never-leak", "sk-leak"} {
+		if strings.Contains(serializedText, secret) {
+			t.Fatalf("serialized result/logs leaked secret %q: %s", secret, serializedText)
+		}
+	}
+}
+
+func TestRunXAINon426ClassificationsAndFallbackRemainIntact(t *testing.T) {
+	tests := []struct {
+		name           string
+		billingResp    string
+		meResp         string
+		wantKind       string
+		wantAction     string
+		wantIsQuota    bool
+		wantMeFallback bool
+	}{
+		{
+			name:        "401 auth invalid suggests reauth",
+			billingResp: `{"status_code":401,"body":{"error":"invalid or expired credentials"}}`,
+			wantKind:    "auth_invalid",
+			wantAction:  "reauth",
+			wantIsQuota: false,
+		},
+		{
+			name:        "403 entitlement denied suggests disable",
+			billingResp: `{"status_code":403,"body":{"error":"You need a Grok subscription."}}`,
+			wantKind:    "entitlement_denied",
+			wantAction:  "disable",
+			wantIsQuota: true,
+		},
+		{
+			name:           "generic 403 falls back to official API /v1/me",
+			billingResp:    `{"status_code":403,"body":{"error":"Access denied"}}`,
+			meResp:         `{"status_code":200,"body":{"user_id":"user-1","team_id":"team-1","team_blocked":false}}`,
+			wantKind:       "official_api_healthy",
+			wantAction:     "keep",
+			wantIsQuota:    false,
+			wantMeFallback: true,
+		},
+		{
+			name:        "429 rate limited keeps account",
+			billingResp: `{"status_code":429,"body":{"error":"too many requests"}}`,
+			wantKind:    "rate_limited",
+			wantAction:  "keep",
+			wantIsQuota: false,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			var sawMe synchronizedCounter
+			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch {
+				case r.URL.Path == "/v0/management/auth-files" && r.Method == http.MethodGet:
+					_, _ = w.Write([]byte(`{"files":[{"name":"xai-reg.json","auth_index":"xai-reg-1","provider":"xai","account":"reg@example.com"}]}`))
+				case r.URL.Path == "/v0/management/api-call" && r.Method == http.MethodPost:
+					var payload struct {
+						URL string `json:"url"`
+					}
+					if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
+						t.Fatalf("decode api-call payload: %v", err)
+					}
+					if payload.URL == xaiOfficialAPIMeURL {
+						sawMe.increment()
+						_, _ = w.Write([]byte(tc.meResp))
+						return
+					}
+					_, _ = w.Write([]byte(tc.billingResp))
+				default:
+					http.NotFound(w, r)
+				}
+			}))
+			t.Cleanup(upstream.Close)
+
+			db := newCodexInspectionTestStore(t)
+			managerCfg := newCodexInspectionManagerConfig(upstream.URL)
+			managerCfg.CodexInspection.TargetTypes = []string{model.CodexInspectionTargetXAI}
+			managerCfg.CodexInspection.TargetType = model.CodexInspectionTargetXAI
+			managerCfg.CodexInspection.XAIInferenceEnabled = false
+			managerCfg.CodexInspection.Retries = 0
+			managerCfg.CodexInspection.AutoActionMode = model.CodexInspectionAutoActionNone
+			if err := db.SaveManagerConfig(context.Background(), managerCfg); err != nil {
+				t.Fatalf("save manager config: %v", err)
+			}
+
+			detail, err := newCodexInspectionTestService(t, db).Run(context.Background(), RunRequest{TriggerType: "manual"})
+			if err != nil {
+				t.Fatalf("run xAI inspection: %v", err)
+			}
+			if len(detail.Results) != 1 {
+				t.Fatalf("results = %#v", detail.Results)
+			}
+			item := detail.Results[0]
+			if item.ErrorKind != tc.wantKind || item.Action != tc.wantAction || item.IsQuota != tc.wantIsQuota {
+				t.Fatalf("result = %#v, want kind=%q action=%q isQuota=%v", item, tc.wantKind, tc.wantAction, tc.wantIsQuota)
+			}
+			if tc.wantMeFallback && sawMe.load() != 1 {
+				t.Fatalf("official /v1/me fallback count = %d, want 1", sawMe.load())
+			}
+			if !tc.wantMeFallback && sawMe.load() != 0 {
+				t.Fatalf("unexpected official /v1/me fallback count = %d", sawMe.load())
+			}
+			logEntry := requireInspectionLog(t, detail.Logs, "monitoring.xai_inspection_log_server_complete")
+			logDetail := requireInspectionLogDetail(t, logEntry)
+			for _, outdatedOnlyKey := range []string{
+				"requestStage",
+				"clientVersion",
+				"requiredMinVersion",
+				"customInferenceUserAgent",
+				"customHeaderConflict",
+			} {
+				if _, exists := logDetail[outdatedOnlyKey]; exists {
+					t.Fatalf("non-426 log detail unexpectedly contained %q: %#v", outdatedOnlyKey, logDetail)
+				}
+			}
+		})
+	}
+}
+
 func boolToInt(value bool) int {
 	if value {
 		return 1
