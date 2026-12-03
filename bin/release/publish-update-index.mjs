@@ -64,7 +64,9 @@ export function verifyImage(inspected, info) {
       return (
         labels?.['org.opencontainers.image.revision'] !== info.release.source_commit ||
         labels?.['org.opencontainers.image.version'] !== tag.slice(1) ||
-        labels?.['org.opencontainers.image.source'] !== repository
+        ![repository, 'https://github.com/cpamp-hq/cpamp'].includes(
+          labels?.['org.opencontainers.image.source']
+        )
       );
     })
   )
@@ -100,10 +102,10 @@ export async function publishUpdateIndex({
   fetchImpl = fetch,
   exec = execFileSync,
 } = {}) {
-  if (env.GITHUB_REPOSITORY !== 'seakee/CPA-Manager-Plus') throw new Error('Unexpected repository');
+  if (env.GITHUB_REPOSITORY !== 'cpamp-hq/cpamp') throw new Error('Unexpected repository');
   const token = env.GITHUB_TOKEN;
   if (!token) throw new Error('Missing GitHub token');
-  const apiBase = 'https://api.github.com/repos/seakee/CPA-Manager-Plus';
+  const apiBase = 'https://api.github.com/repos/cpamp-hq/cpamp';
   const retryableMethods = new Set(['GET', 'PATCH']);
   const api = async (path, method = 'GET', body, allow404 = false) => {
     let res;
@@ -156,7 +158,13 @@ export async function publishUpdateIndex({
   const withdraw = env.WITHDRAW_RELEASE || '',
     restore = env.RESTORE_RELEASE || '';
   if (withdraw && restore) throw new Error('Choose withdraw or restore');
-  for (const tag of [withdraw, restore].filter(Boolean)) parseVersion(tag);
+  // This index serves only legacy 1.x clients and images. Embedded v2
+  // releases have a different asset contract and their own update channel.
+  const isV1Tag = (tag) => /^v1\./.test(tag);
+  for (const tag of [withdraw, restore].filter(Boolean)) {
+    parseVersion(tag);
+    if (!isV1Tag(tag)) throw new Error('Withdraw/restore requires a v1 release tag');
+  }
   const releases = [];
   for (let page = 1; ; page++) {
     const batch = await api('/releases?per_page=100&page=' + page);
@@ -184,6 +192,7 @@ export async function publishUpdateIndex({
   const infos = [];
   for (const release of releases) {
     const tag = release.tag_name;
+    if (!isV1Tag(tag)) continue;
     // Historical releases lacking this asset are deliberately excluded.
     const asset = release.assets.find((a) => a.name === 'release-info.json');
     if (release.draft || !asset || withdrawn.includes(tag)) continue;

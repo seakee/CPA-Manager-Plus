@@ -6,7 +6,7 @@ import { publishUpdateIndex } from '../bin/release/publish-update-index.mjs';
 import { repository, resolveChannels } from '../bin/release/update-contract.mjs';
 
 function scenario({
-  tags = ['v2.0.0'],
+  tags = ['v1.14.0'],
   failImage = false,
   conflict = false,
   existing = false,
@@ -14,6 +14,8 @@ function scenario({
   withdraw = '',
   restore = '',
   wrongRevision = false,
+  imageSource = repository,
+  foreignReleases = [],
   registryMismatch = false,
   latestMismatch = false,
   latestTransportFailures = 0,
@@ -84,7 +86,7 @@ function scenario({
       const name = new URL(url).pathname.split('/').at(-1);
       return response({ content: Buffer.from(JSON.stringify(files[name])).toString('base64') });
     }
-    if (url.includes('/releases?')) return response(candidates.map((c) => c.release));
+    if (url.includes('/releases?')) return response([...foreignReleases, ...candidates.map((c) => c.release)]);
     if (url.includes('/releases/download/')) {
       const tag = decodeURIComponent(new URL(url).pathname.split('/').at(-2));
       return new Response(candidates.find((c) => c.info.release.version === tag).data);
@@ -125,7 +127,7 @@ function scenario({
     const labels = {
       'org.opencontainers.image.revision': wrongRevision ? 'c'.repeat(40) : sha,
       'org.opencontainers.image.version': candidate.info.release.version.slice(1),
-      'org.opencontainers.image.source': repository,
+      'org.opencontainers.image.source': imageSource,
     };
     return JSON.stringify({
       manifest: {
@@ -147,7 +149,7 @@ function scenario({
     run: () =>
       publishUpdateIndex({
         env: {
-          GITHUB_REPOSITORY: 'seakee/CPA-Manager-Plus',
+          GITHUB_REPOSITORY: 'cpamp-hq/cpamp',
           GITHUB_TOKEN: 'fixture',
           WITHDRAW_RELEASE: withdraw,
           RESTORE_RELEASE: restore,
@@ -162,10 +164,10 @@ describe('update index publication', () => {
   it('publishes the index after exact image validation, aliases and GitHub Latest', async () => {
     const s = scenario();
     const index = await s.run();
-    expect(index.channels.stable.version).toBe('v2.0.0');
+    expect(index.channels.stable.version).toBe('v1.14.0');
     expect(s.calls.at(-1).body).toEqual({ ref: 'refs/heads/update-channel', sha: 'commit' });
     const tree = s.calls.find((c) => c.url?.endsWith('/git/trees'));
-    expect(tree.body.tree.find((f) => f.path === 'stable-version.txt').content).toBe('v2.0.0\n');
+    expect(tree.body.tree.find((f) => f.path === 'stable-version.txt').content).toBe('v1.14.0\n');
     const latest = s.calls.findIndex((c) => c.url?.endsWith('/releases/123'));
     expect(s.calls.slice(latest + 1).some((c) => c.docker)).toBe(false);
     expect(s.calls.slice(0, latest).some((c) => c.docker?.includes('create'))).toBe(true);
@@ -175,10 +177,31 @@ describe('update index publication', () => {
         .every((c) => c.docker.at(-1).includes('@sha256:'))
     ).toBe(true);
   });
+  it('accepts new repository image provenance while preserving legacy image support', async () => {
+    const s = scenario({ imageSource: 'https://github.com/cpamp-hq/cpamp' });
+    expect((await s.run()).channels.stable.version).toBe('v1.14.0');
+    expect(s.calls.filter((c) => c.url?.startsWith('https://api.github.com/')).every(
+      (c) => c.url.startsWith('https://api.github.com/repos/cpamp-hq/cpamp/')
+    )).toBe(true);
+  });
+  it('never reads embedded v2 beta assets or promotes them into v1 aliases', async () => {
+    const s = scenario({ foreignReleases: [{
+      tag_name: 'v2.0.0-beta.2', draft: false, immutable: true,
+      assets: [{ name: 'release-info.json' }, { name: 'embedded-release-pairing.json' }],
+    }] });
+    expect((await s.run()).channels.beta.version).toBe('v1.14.0');
+    expect(s.calls.some((c) => c.url?.includes('v2.0.0-beta.2') ||
+      c.docker?.some((arg) => arg.includes('v2.0.0-beta.2')))).toBe(false);
+  });
+  it('rejects cross-channel withdrawal before updating aliases', async () => {
+    const s = scenario({ withdraw: 'v2.0.0-beta.2' });
+    await expect(s.run()).rejects.toThrow('requires a v1 release tag');
+    expect(s.calls.some((c) => c.docker || (c.method && c.method !== 'GET'))).toBe(false);
+  });
   it('validates a distinct RC target before any alias or index mutation', async () => {
     const s = scenario({
-      tags: ['v1.13.0', 'v2.0.0-rc.2', 'v2.1.0-beta.1'],
-      failImage: 'v2.0.0-rc.2',
+      tags: ['v1.13.0', 'v1.14.0-rc.2', 'v1.15.0-beta.1'],
+      failImage: 'v1.14.0-rc.2',
     });
     await expect(s.run()).rejects.toThrow('Registry unavailable');
     expect(s.calls.some((c) => c.docker?.includes('create'))).toBe(false);
@@ -186,6 +209,7 @@ describe('update index publication', () => {
   });
   it.each([
     [{ failImage: true }, 'Registry unavailable'],
+    [{ imageSource: 'https://github.com/other/cpamp' }, 'Image does not match verified release'],
     [{ wrongRevision: true }, 'Image does not match verified release'],
     [{ registryMismatch: true }, 'Registry digest mismatch'],
   ])('rejects unavailable or inconsistent images: %j', async (options, error) => {
@@ -202,7 +226,7 @@ describe('update index publication', () => {
   it('retries transient GitHub transport failures for idempotent release updates', async () => {
     const s = scenario({ latestTransportFailures: 1 });
     const index = await s.run();
-    expect(index.channels.stable.version).toBe('v2.0.0');
+    expect(index.channels.stable.version).toBe('v1.14.0');
     expect(
       s.calls.filter((c) => c.method === 'PATCH' && /\/releases\/\d+$/.test(c.url || ''))
     ).toHaveLength(2);
@@ -223,59 +247,59 @@ describe('update index publication', () => {
     expect(s.calls.at(-1).body).toEqual({ sha: 'commit', force: false });
   });
   it('can bootstrap preview channels before the first metadata-bearing stable release', async () => {
-    const s = scenario({ tags: ['v2.0.0-beta.1'] });
+    const s = scenario({ tags: ['v1.14.0-beta.1'] });
     const index = await s.run();
-    expect(index.channels).toEqual({ stable: null, rc: null, beta: { version: 'v2.0.0-beta.1' } });
+    expect(index.channels).toEqual({ stable: null, rc: null, beta: { version: 'v1.14.0-beta.1' } });
     expect(s.calls.some((c) => c.method === 'PATCH' && c.url?.includes('/releases/'))).toBe(false);
     const tree = s.calls.find((c) => c.url?.endsWith('/git/trees'));
     expect(tree.body.tree.some((f) => f.path === 'stable-version.txt')).toBe(false);
   });
   it('withdraws a preview recommendation and can restore it through the same flow', async () => {
-    const tags = ['v2.0.0', 'v2.1.0-beta.1'];
+    const tags = ['v1.14.0', 'v1.15.0-beta.1'];
     const withdrawn = scenario({ existing: true, tags, withdraw: tags[1] });
     expect((await withdrawn.run()).channels.beta.version).toBe(tags[0]);
     const restored = scenario({ existing: true, tags, withdrawn: [tags[1]], restore: tags[1] });
     expect((await restored.run()).channels.beta.version).toBe(tags[1]);
   });
   it('allows withdrawing the only stable release and generates all-null channels without stable-version.txt', async () => {
-    const s = scenario({ existing: true, tags: ['v2.0.0'], withdraw: 'v2.0.0' });
+    const s = scenario({ existing: true, tags: ['v1.14.0'], withdraw: 'v1.14.0' });
     const index = await s.run();
     expect(index.channels).toEqual({ stable: null, rc: null, beta: null });
     const tree = s.calls.find((c) => c.url?.endsWith('/git/trees'));
     expect(tree.body.tree.some((f) => f.path === 'stable-version.txt')).toBe(false);
     const withdrawnEntry = tree.body.tree.find((f) => f.path === 'withdrawn.json');
-    expect(JSON.parse(withdrawnEntry.content)).toContain('v2.0.0');
+    expect(JSON.parse(withdrawnEntry.content)).toContain('v1.14.0');
   });
 
   it('allows withdrawing stable when beta exists, resulting in stable=null and retaining beta', async () => {
-    const s = scenario({ existing: true, tags: ['v2.0.0', 'v2.1.0-beta.1'], withdraw: 'v2.0.0' });
+    const s = scenario({ existing: true, tags: ['v1.14.0', 'v1.15.0-beta.1'], withdraw: 'v1.14.0' });
     const index = await s.run();
     expect(index.channels.stable).toBeNull();
     expect(index.channels.rc).toBeNull();
-    expect(index.channels.beta.version).toBe('v2.1.0-beta.1');
+    expect(index.channels.beta.version).toBe('v1.15.0-beta.1');
     const tree = s.calls.find((c) => c.url?.endsWith('/git/trees'));
     expect(tree.body.tree.some((f) => f.path === 'stable-version.txt')).toBe(false);
     const withdrawnEntry = tree.body.tree.find((f) => f.path === 'withdrawn.json');
-    expect(JSON.parse(withdrawnEntry.content)).toContain('v2.0.0');
+    expect(JSON.parse(withdrawnEntry.content)).toContain('v1.14.0');
   });
 
   it('restores a withdrawn stable release and republishes stable-version.txt', async () => {
     const s = scenario({
       existing: true,
-      tags: ['v2.0.0'],
-      withdrawn: ['v2.0.0'],
-      restore: 'v2.0.0',
+      tags: ['v1.14.0'],
+      withdrawn: ['v1.14.0'],
+      restore: 'v1.14.0',
     });
     const index = await s.run();
-    expect(index.channels.stable.version).toBe('v2.0.0');
+    expect(index.channels.stable.version).toBe('v1.14.0');
     const tree = s.calls.find((c) => c.url?.endsWith('/git/trees'));
     const stableFile = tree.body.tree.find((f) => f.path === 'stable-version.txt');
     expect(stableFile).toBeDefined();
-    expect(stableFile.content).toBe('v2.0.0\n');
+    expect(stableFile.content).toBe('v1.14.0\n');
   });
 
   it('rejects withdrawing a non-existent or unverified release tag', async () => {
-    const s = scenario({ existing: true, tags: ['v2.0.0'], withdraw: 'v99.99.99' });
+    const s = scenario({ existing: true, tags: ['v1.14.0'], withdraw: 'v1.99.99' });
     await expect(s.run()).rejects.toThrow(
       'Withdraw target must be an existing published release with release-info.json'
     );

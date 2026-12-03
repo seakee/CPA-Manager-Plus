@@ -4,7 +4,7 @@ import {
   validateDryRunRecord,
 } from '../bin/release/authorize-release-dispatch.mjs';
 
-const repository = 'seakee/CPA-Manager-Plus';
+const repository = 'cpamp-hq/cpamp';
 const releaseTag = 'v1.2.3';
 const releaseSha = 'a'.repeat(40);
 
@@ -78,6 +78,15 @@ describe('release dispatch authorization', () => {
         repository,
       })
     ).toThrow('expected successful dry-run');
+  });
+
+  it('rejects any other repository before making an API request', async () => {
+    const { calls, fetchImpl } = makeFetch();
+    await expect(authorizeReleaseDispatch({
+      mode: 'dry-run', releaseTag, releaseSha, repository: 'other/cpamp',
+      token: 'token', fetchImpl,
+    })).rejects.toThrow('Unexpected repository');
+    expect(calls).toHaveLength(0);
   });
 
   it('keeps dry-run read-only and requires the target tag to be absent', async () => {
