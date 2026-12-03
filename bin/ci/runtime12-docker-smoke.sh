@@ -283,7 +283,17 @@ fi
   test "$(tr -d "\n" <"${rt_root}/.cpamp-v8-bootstrap")" = "official-cpa-v8-bootstrap:${seed_digest}"
   test -f "${rt_root}/gateway/config.yaml"
   test "$(stat -c %u:%g:%a "${rt_root}/gateway/config.yaml")" = "10001:10001:600"
-  test "$(sha256sum "${rt_root}/gateway/config.yaml" | awk "{print \$1}")" = "${seed_digest}"
+  actual_digest="$(sha256sum "${rt_root}/gateway/config.yaml" | awk "{print \$1}")"
+  if [ "${actual_digest}" != "${seed_digest}" ]; then
+    # CPA v8.1+ persists a canonical nonzero lowercase UUID at server.server-id
+    # and re-encodes the seed YAML without blank separator lines on first start.
+    test "$(grep -c "^  server-id: " "${rt_root}/gateway/config.yaml")" = "1"
+    grep -Eq "^  server-id: [0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$" "${rt_root}/gateway/config.yaml"
+    ! grep -Fq "  server-id: 00000000-0000-0000-0000-000000000000" "${rt_root}/gateway/config.yaml"
+    expected_no_blanks="$(grep -v "^$" /usr/local/share/cpamp/runtime/config.seed.yaml)"
+    actual_no_server_id="$(grep -v "^  server-id: " "${rt_root}/gateway/config.yaml")"
+    test "${actual_no_server_id}" = "${expected_no_blanks}"
+  fi
   grep -q "^config-version: 8$" "${rt_root}/gateway/config.yaml"
   test -d "${rt_root}/supervisor"
   test -d "${rt_root}/gateway/auth"
