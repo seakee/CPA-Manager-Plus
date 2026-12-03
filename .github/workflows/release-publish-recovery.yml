@@ -170,6 +170,7 @@ jobs:
 
           run_path="$(jq -r '.path // empty' "${run_json}")"
           run_name="$(jq -r '.name // empty' "${run_json}")"
+          run_title="$(jq -r '.display_title // empty' "${run_json}")"
           run_event="$(jq -r '.event // empty' "${run_json}")"
           run_status="$(jq -r '.status // empty' "${run_json}")"
           run_conclusion="$(jq -r '.conclusion // empty' "${run_json}")"
@@ -179,18 +180,29 @@ jobs:
           run_workflow_id="$(jq -r '.workflow_id // empty | tostring' "${run_json}")"
           run_repository="$(jq -r '.repository.full_name // empty' "${run_json}")"
           run_head_repository="$(jq -r '.head_repository.full_name // empty' "${run_json}")"
+          # Accept only the exact tagged push or explicitly authorized publish
+          # dispatch for this version and immutable source. Never accept dry-runs.
+          valid_source=false
+          if [ "${run_event}" = "push" ] &&
+            { [ "${run_name}" = "Build and Release" ] || [ "${run_name}" = "Build and Release · tag · ${RELEASE_TAG}" ]; } &&
+            { [ -z "${run_head_branch}" ] || [ "${run_head_branch}" = "${RELEASE_TAG}" ]; }; then
+            valid_source=true
+          elif [ "${run_event}" = "workflow_dispatch" ] &&
+            [ "${run_head_branch}" = "main" ] &&
+            [ "${run_title}" = "Build and Release · publish · ${RELEASE_TAG}" ] &&
+            { [ "${run_name}" = "Build and Release" ] || [ "${run_name}" = "${run_title}" ]; }; then
+            valid_source=true
+          fi
           if [ "${run_path}" != ".github/workflows/release.yml" ] ||
-            [ "${run_name}" != "Build and Release" ] ||
-            [ "${run_event}" != "push" ] ||
+            [ "${valid_source}" != "true" ] ||
             [ "${run_status}" != "completed" ] ||
             [ "${run_conclusion}" != "failure" ] ||
             [ "${run_head_sha}" != "${release_sha}" ] ||
-            { [ -n "${run_head_branch}" ] && [ "${run_head_branch}" != "${RELEASE_TAG}" ]; } ||
             ! [[ "${run_attempt}" =~ ^[1-9][0-9]*$ ]] ||
             ! [[ "${run_workflow_id}" =~ ^[1-9][0-9]*$ ]] ||
             [ "${run_repository}" != "${GITHUB_REPOSITORY}" ] ||
             [ "${run_head_repository}" != "${GITHUB_REPOSITORY}" ]; then
-            echo "The supplied run is not the expected failed tagged release run." >&2
+            echo "The supplied run is not the expected failed release publication run." >&2
             exit 1
           fi
 
@@ -231,12 +243,23 @@ jobs:
           docker_job_result="$(jq -r '[.jobs[] | select(.name == "Build and publish Docker images") | .conclusion] | if length == 1 then .[0] else "missing" end' "${jobs_json}")"
           publish_job_result="$(jq -r '[.jobs[] | select(.name == "Publish GitHub Release") | .conclusion] | if length == 1 then .[0] else "missing" end' "${jobs_json}")"
           telegram_job_result="$(jq -r '[.jobs[] | select(.name == "Notify Telegram") | .conclusion] | if length == 1 then .[0] else "missing" end' "${jobs_json}")"
+          preflight_job_result="$(jq -r '[.jobs[] | select(.name == "Release preflight") | .conclusion] | if length == 1 then .[0] else "missing" end' "${jobs_json}")"
+          authorize_job_result="$(jq -r '[.jobs[] | select(.name == "Authorize release tag and publish mode") | .conclusion] | if length == 1 then .[0] else "missing" end' "${jobs_json}")"
+          valid_failure=false
+          if [ "${inspect_job_result}" = "failure" ] && [ "${docker_job_result}" = "skipped" ]; then
+            valid_failure=true
+          elif [ "${inspect_job_result}" = "success" ] && [ "${docker_job_result}" = "failure" ]; then
+            valid_failure=true
+          fi
+          if [ "${run_event}" = "workflow_dispatch" ] &&
+            { [ "${preflight_job_result}" != "success" ] || [ "${authorize_job_result}" != "success" ]; }; then
+            valid_failure=false
+          fi
           if [ "${build_job_result}" != "success" ] ||
-            [ "${inspect_job_result}" != "failure" ] ||
-            [ "${docker_job_result}" != "skipped" ] ||
+            [ "${valid_failure}" != "true" ] ||
             [ "${publish_job_result}" != "skipped" ] ||
             [ "${telegram_job_result}" != "skipped" ]; then
-            echo "The supplied run did not produce a successful release artifact before the expected Release inspection failure." >&2
+            echo "The supplied run did not produce a successful release artifact before an expected inspection or Docker publication failure." >&2
             exit 1
           fi
 
@@ -782,12 +805,21 @@ jobs:
             org.opencontainers.image.revision=${{ env.RELEASE_SHA }}
             org.opencontainers.image.version=${{ env.RELEASE_VERSION }}
 
+      - name: Require legacy GHCR publish credential
+        env:
+          LEGACY_GHCR_TOKEN: ${{ secrets.LEGACY_GHCR_TOKEN }}
+        run: |
+          if [ -z "${LEGACY_GHCR_TOKEN}" ]; then
+            echo "LEGACY_GHCR_TOKEN is required to publish the v1 personal-account package." >&2
+            exit 1
+          fi
+
       - name: Reject pre-existing Docker registry tags
         id: registry_state
         shell: bash
         env:
           RELEASE_REFERENCES: ${{ steps.meta.outputs.tags }}
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          LEGACY_GHCR_TOKEN: ${{ secrets.LEGACY_GHCR_TOKEN }}
           DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
           DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
         run: |
@@ -890,7 +922,7 @@ jobs:
               fi
               if [ -z "${token}" ]; then
                 token_json="$(curl --silent --show-error --fail \
-                  --user "${GITHUB_ACTOR}:${GITHUB_TOKEN}" "${token_url}")"
+                  --user "seakee:${LEGACY_GHCR_TOKEN}" "${token_url}")"
                 token="$(jq -r '.token // .access_token // empty' <<< "${token_json}")"
               fi
             elif [[ "${reference}" == docker.io/* ]]; then
@@ -939,7 +971,7 @@ jobs:
         shell: bash
         env:
           RELEASE_REFERENCES: ${{ steps.meta.outputs.tags }}
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          LEGACY_GHCR_TOKEN: ${{ secrets.LEGACY_GHCR_TOKEN }}
           DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
           DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
         run: |
@@ -961,7 +993,7 @@ jobs:
               fi
               if [ -z "${token}" ]; then
                 token_json="$(curl --silent --show-error --fail \
-                  --user "${GITHUB_ACTOR}:${GITHUB_TOKEN}" "${token_url}")"
+                  --user "seakee:${LEGACY_GHCR_TOKEN}" "${token_url}")"
                 token="$(jq -r '.token // .access_token // empty' <<< "${token_json}")"
               fi
             else
@@ -1016,8 +1048,8 @@ jobs:
         uses: docker/login-action@dbcb813823bdd20940b903addbd779551569679f # v4.6.0
         with:
           registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
+          username: seakee
+          password: ${{ secrets.LEGACY_GHCR_TOKEN }}
 
       - name: Login to Docker Hub
         if: steps.registry_state.outputs.publish_images == 'true' && steps.docker_targets.outputs.dockerhub_enabled == 'true'
@@ -1270,7 +1302,8 @@ jobs:
     needs:
       - prepare_release
       - publish_github_release
-    if: needs.publish_github_release.result == 'success' && github.run_attempt == 1
+      - publish_update_index
+    if: needs.publish_github_release.result == 'success' && needs.publish_update_index.result == 'success' && github.run_attempt == 1
     runs-on: ubuntu-latest
     permissions:
       contents: read
