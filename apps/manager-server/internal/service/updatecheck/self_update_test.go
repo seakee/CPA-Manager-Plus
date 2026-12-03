@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -80,6 +81,7 @@ func seedUpdateStateWithRelease(t *testing.T, st *memoryStore, currentTag, targe
 	}
 	st.data = data
 	svc := New(st, currentTag, strings.Repeat("1", 40), false)
+	svc.hostOS = "linux"
 	svc.slotArch = "amd64"
 	svc.now = fixtureTime
 	return svc
@@ -499,6 +501,7 @@ func TestUploadSlotOnlineAndOffline(t *testing.T) {
 
 	t.Run("allows pure offline upload with empty expected_sha256", func(t *testing.T) {
 		svc := New(&memoryStore{}, "v2.0.0-beta.1", strings.Repeat("1", 40), false)
+		svc.hostOS = "linux"
 		svc.slotArch = "amd64"
 		svc.WithLauncherClient(client)
 		res, err := svc.UploadSlot(context.Background(), "v2.0.0-beta.9", bytes.NewReader([]byte("offline-signed")), 14)
@@ -1594,4 +1597,217 @@ func TestDeleteStagedSlotAndTrialHold(t *testing.T) {
 	if slices.Contains(status.StagedSlots, "v2.0.0-beta.3") || !slices.Contains(status.StagedSlots, "v2.0.0-beta.2") {
 		t.Fatalf("unexpected StagedSlots after delete: %+v", status.StagedSlots)
 	}
+}
+
+func TestHostPlatformSerializationAndMultiArchSlotResolution(t *testing.T) {
+	t.Run("serializes host_platform consistently with runtime OS and resolved slot arch", func(t *testing.T) {
+		svc := New(&memoryStore{}, "v2.0.0-beta.2", strings.Repeat("1", 40), false)
+		status, err := svc.Status(context.Background())
+		if err != nil {
+			t.Fatalf("Status() error = %v", err)
+		}
+		wantDefault := runtime.GOOS + "/" + runtime.GOARCH
+		if status.HostPlatform != wantDefault {
+			t.Fatalf("default Status.HostPlatform = %q, want %q", status.HostPlatform, wantDefault)
+		}
+
+		raw, err := json.Marshal(status)
+		if err != nil {
+			t.Fatalf("json.Marshal(status) error = %v", err)
+		}
+		var decoded map[string]any
+		if err := json.Unmarshal(raw, &decoded); err != nil {
+			t.Fatalf("json.Unmarshal(status) error = %v", err)
+		}
+		if decoded["host_platform"] != wantDefault {
+			t.Fatalf("serialized host_platform = %v, want %q", decoded["host_platform"], wantDefault)
+		}
+
+		// Explicit hostOS + slotArch override (e.g., linux/arm64 server).
+		svc.hostOS = "linux"
+		svc.slotArch = "arm64"
+		statusArm, err := svc.Status(context.Background())
+		if err != nil {
+			t.Fatalf("Status(linux/arm64) error = %v", err)
+		}
+		if statusArm.HostPlatform != "linux/arm64" {
+			t.Fatalf("Status(linux/arm64).HostPlatform = %q, want %q", statusArm.HostPlatform, "linux/arm64")
+		}
+
+		// Empty slotArch defaults from runtime.GOARCH rather than hardcoded amd64.
+		svc.slotArch = ""
+		statusEmptyArch, err := svc.Status(context.Background())
+		if err != nil {
+			t.Fatalf("Status(empty slotArch) error = %v", err)
+		}
+		wantEmptyArch := "linux/" + runtime.GOARCH
+		if statusEmptyArch.HostPlatform != wantEmptyArch {
+			t.Fatalf("Status(empty slotArch).HostPlatform = %q, want %q", statusEmptyArch.HostPlatform, wantEmptyArch)
+		}
+	})
+
+	t.Run("selects linux/arm64 slot asset for PrepareSlot and UploadSlot from dual-arch release-info", func(t *testing.T) {
+		tokenFile := filepath.Join(t.TempDir(), "launcher-token")
+		if err := os.WriteFile(tokenFile, []byte("tok"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+
+		var (
+			mu                sync.Mutex
+			capturedPrepare   LauncherPrepareRequest
+			capturedUploadSHA string
+			launcherCalls     atomic.Int32
+		)
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			launcherCalls.Add(1)
+			switch r.URL.Path {
+			case launcherPreparePath:
+				var req LauncherPrepareRequest
+				if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+					t.Fatalf("decode prepare request: %v", err)
+				}
+				mu.Lock()
+				capturedPrepare = req
+				mu.Unlock()
+				_ = json.NewEncoder(w).Encode(SlotPrepareOperation{
+					ID:            "slot-prep-arm64",
+					TargetVersion: req.TargetVersion,
+					Phase:         "succeeded",
+					ReceivedBytes: req.ExpectedSize,
+					TotalBytes:    req.ExpectedSize,
+				})
+			case launcherPrepareUploadPath:
+				mu.Lock()
+				capturedUploadSHA = r.URL.Query().Get("expected_sha256")
+				mu.Unlock()
+				data, _ := io.ReadAll(r.Body)
+				_ = json.NewEncoder(w).Encode(SlotPrepareOperation{
+					ID:            "slot-upload-arm64",
+					TargetVersion: r.URL.Query().Get("target_version"),
+					Phase:         "succeeded",
+					ReceivedBytes: int64(len(data)),
+					TotalBytes:    int64(len(data)),
+				})
+			case launcherStatusPath:
+				_ = json.NewEncoder(w).Encode(LauncherSlotStatus{
+					Supported:   true,
+					Mode:        "docker",
+					BaseVersion: "v2.0.0-beta.2",
+					State:       "none",
+					StagedSlots: []string{"v2.0.0-beta.3"},
+				})
+			default:
+				w.WriteHeader(http.StatusNotFound)
+			}
+		}))
+		defer srv.Close()
+
+		client, err := NewLauncherClient(srv.URL, tokenFile)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		dualArchInfo := slotFixture("v2.0.0-beta.3")
+		svc := seedUpdateStateWithRelease(t, &memoryStore{}, "v2.0.0-beta.2", "v2.0.0-beta.3", dualArchInfo)
+		svc.hostOS = "linux"
+		svc.slotArch = "arm64"
+		svc.WithLauncherClient(client)
+
+		// Prepare via GitHub picks arm64 archive, sha256, and size.
+		if _, err := svc.PrepareSlot(context.Background(), PrepareSlotInput{Version: "v2.0.0-beta.3"}); err != nil {
+			t.Fatalf("PrepareSlot(arm64 github) failed: %v", err)
+		}
+		mu.Lock()
+		gotPrepare := capturedPrepare
+		mu.Unlock()
+		wantArmURL := Repository + "/releases/download/v2.0.0-beta.3/cpamp-slot_v2.0.0-beta.3_linux_arm64.tar.gz"
+		wantArmSHA := "sha256:" + strings.Repeat("b", 64)
+		if gotPrepare.ArchiveURL != wantArmURL || gotPrepare.ExpectedSHA256 != wantArmSHA || gotPrepare.ExpectedSize != 4192 {
+			t.Fatalf("PrepareSlot(arm64) sent %+v, want url=%q sha=%q size=4192", gotPrepare, wantArmURL, wantArmSHA)
+		}
+
+		// Upload forwards arm64 expected_sha256 from cached release-info.json.
+		if _, err := svc.UploadSlot(context.Background(), "v2.0.0-beta.3", bytes.NewReader([]byte("arm64-slot-tar")), 14); err != nil {
+			t.Fatalf("UploadSlot(arm64) failed: %v", err)
+		}
+		mu.Lock()
+		gotUploadSHA := capturedUploadSHA
+		mu.Unlock()
+		if gotUploadSHA != wantArmSHA {
+			t.Fatalf("UploadSlot(arm64) expected_sha256 = %q, want %q", gotUploadSHA, wantArmSHA)
+		}
+
+		// arm64 host against amd64-only release fails with 422 slot_asset_unavailable (never falls back to amd64).
+		amd64OnlyInfo := fixture("v2.0.0-beta.3")
+		amd64OnlySvc := seedUpdateStateWithRelease(t, &memoryStore{}, "v2.0.0-beta.2", "v2.0.0-beta.3", amd64OnlyInfo)
+		amd64OnlySvc.hostOS = "linux"
+		amd64OnlySvc.slotArch = "arm64"
+		amd64OnlySvc.WithLauncherClient(client)
+		callsBefore := launcherCalls.Load()
+		_, err = amd64OnlySvc.PrepareSlot(context.Background(), PrepareSlotInput{Version: "v2.0.0-beta.3"})
+		var suErr *SelfUpdateError
+		if !errors.As(err, &suErr) || suErr.Code != "slot_asset_unavailable" || suErr.HTTPStatus != http.StatusUnprocessableEntity {
+			t.Fatalf("PrepareSlot(arm64 on amd64-only release) err = %v, want 422 slot_asset_unavailable", err)
+		}
+		if launcherCalls.Load() != callsBefore {
+			t.Fatalf("expected no launcher call when arm64 slot asset is absent")
+		}
+	})
+
+	t.Run("fails closed on unsupported architecture without substituting amd64", func(t *testing.T) {
+		tokenFile := filepath.Join(t.TempDir(), "launcher-token")
+		if err := os.WriteFile(tokenFile, []byte("tok"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		var launcherCalls atomic.Int32
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			launcherCalls.Add(1)
+			w.WriteHeader(http.StatusInternalServerError)
+		}))
+		defer srv.Close()
+
+		client, err := NewLauncherClient(srv.URL, tokenFile)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		for _, bad := range []struct {
+			name   string
+			hostOS string
+			arch   string
+		}{
+			{name: "linux/386", hostOS: "linux", arch: "386"},
+			{name: "linux/riscv64", hostOS: "linux", arch: "riscv64"},
+			{name: "linux/ppc64le", hostOS: "linux", arch: "ppc64le"},
+			{name: "darwin/arm64", hostOS: "darwin", arch: "arm64"},
+			{name: "windows/amd64", hostOS: "windows", arch: "amd64"},
+		} {
+			t.Run(bad.name, func(t *testing.T) {
+				svc := seedUpdateStateWithRelease(t, &memoryStore{}, "v2.0.0-beta.2", "v2.0.0-beta.3", slotFixture("v2.0.0-beta.3"))
+				svc.hostOS = bad.hostOS
+				svc.slotArch = bad.arch
+				svc.WithLauncherClient(client)
+
+				st, err := svc.Status(context.Background())
+				if err != nil {
+					t.Fatalf("Status() error = %v", err)
+				}
+				if st.HostPlatform != bad.name {
+					t.Fatalf("Status.HostPlatform = %q, want %q", st.HostPlatform, bad.name)
+				}
+
+				callsBeforeSlotOps := launcherCalls.Load()
+				var suErr *SelfUpdateError
+				if _, err := svc.PrepareSlot(context.Background(), PrepareSlotInput{Version: "v2.0.0-beta.3"}); !errors.As(err, &suErr) || suErr.Code != "unsupported_platform" || suErr.HTTPStatus != http.StatusUnprocessableEntity {
+					t.Fatalf("PrepareSlot(%s) err = %v, want 422 unsupported_platform", bad.name, err)
+				}
+				if _, err := svc.UploadSlot(context.Background(), "v2.0.0-beta.3", bytes.NewReader([]byte("bytes")), 5); !errors.As(err, &suErr) || suErr.Code != "unsupported_platform" || suErr.HTTPStatus != http.StatusUnprocessableEntity {
+					t.Fatalf("UploadSlot(%s) err = %v, want 422 unsupported_platform", bad.name, err)
+				}
+				if launcherCalls.Load() != callsBeforeSlotOps {
+					t.Fatalf("expected 0 launcher slot calls for unsupported platform %q, got %d", bad.name, launcherCalls.Load()-callsBeforeSlotOps)
+				}
+			})
+		}
+	})
 }
