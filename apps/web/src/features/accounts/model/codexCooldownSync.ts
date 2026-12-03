@@ -6,6 +6,7 @@ import {
 } from '@/features/authFiles/model/credentialStatus';
 import {
   normalizeCodexMemberSnapshot,
+  readAuthFileStatusAccountIdInvalid,
   readAuthFileStatusCodexMemberInvalid,
   resolveCredentialIdentity,
 } from '@/utils/authFileCredentialIdentity';
@@ -66,14 +67,22 @@ export const hasBlockingCodexCooldownDiagnostics = (
         row.inspection.createdAtMs >= refreshStartedAtMs &&
         (row.inspection.isQuota === true || row.inspection.statusCode === 429)));
   return (
-    row.inspection?.statusCode === 403 ||
-    isAccountInspectionAuthenticationFailure(row) ||
-    row.quota.errorStatus === 403 ||
-    classifyAccountQuotaRefreshEvidence(row) === 'credential_failure' ||
-    classifyAccountObservedDiagnosticEvidence(row) === 'credential_failure' ||
+    // Successful live usage supersedes historical diagnostics, but not failures
+    // observed during the refresh or explicit failure in the live inventory.
+    (row.inspection !== null &&
+      row.inspection.createdAtMs >= (refreshStartedAtMs ?? 0) &&
+      (row.inspection.statusCode === 403 || isAccountInspectionAuthenticationFailure(row))) ||
+    ((row.quota.failedAtMs ?? row.quota.fetchedAtMs ?? 0) >= (refreshStartedAtMs ?? 0) &&
+      (row.quota.errorStatus === 403 ||
+        classifyAccountQuotaRefreshEvidence(row) === 'credential_failure')) ||
+    ((row.quota.observedAtMs ?? 0) >= (refreshStartedAtMs ?? 0) &&
+      classifyAccountObservedDiagnosticEvidence(row) === 'credential_failure') ||
     (latest?.failed === true &&
+      latest.timestamp_ms >= (refreshStartedAtMs ?? 0) &&
       (latest.fail_status_code === 403 || kind === 'credential_failure')) ||
-    isObservedCodexAuthenticationError(headerErrorKind, headerErrorCode) ||
+    (header !== undefined &&
+      header.timestamp_ms >= (refreshStartedAtMs ?? 0) &&
+      isObservedCodexAuthenticationError(headerErrorKind, headerErrorCode)) ||
     hasNewQuotaFailure
   );
 };
@@ -107,6 +116,38 @@ export const readCodexGatewayCooldown = (file: AuthFileItem) => {
   return { quota, blocked, status, message, codes };
 };
 
+export const classifyCodexCooldownIdentity = (
+  credential: AuthFileItem,
+  record: QuotaCooldownInfo | null
+): 'missing' | 'conflicting' | 'matching' => {
+  const locators = [credential.authIndex, credential.auth_index, credential['auth-index']]
+    .map(normalizeAuthIndex)
+    .filter((value) => value !== null);
+  if (
+    new Set(locators).size > 1 ||
+    readAuthFileStatusAccountIdInvalid(credential) ||
+    readAuthFileStatusCodexMemberInvalid(credential) ||
+    record?.identityConflict
+  ) {
+    return 'conflicting';
+  }
+  const identity = resolveCredentialIdentity(credential);
+  const accountId = record?.accountId;
+  const member = normalizeCodexMemberSnapshot(record?.accountSnapshot);
+  if (
+    (accountId && identity.accountId && accountId !== identity.accountId) ||
+    (member && identity.accountSnapshot && member !== identity.accountSnapshot)
+  )
+    return 'conflicting';
+  if (
+    (accountId && !identity.accountId) ||
+    (member && !identity.accountSnapshot) ||
+    (!identity.accountId && !identity.accountSnapshot)
+  )
+    return 'missing';
+  return 'matching';
+};
+
 export const getCodexCooldownTarget = (
   file: AuthFileItem,
   cooldowns: Iterable<QuotaCooldownInfo>
@@ -115,7 +156,6 @@ export const getCodexCooldownTarget = (
   if (
     identity.provider !== 'codex' ||
     !identity.authIndex ||
-    readAuthFileStatusCodexMemberInvalid(file) ||
     file.runtimeOnly === true ||
     file.runtimeOnly === 'true' ||
     file.runtime_only === true
@@ -131,9 +171,12 @@ export const getCodexCooldownTarget = (
   );
   if (matching.length > 1) return null;
   const manager = matching[0] ?? null;
-  const managerMember = normalizeCodexMemberSnapshot(manager?.accountSnapshot);
-  // A reused locator is not ownership evidence when both sides name different members.
-  if (identity.accountSnapshot && managerMember && identity.accountSnapshot !== managerMember) {
+  // Locators select a candidate; strong identity evidence decides whether it
+  // can be used. Conflicting evidence never falls back to filename/auth_index.
+  if (
+    manager?.earlyRecoveryBlocked ||
+    classifyCodexCooldownIdentity(file, manager) !== 'matching'
+  ) {
     return null;
   }
   const gateway = readCodexGatewayCooldown(file);
@@ -144,7 +187,14 @@ export const getCodexCooldownTarget = (
     authIndex: identity.authIndex,
     gateway: gateway.quota,
     manager,
-    credentialSignature: JSON.stringify([identity, file.disabled === true]),
+    accountId: identity.accountId,
+    accountSnapshot: identity.accountSnapshot,
+    credentialSignature: JSON.stringify([
+      identity,
+      file.disabled === true,
+      file.modified,
+      file.lastRefresh ?? file.last_refresh,
+    ]),
     gatewaySignature: JSON.stringify([
       file.unavailable === true,
       gateway,
@@ -159,6 +209,9 @@ export type CodexCooldownTarget = NonNullable<ReturnType<typeof getCodexCooldown
 const getRecordVersion = (record: QuotaCooldownInfo | null) =>
   record &&
   JSON.stringify([
+    record.id,
+    record.updatedAtMs,
+    record.accountId,
     record.authFileName,
     record.authIndex,
     record.provider,
@@ -182,6 +235,34 @@ export const matchesCodexCooldownTarget = (
       current.gatewaySignature === expected.gatewaySignature)
   );
 
+export const hasCodexCooldownGeneration = (
+  record: QuotaCooldownInfo
+): record is QuotaCooldownInfo & { id: number; updatedAtMs: number } =>
+  Number.isSafeInteger(record.id) &&
+  (record.id ?? 0) > 0 &&
+  Number.isSafeInteger(record.updatedAtMs) &&
+  (record.updatedAtMs ?? 0) > 0;
+
+type CooldownSideOutcome = 'not_attempted' | 'succeeded' | 'failed' | 'stale';
+
+export type CodexCooldownOutcome = {
+  status: 'complete_success' | 'partial_success' | 'failed' | 'stale_cancelled';
+  gateway: CooldownSideOutcome;
+  manager: CooldownSideOutcome;
+};
+
+export function codexCooldownOutcome(
+  status: CodexCooldownOutcome['status'],
+  gateway: CooldownSideOutcome = 'not_attempted',
+  manager: CooldownSideOutcome = 'not_attempted'
+): CodexCooldownOutcome {
+  return { status, gateway, manager };
+}
+
+export const shouldReloadAfterCooldown = ({ gateway, manager }: CodexCooldownOutcome): boolean =>
+  // A lost reply or failed post-write verification can leave the server changed.
+  gateway !== 'not_attempted' || manager !== 'not_attempted';
+
 export async function reconcileCodexCooldown({
   target,
   isCurrent,
@@ -195,14 +276,28 @@ export async function reconcileCodexCooldown({
   readInventory: () => Promise<AuthFileItem[]>;
   readCooldowns: () => Promise<QuotaCooldownInfo[]>;
   resetGateway: (authIndex: string) => Promise<boolean>;
-  recoverManager: (record: QuotaCooldownInfo, authIndex: string) => Promise<boolean>;
-}): Promise<'synced' | 'stale' | 'failed'> {
+  recoverManager: (
+    record: QuotaCooldownInfo & { id: number; updatedAtMs: number }
+  ) => Promise<boolean>;
+}): Promise<CodexCooldownOutcome> {
   const verified = async (gatewayWasReset = false) => {
     const [files, records] = await Promise.all([readInventory(), readCooldowns()]);
     if (!isCurrent()) return false;
     const matches = files.filter(
       (file) => resolveCredentialIdentity(file).authIndex === target.authIndex
     );
+    // A workspace id is shared by its members. When the live inventory has
+    // sibling credentials, require the selected member as well as its locator.
+    if (
+      target.accountId &&
+      !target.accountSnapshot &&
+      files.some((file) => {
+        if (file === matches[0]) return false;
+        const identity = resolveCredentialIdentity(file);
+        return identity.provider === 'codex' && identity.accountId === target.accountId;
+      })
+    )
+      return false;
     return (
       matches.length === 1 &&
       matchesCodexCooldownTarget(
@@ -213,18 +308,42 @@ export async function reconcileCodexCooldown({
     );
   };
 
+  let gateway: CooldownSideOutcome = 'not_attempted';
+  let manager: CooldownSideOutcome = 'not_attempted';
+  const finish = (status: CodexCooldownOutcome['status']) =>
+    codexCooldownOutcome(
+      status !== 'complete_success' && (gateway === 'succeeded' || manager === 'succeeded')
+        ? 'partial_success'
+        : status,
+      gateway,
+      manager
+    );
   try {
-    // The endpoints operate on the current locator. Recheck the target before
-    // each write: a newer retry deadline/Manager record or changed identity wins.
-    if (!isCurrent() || !(await verified()) || !isCurrent()) return 'stale';
-    if (target.gateway && !(await resetGateway(target.authIndex))) return 'failed';
-    if (target.manager) {
-      if (!isCurrent() || (target.gateway && !(await verified(true))) || !isCurrent())
-        return 'stale';
-      if (!(await recoverManager(target.manager, target.authIndex))) return 'failed';
+    if (target.manager && !hasCodexCooldownGeneration(target.manager))
+      return finish('stale_cancelled');
+    if (!isCurrent() || !(await verified()) || !isCurrent()) return finish('stale_cancelled');
+    if (target.gateway) {
+      // CPA /reset-quota accepts only auth_index. Re-reading immediately before
+      // dispatch narrows but cannot close the CPA-side check/write race.
+      gateway = 'failed';
+      if (!(await resetGateway(target.authIndex))) return finish('failed');
+      gateway = 'succeeded';
     }
-    return isCurrent() ? 'synced' : 'stale';
+    if (target.manager && hasCodexCooldownGeneration(target.manager)) {
+      if (!isCurrent() || (target.gateway && !(await verified(true))) || !isCurrent()) {
+        return finish('stale_cancelled');
+      }
+      manager = 'failed';
+      if (!(await recoverManager(target.manager))) {
+        manager = 'stale';
+        return finish('stale_cancelled');
+      }
+      manager = 'succeeded';
+    }
+    // All requested writes actually completed, even if the page subsequently
+    // moved on. Only the caller may decide whether to publish or reload.
+    return finish('complete_success');
   } catch {
-    return isCurrent() ? 'failed' : 'stale';
+    return finish(isCurrent() ? 'failed' : 'stale_cancelled');
   }
 }

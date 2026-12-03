@@ -144,18 +144,20 @@ describe('fetchCodexQuotaSummary', () => {
     expect(result.windows).toHaveLength(1);
     expect(result.windows[0].usedPercent).toBe(45);
     expect(result.mainRateLimitHealthy).toBe(true);
+    expect(result.mainRateLimitExhausted).toBe(false);
   });
 
   it.each([
-    ['flagged limit', { rate_limit: { limit_reached: true, primary_window: { used_percent: 0 } } }],
-    ['disallowed', { rateLimit: { allowed: false, primaryWindow: { usedPercent: 0 } } }],
-    ['exhausted weekly', { rate_limit: { primary_window: { used_percent: 0 }, secondary_window: { used_percent: 100 } } }],
-    ['missing primary progress', { rate_limit: { allowed: true, secondary_window: { used_percent: 0 } } }],
-    ['model only', { code_review_rate_limit: { allowed: true, primary_window: { used_percent: 0 } } }],
-  ])('does not infer primary quota health from %s', async (_case, body) => {
+    ['flagged limit', { rate_limit: { limit_reached: true, primary_window: { used_percent: 0 } } }, true],
+    ['disallowed', { rateLimit: { allowed: false, primaryWindow: { usedPercent: 0 } } }, true],
+    ['exhausted weekly', { rate_limit: { primary_window: { used_percent: 0 }, secondary_window: { used_percent: 100 } } }, true],
+    ['missing primary progress', { rate_limit: { allowed: true, secondary_window: { used_percent: 0 } } }, false],
+    ['model only', { code_review_rate_limit: { allowed: true, primary_window: { used_percent: 0 } } }, false],
+  ] as const)('distinguishes exhausted from unknown main quota for %s', async (_case, body, exhausted) => {
     mocks.request.mockResolvedValueOnce({ statusCode: 200, hasStatusCode: true, header: {}, bodyText: '', body });
     const result = await fetchCodexQuotaSummary({ name: 'codex.json', type: 'codex', authIndex: 'auth-1' }, t);
     expect(result.mainRateLimitHealthy).toBe(false);
+    expect(result.mainRateLimitExhausted).toBe(exhausted);
   });
 
   it('Test 1: records resetCreditsCountEvidenceAtMs from summary and keeps resetCreditsDetailEvidenceAtMs null', async () => {
@@ -384,6 +386,76 @@ describe('fetchCodexResetCredits', () => {
       result.creditsObserved
     );
     expect(resolvedCount).toBe(0);
+  });
+
+  it('returns isRealtime, payloadAccountId, and pre-filter rawCredits on live detail response', async () => {
+    mocks.request.mockResolvedValueOnce({
+      statusCode: 200,
+      hasStatusCode: true,
+      header: {},
+      bodyText: '',
+      body: {
+        available_count: 1,
+        account_id: 'acct-1',
+        credits: [
+          {
+            id: 'cred-1',
+            reset_type: 'codex_rate_limits',
+            status: 'available',
+            granted_at: '2026-12-01T00:00:00Z',
+            expires_at: '2026-12-20T00:00:00Z',
+          },
+          {
+            id: 'cred-2',
+            reset_type: 'codex_rate_limits',
+            status: 'redeemed',
+            granted_at: '2026-11-01T00:00:00Z',
+            expires_at: '2026-12-10T00:00:00Z',
+            redeemed_at: '2026-12-02T00:00:00Z',
+          },
+        ],
+      },
+    });
+
+    const result = await fetchCodexResetCredits(
+      {
+        name: 'codex.json',
+        type: 'codex',
+        authIndex: 'auth-1',
+        id_token: { account_id: 'acct-1' },
+      },
+      t
+    );
+
+    expect(result.error).toBeNull();
+    expect(result.isRealtime).toBe(true);
+    expect(result.payloadAccountId).toBe('acct-1');
+    expect(result.credits).toHaveLength(1);
+    expect(result.credits[0]?.id).toBe('cred-1');
+    expect(result.rawCredits).toHaveLength(2);
+    expect(result.rawCredits?.[1]).toMatchObject({
+      id: 'cred-2',
+      status: 'redeemed',
+      redeemedAt: '2026-12-02T00:00:00Z',
+    });
+  });
+
+  it('fails closed without issuing HTTP requests when credential has invalid ChatGPT account ID', async () => {
+    const result = await fetchCodexResetCredits(
+      {
+        name: 'codex-conflict.json',
+        type: 'codex',
+        authIndex: 'auth-1',
+        account_id: 'acct-a',
+        chatgpt_account_id: 'acct-b',
+      },
+      t
+    );
+
+    expect(mocks.request).not.toHaveBeenCalled();
+    expect(result.isRealtime).toBe(false);
+    expect(result.creditsObserved).toBe(false);
+    expect(result.error).toBe('codex_quota.invalid_account_id');
   });
 });
 

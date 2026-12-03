@@ -11,6 +11,8 @@ export * from './builders';
 export * from './codexQuota';
 export * from './codexRequestHeaders';
 export * from './resetCredits';
+export * from './resetCreditLock';
+export * from './resetCreditAudit';
 export * from './providerRequests';
 export * from './devinQuota';
 export * from './metaQuota';

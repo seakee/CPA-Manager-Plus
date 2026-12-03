@@ -835,8 +835,15 @@ func NormalizeRaw(raw []byte) (Event, error) {
 	clientIP := readString(record, "client_ip", "clientIp")
 	xForwardedFor := readString(record, "x_forwarded_for", "xForwardedFor")
 	userAgent := readString(record, "user_agent", "userAgent")
-	requestServiceTier := readString(record, "request_service_tier", "requestServiceTier", "service_tier", "serviceTier")
-	responseServiceTier := readString(record, "response_service_tier", "responseServiceTier")
+	// CPA v8.0.39+ reports effective_service_tier: the tier actually sent
+	// upstream after protocol translation and payload rules. service_tier keeps
+	// the client's original value, which stays "auto" when a payload override
+	// injects priority, so the effective tier wins whenever CPA provides it.
+	requestServiceTier := firstTrimmedString(record, "effective_service_tier", "effectiveServiceTier")
+	if requestServiceTier == "" {
+		requestServiceTier = firstTrimmedString(record, "request_service_tier", "requestServiceTier", "service_tier", "serviceTier")
+	}
+	responseServiceTier := firstTrimmedString(record, "response_service_tier", "responseServiceTier")
 	authProviderSnapshot := readString(record, "auth_provider_snapshot", "authProviderSnapshot")
 	usageContext := CacheInputContext{
 		ExplicitMode:     cacheInputModeFromRecord(record),
@@ -1228,6 +1235,23 @@ func readString(record map[string]any, keys ...string) string {
 	default:
 		return strings.TrimSpace(fmt.Sprint(value))
 	}
+}
+
+func firstTrimmedString(record map[string]any, keys ...string) string {
+	for _, key := range keys {
+		raw, ok := record[key]
+		if !ok {
+			continue
+		}
+		value, ok := raw.(string)
+		if !ok {
+			continue
+		}
+		if trimmed := strings.TrimSpace(value); trimmed != "" {
+			return trimmed
+		}
+	}
+	return ""
 }
 
 // NormalizeRequestMetadata applies the storage limits and character policy for

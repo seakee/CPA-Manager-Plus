@@ -62,4 +62,28 @@ describe('API call demo fixtures', () => {
       ].join('\n')
     );
   });
+
+  it('handles Codex rate-limit-reset-credits/consume requiring credit_id and redeem_request_id', () => {
+    const missingFields = getDemoApiCallResult({
+      method: 'POST',
+      url: 'https://chatgpt.com/backend-api/wham/rate-limit-reset-credits/consume',
+      data: JSON.stringify({ redeem_request_id: 'req-1' }),
+    });
+    expect(missingFields.status_code).toBe(400);
+
+    const valid = getDemoApiCallResult({
+      method: 'POST',
+      url: 'https://chatgpt.com/backend-api/wham/rate-limit-reset-credits/consume',
+      data: JSON.stringify({
+        redeem_request_id: 'req-1',
+        credit_id: 'demo-credit-1',
+      }),
+    });
+    expect(valid.status_code).toBe(200);
+    expect(valid.body).toEqual({
+      code: 'reset',
+      credit: { id: 'demo-credit-1' },
+      windows_reset: 2,
+    });
+  });
 });
