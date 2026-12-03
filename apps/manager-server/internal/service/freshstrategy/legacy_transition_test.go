@@ -17,6 +17,10 @@ import (
 
 func canonicalLegacyTransitionManifestForPlatform(t *testing.T, platform string) ([]byte, legacyTransitionManifest) {
 	t.Helper()
+	spec, ok := expectedPlatformSpec(platform)
+	if !ok {
+		t.Fatalf("unsupported CPA qualification platform %q", platform)
+	}
 	version, archiveSHA256, binarySHA256, candidateID := realCPA8PlatformProfile(t, platform)
 	manifest := legacyTransitionManifest{
 		SchemaVersion: 1,
@@ -24,6 +28,10 @@ func canonicalLegacyTransitionManifestForPlatform(t *testing.T, platform string)
 		Revision:      acceptedLegacyTransitionCaseRef,
 		Candidate: evidenceCandidate{
 			ID:             candidateID,
+			OS:             spec.osName,
+			Arch:           spec.goArch,
+			Platform:       platform,
+			AssetName:      spec.assetName,
 			DeclaredSHA256: archiveSHA256,
 			ArtifactID:     "sha256:" + binarySHA256,
 		},
@@ -113,7 +121,8 @@ func TestCheckedInLegacyTransitionManifestBindsAcceptedSourceProfile(t *testing.
 			if manifest.SchemaVersion != 1 || manifest.ContractID != "cpamp-cpa-v8-qualification" || manifest.Revision == "" {
 				t.Fatalf("invalid transition manifest identity: %+v", manifest)
 			}
-			if manifest.Candidate.ID == "" || manifest.Candidate.DeclaredSHA256 != archiveSHA256 ||
+			if !validGoCandidatePlatform(platform, manifest.Candidate.ID, manifest.Candidate.OS, manifest.Candidate.Arch, manifest.Candidate.Platform, manifest.Candidate.AssetName) ||
+				manifest.Candidate.DeclaredSHA256 != archiveSHA256 ||
 				manifest.Candidate.ArtifactID != "sha256:"+binarySHA256 {
 				t.Fatalf("transition manifest target drifted: %+v", manifest.Candidate)
 			}
@@ -138,10 +147,32 @@ func TestGeneratedLegacyTransitionEvidenceSatisfiesProductionLoader(t *testing.T
 	record, files := acceptedConsumerFixture(t, 3)
 	head, tree := strings.Repeat("b", 40), strings.Repeat("c", 40)
 	for _, platform := range requiredQualificationPlatforms {
+		spec, ok := expectedPlatformSpec(platform)
+		if !ok {
+			t.Fatalf("unsupported platform %q", platform)
+		}
 		version, archiveSHA256, binarySHA256, _ := realCPA8PlatformProfile(t, platform)
 		_, manifestData, manifest := producerLegacyTransitionManifestForPlatform(t, platform)
+		if !validGoCandidatePlatform(platform, manifest.Candidate.ID, manifest.Candidate.OS, manifest.Candidate.Arch, manifest.Candidate.Platform, manifest.Candidate.AssetName) {
+			t.Fatalf("%s generated transition manifest candidate drifted: %+v", platform, manifest.Candidate)
+		}
 		artifact := model.RuntimeArtifactID(manifest.Candidate.ArtifactID)
 		observation, report, _ := legacyTransitionEvidencePayloadForPlatform(t, platform, manifestData, manifest, artifact, true, true, head, tree, head)
+		var parsedReport evidenceReport
+		if err := json.Unmarshal(report, &parsedReport); err != nil {
+			t.Fatal(err)
+		}
+		wantRunID := "cpamp-fresh-legacy-transition-" + spec.goArch + "-" + head[:12]
+		if parsedReport.Run.ID != wantRunID || !validReportRuntime(platform, parsedReport.Runtime) {
+			t.Fatalf("%s generated transition report run/runtime drifted: run=%+v runtime=%+v", platform, parsedReport.Run, parsedReport.Runtime)
+		}
+		var parsedObs legacyTransitionBinding
+		if err := json.Unmarshal(observation, &parsedObs); err != nil {
+			t.Fatal(err)
+		}
+		if parsedObs.Platform != platform {
+			t.Fatalf("%s generated transition observation platform = %q, want %q", platform, parsedObs.Platform, platform)
+		}
 		files["qualification/evidence/"+sha256Hex(manifestData)+".json"] = &fstest.MapFile{Data: manifestData}
 		files["qualification/evidence/"+sha256Hex(report)+".json"] = &fstest.MapFile{Data: report}
 		files["qualification/evidence/"+sha256Hex(observation)+".json"] = &fstest.MapFile{Data: observation}

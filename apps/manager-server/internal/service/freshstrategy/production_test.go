@@ -246,11 +246,10 @@ func syntheticPendingConsumers() []consumerRecord {
 
 func acceptSyntheticConsumer(t *testing.T, files fstest.MapFS, record *productionRecord, platform string, consumerIndex int) {
 	t.Helper()
-	osName, goArch, nodeArch, assetName, ok := expectedPlatformSpec(platform)
+	spec, ok := expectedPlatformSpec(platform)
 	if !ok {
 		t.Fatalf("unsupported synthetic platform %q", platform)
 	}
-	_, _, _, candidateID := realCPA8PlatformProfile(t, platform)
 	updatePlatformSet(record, platform, func(set *platformQualificationSet) {
 		consumer := &set.Consumers[consumerIndex]
 		consumer.Status = "accepted"
@@ -264,24 +263,34 @@ func acceptSyntheticConsumer(t *testing.T, files fstest.MapFS, record *productio
 		consumer.Limitations = slices.Clone(requiredConsumerLimitations(key))
 		for i := range consumer.Evidence {
 			evidence := &consumer.Evidence[i]
-			caseRef := "test-" + goArch + "-" + evidence.Profile
+			caseRef := "test-" + spec.goArch + "-" + evidence.Profile
 			evidence.CaseRefs = []string{caseRef}
 			manifest := map[string]any{
 				"schemaVersion": 1, "contractId": "cpamp-cpa-v8-qualification", "revision": "r-test",
 				"candidate": map[string]any{
-					"id": candidateID, "os": osName, "arch": goArch, "platform": platform,
-					"assetName": assetName, "declaredSha256": set.ArchiveSHA256,
+					"id": spec.candidateID, "os": spec.osName, "arch": spec.goArch,
+					"assetName": spec.assetName, "declaredSha256": set.ArchiveSHA256,
 				},
 				"profiles": []any{map[string]any{"id": evidence.Profile}},
 				"cases":    []any{map[string]any{"id": caseRef, "profileRefs": []string{evidence.Profile}, "proofScope": "upstream-function"}},
 			}
 			evidence.ManifestSHA256 = storeSyntheticEvidence(files, encodeJSON(t, manifest), ".json")
-			traceHash := storeSyntheticEvidence(files, encodeJSON(t, map[string]any{"schemaVersion": 1, "runId": "test-run-" + goArch, "caseRef": caseRef}), ".json")
+			traceHash := storeSyntheticEvidence(files, encodeJSON(t, map[string]any{"schemaVersion": 1, "runId": "test-run-" + spec.goArch, "caseRef": caseRef}), ".json")
 			report := map[string]any{
 				"schemaVersion": 1, "contractId": "cpamp-cpa-v8-qualification", "manifestRevision": "r-test", "manifestSha256": evidence.ManifestSHA256,
-				"runtime":             map[string]any{"platform": osName, "arch": nodeArch},
-				"run":                 map[string]any{"id": "test-run-" + goArch, "runnerCommit": evidence.ImplementationHead},
-				"artifactObservation": map[string]any{"candidateRef": candidateID, "provenance": "locally-verified", "observedArchiveSha256": set.ArchiveSHA256, "observedBinarySha256": set.BinarySHA256},
+				"run": map[string]any{
+					"id":           "test-run-" + spec.goArch,
+					"runnerCommit": evidence.ImplementationHead,
+					"fixtureInputRefs": []any{
+						map[string]any{
+							"fixtureRef":      "CPA8-TEST-" + evidence.Profile,
+							"revision":        "r-test",
+							"configProfileId": "test-config-r-test",
+							"modeProfileId":   spec.aqModeProfilePrefix + "r-test",
+						},
+					},
+				},
+				"artifactObservation": map[string]any{"candidateRef": spec.candidateID, "provenance": "locally-verified", "observedArchiveSha256": set.ArchiveSHA256, "observedBinarySha256": set.BinarySHA256},
 				"results":             []any{map[string]any{"caseRef": caseRef, "executionState": "completed", "assertionOutcome": "pass", "capability": "supported", "evidenceRefs": []string{"test-trace"}}},
 				"evidence":            []any{map[string]any{"id": "test-trace", "kind": "sanitized-trace", "sha256": traceHash}},
 			}
@@ -355,8 +364,11 @@ type syntheticLegacyTransition struct {
 
 func syntheticLegacyTransitionDefaultsForPlatform(t *testing.T, platform string, set platformQualificationSet) syntheticLegacyTransition {
 	t.Helper()
+	spec, ok := expectedPlatformSpec(platform)
+	if !ok {
+		t.Fatalf("unsupported synthetic platform %q", platform)
+	}
 	version, archiveSHA256, binarySHA256, candidateID := realCPA8PlatformProfile(t, platform)
-	osName, _, nodeArch, _, _ := expectedPlatformSpec(platform)
 	head := strings.Repeat("a", 40)
 	return syntheticLegacyTransition{
 		head: head,
@@ -366,6 +378,10 @@ func syntheticLegacyTransitionDefaultsForPlatform(t *testing.T, platform string,
 			Revision:      acceptedLegacyTransitionCaseRef,
 			Candidate: evidenceCandidate{
 				ID:             candidateID,
+				OS:             spec.osName,
+				Arch:           spec.goArch,
+				Platform:       platform,
+				AssetName:      spec.assetName,
 				DeclaredSHA256: set.ArchiveSHA256,
 				ArtifactID:     string(set.ArtifactID),
 			},
@@ -384,8 +400,8 @@ func syntheticLegacyTransitionDefaultsForPlatform(t *testing.T, platform string,
 		report: evidenceReport{
 			SchemaVersion: 1,
 			ContractID:    "cpamp-cpa-v8-qualification",
-			Runtime:       &evidenceRuntime{Platform: osName, Arch: nodeArch},
-			Run:           evidenceRun{ID: "test-legacy-transition-run", RunnerCommit: head},
+			Runtime:       &evidenceRuntime{Platform: platform, Arch: spec.goArch},
+			Run:           evidenceRun{ID: "test-legacy-transition-run-" + spec.goArch, RunnerCommit: head},
 			ArtifactObservation: evidenceArtifactObservation{
 				CandidateRef:          candidateID,
 				Provenance:            "locally-verified",
@@ -404,6 +420,7 @@ func syntheticLegacyTransitionDefaultsForPlatform(t *testing.T, platform string,
 		observation: legacyTransitionBinding{
 			SchemaVersion:                1,
 			CaseRef:                      acceptedLegacyTransitionCaseRef,
+			Platform:                     platform,
 			SourceClass:                  string(bootstrap.AdoptLegacyManaged),
 			LegacyVersion:                version,
 			LegacyArchiveSHA256:          archiveSHA256,
@@ -547,9 +564,38 @@ func TestProductionLoaderRejectsMalformedAuthority(t *testing.T) {
 
 func TestProductionLoaderBindsArtifactProfileEvidenceAndHead(t *testing.T) {
 	platform := currentTestPlatform(t)
+	spec, _ := expectedPlatformSpec(platform)
+	otherPlatform := "linux/arm64"
+	if platform == "linux/arm64" {
+		otherPlatform = "linux/amd64"
+	}
+	otherSpec, _ := expectedPlatformSpec(otherPlatform)
 	mutateCurrent := func(fn func(*platformQualificationSet)) func(*productionRecord, fstest.MapFS) {
 		return func(r *productionRecord, _ fstest.MapFS) {
 			updatePlatformSet(r, platform, fn)
+		}
+	}
+	mutateAQ := func(editManifest func(map[string]any), editReport func(map[string]any, fstest.MapFS)) func(*productionRecord, fstest.MapFS) {
+		return func(r *productionRecord, f fstest.MapFS) {
+			ev := r.Platforms[platform].Consumers[0].Evidence[0]
+			manifestSHA := ev.ManifestSHA256
+			if editManifest != nil {
+				var m map[string]any
+				_ = json.Unmarshal(f["qualification/evidence/"+ev.ManifestSHA256+".json"].Data, &m)
+				editManifest(m)
+				manifestSHA = storeSyntheticEvidence(f, encodeJSON(t, m), ".json")
+			}
+			var rep map[string]any
+			_ = json.Unmarshal(f["qualification/evidence/"+ev.ReportSHA256+".json"].Data, &rep)
+			rep["manifestSha256"] = manifestSHA
+			if editReport != nil {
+				editReport(rep, f)
+			}
+			reportSHA := storeSyntheticEvidence(f, encodeJSON(t, rep), ".json")
+			updatePlatformSet(r, platform, func(s *platformQualificationSet) {
+				s.Consumers[0].Evidence[0].ManifestSHA256 = manifestSHA
+				s.Consumers[0].Evidence[0].ReportSHA256 = reportSHA
+			})
 		}
 	}
 	for name, mutate := range map[string]func(*productionRecord, fstest.MapFS){
@@ -648,6 +694,78 @@ func TestProductionLoaderBindsArtifactProfileEvidenceAndHead(t *testing.T) {
 				s.Consumers[0].Evidence[0].ReportSHA256 = newReportSHA
 			})
 		},
+		"aq manifest candidate id omitted": mutateAQ(
+			func(m map[string]any) { delete(m["candidate"].(map[string]any), "id") },
+			func(rep map[string]any, _ fstest.MapFS) { rep["artifactObservation"].(map[string]any)["candidateRef"] = "" },
+		),
+		"aq manifest candidate id wrong arch": mutateAQ(
+			func(m map[string]any) { m["candidate"].(map[string]any)["id"] = otherSpec.candidateID },
+			func(rep map[string]any, _ fstest.MapFS) {
+				rep["artifactObservation"].(map[string]any)["candidateRef"] = otherSpec.candidateID
+			},
+		),
+		"aq manifest candidate os omitted": mutateAQ(
+			func(m map[string]any) { delete(m["candidate"].(map[string]any), "os") }, nil,
+		),
+		"aq manifest candidate os wrong": mutateAQ(
+			func(m map[string]any) { m["candidate"].(map[string]any)["os"] = "darwin" }, nil,
+		),
+		"aq manifest candidate arch omitted": mutateAQ(
+			func(m map[string]any) { delete(m["candidate"].(map[string]any), "arch") }, nil,
+		),
+		"aq manifest candidate arch wrong": mutateAQ(
+			func(m map[string]any) { m["candidate"].(map[string]any)["arch"] = otherSpec.goArch }, nil,
+		),
+		"aq manifest candidate assetName omitted": mutateAQ(
+			func(m map[string]any) { delete(m["candidate"].(map[string]any), "assetName") }, nil,
+		),
+		"aq manifest candidate assetName wrong": mutateAQ(
+			func(m map[string]any) { m["candidate"].(map[string]any)["assetName"] = otherSpec.assetName }, nil,
+		),
+		"aq report run id empty": mutateAQ(nil, func(rep map[string]any, f fstest.MapFS) {
+			rep["run"].(map[string]any)["id"] = ""
+			evList := rep["evidence"].([]any)
+			evEntry := evList[0].(map[string]any)
+			var trace map[string]any
+			_ = json.Unmarshal(f["qualification/evidence/"+evEntry["sha256"].(string)+".json"].Data, &trace)
+			trace["runId"] = ""
+			evEntry["sha256"] = storeSyntheticEvidence(f, encodeJSON(t, trace), ".json")
+		}),
+		"aq report fixtureInputRefs omitted": mutateAQ(nil, func(rep map[string]any, _ fstest.MapFS) {
+			delete(rep["run"].(map[string]any), "fixtureInputRefs")
+		}),
+		"aq report fixtureInputRefs empty": mutateAQ(nil, func(rep map[string]any, _ fstest.MapFS) {
+			rep["run"].(map[string]any)["fixtureInputRefs"] = []any{}
+		}),
+		"aq report fixtureInputRefs empty modeProfileId": mutateAQ(nil, func(rep map[string]any, _ fstest.MapFS) {
+			refs := rep["run"].(map[string]any)["fixtureInputRefs"].([]any)
+			refs[0].(map[string]any)["modeProfileId"] = ""
+		}),
+		"aq report fixtureInputRefs wrong arch modeProfileId": mutateAQ(nil, func(rep map[string]any, _ fstest.MapFS) {
+			refs := rep["run"].(map[string]any)["fixtureInputRefs"].([]any)
+			refs[0].(map[string]any)["modeProfileId"] = otherSpec.aqModeProfilePrefix + "r-test"
+		}),
+		"aq report fixtureInputRefs mixed arch modeProfileId": mutateAQ(nil, func(rep map[string]any, _ fstest.MapFS) {
+			run := rep["run"].(map[string]any)
+			run["fixtureInputRefs"] = []any{
+				map[string]any{
+					"fixtureRef":      "CPA8-TEST-1",
+					"revision":        "r-test",
+					"configProfileId": "test-config-r-test",
+					"modeProfileId":   spec.aqModeProfilePrefix + "r-test",
+				},
+				map[string]any{
+					"fixtureRef":      "CPA8-TEST-2",
+					"revision":        "r-test",
+					"configProfileId": "test-config-r-test",
+					"modeProfileId":   otherSpec.aqModeProfilePrefix + "r-test",
+				},
+			}
+		}),
+		"aq report fixtureInputRefs offline modeProfileId": mutateAQ(nil, func(rep map[string]any, _ fstest.MapFS) {
+			refs := rep["run"].(map[string]any)["fixtureInputRefs"].([]any)
+			refs[0].(map[string]any)["modeProfileId"] = "offline-fixture-r5"
+		}),
 	} {
 		t.Run(name, func(t *testing.T) {
 			record, files := acceptedConsumerFixture(t, 0)
@@ -735,21 +853,33 @@ func TestLoadProductionQualificationValidatesBothPlatformsBeforeReturning(t *tes
 		"extra unknown platform fails closed": func(r *productionRecord, _ fstest.MapFS) {
 			r.Platforms["linux/386"] = r.Platforms["linux/amd64"]
 		},
-		"cross-arch runtime.arch in amd64 report fails closed": func(r *productionRecord, f fstest.MapFS) {
+		"cross-arch modeProfileId in amd64 AQ report fails closed": func(r *productionRecord, f fstest.MapFS) {
 			ev := r.Platforms["linux/amd64"].Consumers[0].Evidence[0]
 			var rep map[string]any
 			_ = json.Unmarshal(f["qualification/evidence/"+ev.ReportSHA256+".json"].Data, &rep)
-			rep["runtime"] = map[string]any{"platform": "linux", "arch": "arm64"}
+			refs := rep["run"].(map[string]any)["fixtureInputRefs"].([]any)
+			refs[0].(map[string]any)["modeProfileId"] = "linux-arm64-network-none-r2"
 			newSHA := storeSyntheticEvidence(f, encodeJSON(t, rep), ".json")
 			updatePlatformSet(r, "linux/amd64", func(s *platformQualificationSet) {
 				s.Consumers[0].Evidence[0].ReportSHA256 = newSHA
 			})
 		},
-		"cross-arch runtime.arch in arm64 report fails closed": func(r *productionRecord, f fstest.MapFS) {
+		"cross-arch modeProfileId in arm64 AQ report fails closed": func(r *productionRecord, f fstest.MapFS) {
 			ev := r.Platforms["linux/arm64"].Consumers[0].Evidence[0]
 			var rep map[string]any
 			_ = json.Unmarshal(f["qualification/evidence/"+ev.ReportSHA256+".json"].Data, &rep)
-			rep["runtime"] = map[string]any{"platform": "linux", "arch": "x64"}
+			refs := rep["run"].(map[string]any)["fixtureInputRefs"].([]any)
+			refs[0].(map[string]any)["modeProfileId"] = "linux-amd64-network-none-r2"
+			newSHA := storeSyntheticEvidence(f, encodeJSON(t, rep), ".json")
+			updatePlatformSet(r, "linux/arm64", func(s *platformQualificationSet) {
+				s.Consumers[0].Evidence[0].ReportSHA256 = newSHA
+			})
+		},
+		"omitted fixtureInputRefs in arm64 AQ report fails closed": func(r *productionRecord, f fstest.MapFS) {
+			ev := r.Platforms["linux/arm64"].Consumers[0].Evidence[0]
+			var rep map[string]any
+			_ = json.Unmarshal(f["qualification/evidence/"+ev.ReportSHA256+".json"].Data, &rep)
+			delete(rep["run"].(map[string]any), "fixtureInputRefs")
 			newSHA := storeSyntheticEvidence(f, encodeJSON(t, rep), ".json")
 			updatePlatformSet(r, "linux/arm64", func(s *platformQualificationSet) {
 				s.Consumers[0].Evidence[0].ReportSHA256 = newSHA
@@ -769,6 +899,16 @@ func TestLoadProductionQualificationValidatesBothPlatformsBeforeReturning(t *tes
 				s.Consumers[0].Evidence[0].ManifestSHA256 = newManifestSHA
 				s.Consumers[0].Evidence[0].ReportSHA256 = newReportSHA
 			})
+		},
+		"nil runtime in arm64 legacy transition report fails closed": func(r *productionRecord, f fstest.MapFS) {
+			attachSyntheticLegacyTransitionForPlatform(t, f, r, "linux/arm64", 3, func(s *syntheticLegacyTransition) {
+				s.report.Runtime = nil
+			}, nil)
+		},
+		"wrong-arch platform in arm64 adoption resource verify trace fails closed": func(r *productionRecord, f fstest.MapFS) {
+			attachSyntheticAdoptionResourceForPlatformAndClass(t, f, r, "linux/arm64", 2, bootstrap.AdoptNetworkExisting, func(s *syntheticAdoptionResource) {
+				s.verify.Platform = "linux/amd64"
+			}, nil)
 		},
 	}
 	for name, mutate := range cases {
@@ -814,6 +954,12 @@ func TestProductionLoaderRequiresIndependentLegacyTransitionBinding(t *testing.T
 		}
 	}
 	platform := currentTestPlatform(t)
+	spec, _ := expectedPlatformSpec(platform)
+	otherPlatform := "linux/arm64"
+	if platform == "linux/arm64" {
+		otherPlatform = "linux/amd64"
+	}
+	otherSpec, _ := expectedPlatformSpec(otherPlatform)
 	for name, mutate := range map[string]func(*productionRecord, fstest.MapFS){
 		"legacy accepted without transition binding": func(r *productionRecord, _ fstest.MapFS) {
 			updatePlatformSet(r, platform, func(s *platformQualificationSet) { s.Consumers[3].LegacyTransition = nil })
@@ -854,6 +1000,8 @@ func TestProductionLoaderRequiresIndependentLegacyTransitionBinding(t *testing.T
 		"transition source class":                        chain(func(s *syntheticLegacyTransition) { s.observation.SourceClass = string(bootstrap.AdoptNetworkExisting) }, nil),
 		"transition observation case ref":                chain(func(s *syntheticLegacyTransition) { s.observation.CaseRef = "other-case" }, nil),
 		"transition observation schema":                  chain(func(s *syntheticLegacyTransition) { s.observation.SchemaVersion = 2 }, nil),
+		"transition observation platform missing":    chain(func(s *syntheticLegacyTransition) { s.observation.Platform = "" }, nil),
+		"transition observation platform wrong arch": chain(func(s *syntheticLegacyTransition) { s.observation.Platform = otherPlatform }, nil),
 		"transition observation below-v8 legacy version": chain(func(s *syntheticLegacyTransition) { s.observation.LegacyVersion = "v7.0.12" }, nil),
 		"transition observation unpinned legacy version": chain(func(s *syntheticLegacyTransition) { s.observation.LegacyVersion = "v8.0.13" }, nil),
 		"transition observation legacy archive":          chain(func(s *syntheticLegacyTransition) { s.observation.LegacyArchiveSHA256 = strings.Repeat("a", 64) }, nil),
@@ -880,6 +1028,22 @@ func TestProductionLoaderRequiresIndependentLegacyTransitionBinding(t *testing.T
 		"manifest candidate artifact": chain(func(s *syntheticLegacyTransition) {
 			s.manifest.Candidate.ArtifactID = "sha256:" + strings.Repeat("a", 64)
 		}, nil),
+		"manifest candidate id omitted": chain(func(s *syntheticLegacyTransition) {
+			s.manifest.Candidate.ID = ""
+			s.report.ArtifactObservation.CandidateRef = ""
+		}, nil),
+		"manifest candidate id wrong arch": chain(func(s *syntheticLegacyTransition) {
+			s.manifest.Candidate.ID = otherSpec.candidateID
+			s.report.ArtifactObservation.CandidateRef = otherSpec.candidateID
+		}, nil),
+		"manifest candidate os omitted":        chain(func(s *syntheticLegacyTransition) { s.manifest.Candidate.OS = "" }, nil),
+		"manifest candidate os wrong":          chain(func(s *syntheticLegacyTransition) { s.manifest.Candidate.OS = "darwin" }, nil),
+		"manifest candidate arch omitted":      chain(func(s *syntheticLegacyTransition) { s.manifest.Candidate.Arch = "" }, nil),
+		"manifest candidate arch wrong":        chain(func(s *syntheticLegacyTransition) { s.manifest.Candidate.Arch = otherSpec.goArch }, nil),
+		"manifest candidate platform omitted":  chain(func(s *syntheticLegacyTransition) { s.manifest.Candidate.Platform = "" }, nil),
+		"manifest candidate platform wrong":    chain(func(s *syntheticLegacyTransition) { s.manifest.Candidate.Platform = otherPlatform }, nil),
+		"manifest candidate assetName omitted": chain(func(s *syntheticLegacyTransition) { s.manifest.Candidate.AssetName = "" }, nil),
+		"manifest candidate assetName wrong":   chain(func(s *syntheticLegacyTransition) { s.manifest.Candidate.AssetName = otherSpec.assetName }, nil),
 		"manifest profile missing": chain(func(s *syntheticLegacyTransition) { s.manifest.Profiles = nil }, nil),
 		"manifest case missing":    chain(func(s *syntheticLegacyTransition) { s.manifest.Cases = nil }, nil),
 		"manifest case profile mismatch": chain(func(s *syntheticLegacyTransition) {
@@ -896,6 +1060,14 @@ func TestProductionLoaderRequiresIndependentLegacyTransitionBinding(t *testing.T
 		"report manifest revision":          chain(func(s *syntheticLegacyTransition) { s.report.ManifestRevision = "other-revision" }, nil),
 		"report runner head mismatch":       chain(func(s *syntheticLegacyTransition) { s.report.Run.RunnerCommit = strings.Repeat("b", 40) }, nil),
 		"report run id missing":             chain(func(s *syntheticLegacyTransition) { s.report.Run.ID = "" }, nil),
+		"report runtime nil":              chain(func(s *syntheticLegacyTransition) { s.report.Runtime = nil }, nil),
+		"report runtime empty":            chain(func(s *syntheticLegacyTransition) { s.report.Runtime = &evidenceRuntime{} }, nil),
+		"report runtime missing platform": chain(func(s *syntheticLegacyTransition) { s.report.Runtime = &evidenceRuntime{Arch: spec.goArch} }, nil),
+		"report runtime missing arch":     chain(func(s *syntheticLegacyTransition) { s.report.Runtime = &evidenceRuntime{Platform: platform} }, nil),
+		"report runtime short platform":   chain(func(s *syntheticLegacyTransition) { s.report.Runtime = &evidenceRuntime{Platform: "linux", Arch: spec.goArch} }, nil),
+		"report runtime alias arch":       chain(func(s *syntheticLegacyTransition) { s.report.Runtime = &evidenceRuntime{Platform: platform, Arch: "x64"} }, nil),
+		"report runtime wrong arch":       chain(func(s *syntheticLegacyTransition) { s.report.Runtime = &evidenceRuntime{Platform: otherPlatform, Arch: otherSpec.goArch} }, nil),
+		"report runtime mixed arch":       chain(func(s *syntheticLegacyTransition) { s.report.Runtime = &evidenceRuntime{Platform: platform, Arch: otherSpec.goArch} }, nil),
 		"report case missing":               chain(func(s *syntheticLegacyTransition) { s.report.Results[0].CaseRef = "other-case" }, nil),
 		"report execution state":            chain(func(s *syntheticLegacyTransition) { s.report.Results[0].ExecutionState = "running" }, nil),
 		"report assertion outcome":          chain(func(s *syntheticLegacyTransition) { s.report.Results[0].AssertionOutcome = "fail" }, nil),

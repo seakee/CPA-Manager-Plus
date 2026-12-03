@@ -122,6 +122,7 @@ type evidenceTraceRef struct {
 type legacyTransitionBinding struct {
 	SchemaVersion                int    `json:"schemaVersion"`
 	CaseRef                      string `json:"caseRef"`
+	Platform                     string `json:"platform"`
 	SourceClass                  string `json:"sourceClass"`
 	LegacyVersion                string `json:"legacyVersion"`
 	LegacyArchiveSHA256          string `json:"legacyArchiveSha256"`
@@ -168,7 +169,7 @@ func verifyLegacyTransition(files fs.FS, platform string, set platformQualificat
 	var manifest legacyTransitionManifest
 	if json.Unmarshal(manifestData, &manifest) != nil || manifest.SchemaVersion != 1 ||
 		manifest.ContractID != "cpamp-cpa-v8-qualification" || manifest.Revision == "" ||
-		!validCandidatePlatform(platform, manifest.Candidate.OS, manifest.Candidate.Arch, manifest.Candidate.Platform, manifest.Candidate.AssetName) ||
+		!validGoCandidatePlatform(platform, manifest.Candidate.ID, manifest.Candidate.OS, manifest.Candidate.Arch, manifest.Candidate.Platform, manifest.Candidate.AssetName) ||
 		manifest.Candidate.DeclaredSHA256 != set.ArchiveSHA256 ||
 		manifest.Candidate.ArtifactID != string(set.ArtifactID) ||
 		manifest.LegacySource.Version != binding.LegacyVersion ||
@@ -246,6 +247,7 @@ func verifyLegacyTransition(files fs.FS, platform string, set platformQualificat
 	var observation legacyTransitionBinding
 	if json.Unmarshal(observationData, &observation) != nil || observation.SchemaVersion != 1 ||
 		observation.CaseRef != binding.CaseRef ||
+		observation.Platform != platform ||
 		observation.SourceClass != string(bootstrap.AdoptLegacyManaged) ||
 		observation.LegacyVersion != binding.LegacyVersion ||
 		observation.LegacyArchiveSHA256 != binding.LegacyArchiveSHA256 ||

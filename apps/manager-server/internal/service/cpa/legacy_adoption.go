@@ -121,7 +121,7 @@ var v8ConfigSections = []string{"config-version", "server", "management", "acces
 // of the legacy read-only config surface with the same direct transport, fixed
 // DNS resolution, normal TLS verification, no redirects/retries, bounded
 // headers/body and five-second total budget as the v8 safe read. It succeeds
-// only for the exact accepted legacy-managed v8 source profile (CPA v8.0.55)
+// only for the exact accepted legacy-managed v8 source profile (CPA v8.1.12)
 // declared by the management version metadata, refusing any CPA release below
 // v8 or unpinned build. No source write, lifecycle mutation, usage/history
 // access or queue consumption occurs.

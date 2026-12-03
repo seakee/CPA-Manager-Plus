@@ -21,12 +21,20 @@ const syntheticAdoptionResourceRunID = "test-adoption-resource-run"
 
 func canonicalAdoptionResourceManifestForPlatform(t *testing.T, platform string, class bootstrap.AdoptSourceClass) ([]byte, adoptionResourceManifest) {
 	t.Helper()
+	spec, ok := expectedPlatformSpec(platform)
+	if !ok {
+		t.Fatalf("unsupported CPA qualification platform %q", platform)
+	}
 	version, archiveSHA256, binarySHA256, candidateID := realCPA8PlatformProfile(t, platform)
 	manifest := adoptionResourceManifest{
 		SchemaVersion: 1,
 		ContractID:    adoptionResourceContract,
 		Candidate: evidenceCandidate{
 			ID:             candidateID,
+			OS:             spec.osName,
+			Arch:           spec.goArch,
+			Platform:       platform,
+			AssetName:      spec.assetName,
 			DeclaredSHA256: archiveSHA256,
 			ArtifactID:     "sha256:" + binarySHA256,
 		},
@@ -135,7 +143,9 @@ func TestCheckedInAdoptionResourceManifestsBindClassAndCases(t *testing.T) {
 					t.Fatalf("%s manifest is not content-addressed", class)
 				}
 				if manifest.SchemaVersion != 1 || manifest.ContractID != adoptionResourceContract || manifest.Revision == "" ||
-					manifest.SourceClass != class || manifest.Candidate.DeclaredSHA256 != archiveSHA256 ||
+					manifest.SourceClass != class ||
+					!validGoCandidatePlatform(platform, manifest.Candidate.ID, manifest.Candidate.OS, manifest.Candidate.Arch, manifest.Candidate.Platform, manifest.Candidate.AssetName) ||
+					manifest.Candidate.DeclaredSHA256 != archiveSHA256 ||
 					manifest.Candidate.ArtifactID != "sha256:"+binarySHA256 ||
 					len(manifest.Profiles) != 1 || manifest.Profiles[0].ID != adoptionResourceProfile ||
 					len(manifest.Cases) != 3 {
@@ -201,12 +211,17 @@ func expectedAdoptionResourceCount(class bootstrap.AdoptSourceClass) int {
 
 func syntheticAdoptionResourceDefaultsForPlatform(t *testing.T, platform string, set platformQualificationSet, class bootstrap.AdoptSourceClass) syntheticAdoptionResource {
 	t.Helper()
+	spec, ok := expectedPlatformSpec(platform)
+	if !ok {
+		t.Fatalf("unsupported CPA qualification platform %q", platform)
+	}
 	version, archiveSHA256, binarySHA256, candidateID := realCPA8PlatformProfile(t, platform)
 	head, tree := strings.Repeat("a", 40), strings.Repeat("b", 40)
 	short := "network"
 	if class == bootstrap.AdoptLegacyManaged {
 		short = "legacy"
 	}
+	runID := syntheticAdoptionResourceRunID + "-" + spec.goArch
 	readRef := "test-" + short + "-client-api-keys-read"
 	replayRef := "test-" + short + "-client-api-keys-replay"
 	verifyRef := "test-" + short + "-client-api-keys-verify"
@@ -215,7 +230,13 @@ func syntheticAdoptionResourceDefaultsForPlatform(t *testing.T, platform string,
 		ContractID:    adoptionResourceContract,
 		Revision:      "test-" + short + "-client-api-keys-r1",
 		Candidate: evidenceCandidate{
-			ID: candidateID, DeclaredSHA256: set.ArchiveSHA256, ArtifactID: string(set.ArtifactID),
+			ID:             candidateID,
+			OS:             spec.osName,
+			Arch:           spec.goArch,
+			Platform:       platform,
+			AssetName:      spec.assetName,
+			DeclaredSHA256: set.ArchiveSHA256,
+			ArtifactID:     string(set.ArtifactID),
 		},
 		Profiles:    []evidenceProfile{{ID: adoptionResourceProfile}},
 		SourceClass: class,
@@ -238,7 +259,7 @@ func syntheticAdoptionResourceDefaultsForPlatform(t *testing.T, platform string,
 	// management kinds, while legacy_managed exercises only the client key list
 	// via the v0 surface, so nothing else can be authorized for it.
 	read := adoptionResourceReadTrace{
-		SchemaVersion: 1, RunID: syntheticAdoptionResourceRunID, CaseRef: readRef,
+		SchemaVersion: 1, RunID: runID, CaseRef: readRef, Platform: platform,
 		SourceClass: string(class), ConsumerImplementationSHA256: consumerImplementationSHA256(),
 		ReadVerified: true, ClientKeyCount: 2, ResourceCounts: syntheticKindCounts(class),
 	}
@@ -250,14 +271,14 @@ func syntheticAdoptionResourceDefaultsForPlatform(t *testing.T, platform string,
 		read.LegacyBinarySHA256 = binarySHA256
 	}
 	replay := adoptionResourceReplayTrace{
-		SchemaVersion: 1, RunID: syntheticAdoptionResourceRunID, CaseRef: replayRef,
+		SchemaVersion: 1, RunID: runID, CaseRef: replayRef, Platform: platform,
 		SourceClass: string(class), ConsumerImplementationSHA256: consumerImplementationSHA256(),
 		ReplayVerified: true, TargetArtifactID: string(set.ArtifactID),
 		TargetArchiveSHA256: set.ArchiveSHA256, TargetBinarySHA256: set.BinarySHA256,
 		SourcePreserved: true, GatewayPending: true, CopiedResources: syntheticKindCounts(class),
 	}
 	verify := adoptionResourceVerifyTrace{
-		SchemaVersion: 1, RunID: syntheticAdoptionResourceRunID, CaseRef: verifyRef,
+		SchemaVersion: 1, RunID: runID, CaseRef: verifyRef, Platform: platform,
 		SourceClass: string(class), ConsumerImplementationSHA256: consumerImplementationSHA256(),
 		ReadbackVerified: true, EffectiveAuthVerified: true, DestinationVerified: true,
 		TargetArtifactID: string(set.ArtifactID), TargetArchiveSHA256: set.ArchiveSHA256,
@@ -265,7 +286,8 @@ func syntheticAdoptionResourceDefaultsForPlatform(t *testing.T, platform string,
 	}
 	report := evidenceReport{
 		SchemaVersion: 1, ContractID: adoptionResourceContract, ManifestRevision: manifest.Revision,
-		Run: evidenceRun{ID: syntheticAdoptionResourceRunID, RunnerCommit: head, TestedTree: tree},
+		Runtime: &evidenceRuntime{Platform: platform, Arch: spec.goArch},
+		Run:     evidenceRun{ID: runID, RunnerCommit: head, TestedTree: tree},
 		ArtifactObservation: evidenceArtifactObservation{
 			CandidateRef: manifest.Candidate.ID, Provenance: "locally-verified",
 			ObservedArchiveSHA256: set.ArchiveSHA256, ObservedBinarySHA256: set.BinarySHA256,
@@ -364,9 +386,16 @@ func TestGeneratedAdoptionResourceEvidenceSatisfiesProductionLoader(t *testing.T
 		record, files := acceptedConsumerFixture(t, index)
 		head, tree := strings.Repeat("d", 40), strings.Repeat("e", 40)
 		for _, platform := range requiredQualificationPlatforms {
+			spec, ok := expectedPlatformSpec(platform)
+			if !ok {
+				t.Fatalf("unsupported platform %q", platform)
+			}
 			version, archiveSHA256, binarySHA256, _ := realCPA8PlatformProfile(t, platform)
 			set := record.Platforms[platform]
 			_, manifestData, manifest := producerAdoptionResourceManifestForPlatform(t, platform, set.Consumers[index].SourceClass)
+			if !validGoCandidatePlatform(platform, manifest.Candidate.ID, manifest.Candidate.OS, manifest.Candidate.Arch, manifest.Candidate.Platform, manifest.Candidate.AssetName) {
+				t.Fatalf("%s/%s generated manifest candidate drifted: %+v", platform, manifest.SourceClass, manifest.Candidate)
+			}
 			artifact := set.ArtifactID
 			// Each trace owns its own copy of the counts: a fixture that shared one map
 			// could not express a chain whose traces disagree.
@@ -381,6 +410,26 @@ func TestGeneratedAdoptionResourceEvidenceSatisfiesProductionLoader(t *testing.T
 			replay := adoptionResourceReplayTrace{ReplayVerified: true, TargetArtifactID: string(artifact), TargetArchiveSHA256: set.ArchiveSHA256, TargetBinarySHA256: set.BinarySHA256, SourcePreserved: true, GatewayPending: true, CopiedResources: syntheticKindCounts(manifest.SourceClass)}
 			verify := adoptionResourceVerifyTrace{ReadbackVerified: true, EffectiveAuthVerified: true, DestinationVerified: true, TargetArtifactID: string(artifact), TargetArchiveSHA256: set.ArchiveSHA256, TargetBinarySHA256: set.BinarySHA256, GatewayPending: true, VerifiedResources: syntheticKindCounts(manifest.SourceClass)}
 			readData, replayData, verifyData, reportData, _ := adoptionResourceEvidencePayloadForPlatform(t, platform, manifestData, manifest, manifest.SourceClass, artifact, read, replay, verify, head, tree)
+			short := "network"
+			if manifest.SourceClass == bootstrap.AdoptLegacyManaged {
+				short = "legacy"
+			}
+			var parsedReport evidenceReport
+			if err := json.Unmarshal(reportData, &parsedReport); err != nil {
+				t.Fatal(err)
+			}
+			wantRunID := "cpamp-fresh-adoption-resource-" + short + "-" + spec.goArch + "-" + head[:12]
+			if parsedReport.Run.ID != wantRunID || !validReportRuntime(platform, parsedReport.Runtime) {
+				t.Fatalf("%s/%s generated report run/runtime drifted: run=%+v runtime=%+v", platform, manifest.SourceClass, parsedReport.Run, parsedReport.Runtime)
+			}
+			for role, raw := range map[string][]byte{"read": readData, "replay": replayData, "verify": verifyData} {
+				var trace struct {
+					Platform string `json:"platform"`
+				}
+				if err := json.Unmarshal(raw, &trace); err != nil || trace.Platform != platform {
+					t.Fatalf("%s/%s generated %s trace platform = %q (err=%v), want %q", platform, manifest.SourceClass, role, trace.Platform, err, platform)
+				}
+			}
 			files["qualification/evidence/"+sha256Hex(manifestData)+".json"] = &fstest.MapFile{Data: manifestData}
 			files["qualification/evidence/"+sha256Hex(reportData)+".json"] = &fstest.MapFile{Data: reportData}
 			files["qualification/evidence/"+sha256Hex(readData)+".json"] = &fstest.MapFile{Data: readData}
@@ -489,6 +538,15 @@ func TestPersistedAdoptionOperationRechecksResourceQualification(t *testing.T) {
 
 func TestProductionAdoptionResourceChainMustBeComplete(t *testing.T) {
 	platform := currentTestPlatform(t)
+	spec, ok := expectedPlatformSpec(platform)
+	if !ok {
+		t.Fatalf("unsupported platform %q", platform)
+	}
+	otherPlatform := "linux/arm64"
+	if platform == "linux/arm64" {
+		otherPlatform = "linux/amd64"
+	}
+	otherSpec, _ := expectedPlatformSpec(otherPlatform)
 	networkKey := consumerKey{bootstrap.AdoptExisting, bootstrap.AdoptNetworkExisting}
 	record, files := resourceConsumerFixture(t, 2)
 	consumers, err := loadProductionQualification(files)
@@ -526,6 +584,22 @@ func TestProductionAdoptionResourceChainMustBeComplete(t *testing.T) {
 		"manifest candidate artifact": chain(func(s *syntheticAdoptionResource) {
 			s.manifest.Candidate.ArtifactID = "sha256:" + strings.Repeat("a", 64)
 		}, nil),
+		"manifest candidate id omitted": chain(func(s *syntheticAdoptionResource) {
+			s.manifest.Candidate.ID = ""
+			s.report.ArtifactObservation.CandidateRef = ""
+		}, nil),
+		"manifest candidate id wrong arch": chain(func(s *syntheticAdoptionResource) {
+			s.manifest.Candidate.ID = otherSpec.candidateID
+			s.report.ArtifactObservation.CandidateRef = otherSpec.candidateID
+		}, nil),
+		"manifest candidate os omitted":        chain(func(s *syntheticAdoptionResource) { s.manifest.Candidate.OS = "" }, nil),
+		"manifest candidate os wrong":          chain(func(s *syntheticAdoptionResource) { s.manifest.Candidate.OS = "darwin" }, nil),
+		"manifest candidate arch omitted":      chain(func(s *syntheticAdoptionResource) { s.manifest.Candidate.Arch = "" }, nil),
+		"manifest candidate arch wrong":        chain(func(s *syntheticAdoptionResource) { s.manifest.Candidate.Arch = otherSpec.goArch }, nil),
+		"manifest candidate platform omitted":  chain(func(s *syntheticAdoptionResource) { s.manifest.Candidate.Platform = "" }, nil),
+		"manifest candidate platform wrong":    chain(func(s *syntheticAdoptionResource) { s.manifest.Candidate.Platform = otherPlatform }, nil),
+		"manifest candidate assetName omitted": chain(func(s *syntheticAdoptionResource) { s.manifest.Candidate.AssetName = "" }, nil),
+		"manifest candidate assetName wrong":   chain(func(s *syntheticAdoptionResource) { s.manifest.Candidate.AssetName = otherSpec.assetName }, nil),
 		"manifest source class":       chain(func(s *syntheticAdoptionResource) { s.manifest.SourceClass = bootstrap.AdoptLegacyManaged }, nil),
 		"manifest source profile":     chain(func(s *syntheticAdoptionResource) { s.manifest.SourceProfile = "other" }, nil),
 		"manifest profiles":           chain(func(s *syntheticAdoptionResource) { s.manifest.Profiles = nil }, nil),
@@ -538,6 +612,14 @@ func TestProductionAdoptionResourceChainMustBeComplete(t *testing.T) {
 		"report manifest mismatch":    chain(func(s *syntheticAdoptionResource) { s.report.ManifestSHA256 = strings.Repeat("b", 64) }, nil),
 		"report runner head mismatch": chain(func(s *syntheticAdoptionResource) { s.report.Run.RunnerCommit = strings.Repeat("b", 40) }, nil),
 		"report run id missing":       chain(func(s *syntheticAdoptionResource) { s.report.Run.ID = "" }, nil),
+		"report runtime nil":              chain(func(s *syntheticAdoptionResource) { s.report.Runtime = nil }, nil),
+		"report runtime empty":            chain(func(s *syntheticAdoptionResource) { s.report.Runtime = &evidenceRuntime{} }, nil),
+		"report runtime missing platform": chain(func(s *syntheticAdoptionResource) { s.report.Runtime = &evidenceRuntime{Arch: spec.goArch} }, nil),
+		"report runtime missing arch":     chain(func(s *syntheticAdoptionResource) { s.report.Runtime = &evidenceRuntime{Platform: platform} }, nil),
+		"report runtime short platform":   chain(func(s *syntheticAdoptionResource) { s.report.Runtime = &evidenceRuntime{Platform: "linux", Arch: spec.goArch} }, nil),
+		"report runtime alias arch":       chain(func(s *syntheticAdoptionResource) { s.report.Runtime = &evidenceRuntime{Platform: platform, Arch: "x64"} }, nil),
+		"report runtime wrong arch":       chain(func(s *syntheticAdoptionResource) { s.report.Runtime = &evidenceRuntime{Platform: otherPlatform, Arch: otherSpec.goArch} }, nil),
+		"report runtime mixed arch":       chain(func(s *syntheticAdoptionResource) { s.report.Runtime = &evidenceRuntime{Platform: platform, Arch: otherSpec.goArch} }, nil),
 		"report artifact archive": chain(func(s *syntheticAdoptionResource) {
 			s.report.ArtifactObservation.ObservedArchiveSHA256 = strings.Repeat("a", 64)
 		}, nil),
@@ -560,6 +642,8 @@ func TestProductionAdoptionResourceChainMustBeComplete(t *testing.T) {
 		"read trace run id":                chain(func(s *syntheticAdoptionResource) { s.read.RunID = "other" }, nil),
 		"read trace case ref":              chain(func(s *syntheticAdoptionResource) { s.read.CaseRef = "other" }, nil),
 		"read trace schema":                chain(func(s *syntheticAdoptionResource) { s.read.SchemaVersion = 2 }, nil),
+		"read trace platform missing":    chain(func(s *syntheticAdoptionResource) { s.read.Platform = "" }, nil),
+		"read trace platform wrong arch": chain(func(s *syntheticAdoptionResource) { s.read.Platform = otherPlatform }, nil),
 		"replay trace missing":             chain(nil, deleteEntry(func(s syntheticAdoptionResource) string { return s.report.Evidence[1].SHA256 })),
 		"replay trace digest mismatch":     chain(nil, corruptBytes(func(s syntheticAdoptionResource) string { return s.report.Evidence[1].SHA256 })),
 		"replay not verified":              chain(func(s *syntheticAdoptionResource) { s.replay.ReplayVerified = false }, nil),
@@ -568,6 +652,8 @@ func TestProductionAdoptionResourceChainMustBeComplete(t *testing.T) {
 		"replay target binary":             chain(func(s *syntheticAdoptionResource) { s.replay.TargetBinarySHA256 = strings.Repeat("a", 64) }, nil),
 		"replay source not preserved":      chain(func(s *syntheticAdoptionResource) { s.replay.SourcePreserved = false }, nil),
 		"replay gateway not pending":       chain(func(s *syntheticAdoptionResource) { s.replay.GatewayPending = false }, nil),
+		"replay trace platform missing":    chain(func(s *syntheticAdoptionResource) { s.replay.Platform = "" }, nil),
+		"replay trace platform wrong arch": chain(func(s *syntheticAdoptionResource) { s.replay.Platform = otherPlatform }, nil),
 		"verify trace missing":             chain(nil, deleteEntry(func(s syntheticAdoptionResource) string { return s.report.Evidence[2].SHA256 })),
 		"verify trace digest mismatch":     chain(nil, corruptBytes(func(s syntheticAdoptionResource) string { return s.report.Evidence[2].SHA256 })),
 		"verify readback":                  chain(func(s *syntheticAdoptionResource) { s.verify.ReadbackVerified = false }, nil),
@@ -575,6 +661,8 @@ func TestProductionAdoptionResourceChainMustBeComplete(t *testing.T) {
 		"verify destination":               chain(func(s *syntheticAdoptionResource) { s.verify.DestinationVerified = false }, nil),
 		"verify target artifact":           chain(func(s *syntheticAdoptionResource) { s.verify.TargetArtifactID = "sha256:" + strings.Repeat("a", 64) }, nil),
 		"verify gateway not pending":       chain(func(s *syntheticAdoptionResource) { s.verify.GatewayPending = false }, nil),
+		"verify trace platform missing":    chain(func(s *syntheticAdoptionResource) { s.verify.Platform = "" }, nil),
+		"verify trace platform wrong arch": chain(func(s *syntheticAdoptionResource) { s.verify.Platform = otherPlatform }, nil),
 		// Per-kind authorization: a kind all three traces name is authorized,
 		// and a kind any one of them drops is not. The three cases below are the
 		// three ways a chain could over- or under-claim.

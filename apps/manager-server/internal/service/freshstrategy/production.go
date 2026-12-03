@@ -233,8 +233,12 @@ func NewProduction(options Options) *Service {
 	return &Service{options: options, production: true, consumers: consumers}
 }
 
+func currentQualificationPlatform() string {
+	return "linux/" + runtime.GOARCH
+}
+
 func loadProductionQualification(files fs.FS) (map[consumerKey]qualifiedConsumer, error) {
-	return loadProductionQualificationForPlatform(files, "linux/"+runtime.GOARCH)
+	return loadProductionQualificationForPlatform(files, currentQualificationPlatform())
 }
 
 func loadProductionQualificationForPlatform(files fs.FS, targetPlatform string) (map[consumerKey]qualifiedConsumer, error) {
@@ -385,52 +389,62 @@ func validatePlatformQualificationSet(files fs.FS, record productionRecord, plat
 	return consumers, nil
 }
 
-func expectedPlatformSpec(platform string) (osName, goArch, nodeArch, assetName string, ok bool) {
+type qualificationPlatformSpec struct {
+	candidateID         string
+	osName              string
+	goArch              string
+	assetName           string
+	aqModeProfilePrefix string
+}
+
+func expectedPlatformSpec(platform string) (qualificationPlatformSpec, bool) {
 	switch platform {
 	case "linux/amd64":
-		return "linux", "amd64", "x64", "CLIProxyAPI_8.1.12_linux_amd64.tar.gz", true
+		return qualificationPlatformSpec{
+			candidateID:         "CPA8-8.1.12-linux-amd64-plugin",
+			osName:              "linux",
+			goArch:              "amd64",
+			assetName:           "CLIProxyAPI_8.1.12_linux_amd64.tar.gz",
+			aqModeProfilePrefix: "linux-amd64-network-none-",
+		}, true
 	case "linux/arm64":
-		return "linux", "arm64", "arm64", "CLIProxyAPI_8.1.12_linux_aarch64.tar.gz", true
+		return qualificationPlatformSpec{
+			candidateID:         "CPA8-8.1.12-linux-arm64-plugin",
+			osName:              "linux",
+			goArch:              "arm64",
+			assetName:           "CLIProxyAPI_8.1.12_linux_aarch64.tar.gz",
+			aqModeProfilePrefix: "linux-arm64-network-none-",
+		}, true
 	default:
-		return "", "", "", "", false
+		return qualificationPlatformSpec{}, false
 	}
 }
 
-func validCandidatePlatform(platform, osName, arch, declaredPlatform, assetName string) bool {
-	wantOS, wantGoArch, wantNodeArch, wantAsset, ok := expectedPlatformSpec(platform)
+func validAQCandidatePlatform(platform, id, osName, arch, assetName string) bool {
+	spec, ok := expectedPlatformSpec(platform)
 	if !ok {
 		return false
 	}
-	if declaredPlatform != "" && declaredPlatform != platform {
+	return id != "" && osName != "" && arch != "" && assetName != "" &&
+		id == spec.candidateID && osName == spec.osName && arch == spec.goArch && assetName == spec.assetName
+}
+
+func validGoCandidatePlatform(platform, id, osName, arch, declaredPlatform, assetName string) bool {
+	spec, ok := expectedPlatformSpec(platform)
+	if !ok {
 		return false
 	}
-	if osName != "" && osName != wantOS {
-		return false
-	}
-	if arch != "" && arch != wantGoArch && arch != wantNodeArch && !(platform == "linux/arm64" && arch == "aarch64") {
-		return false
-	}
-	if assetName != "" && assetName != wantAsset {
-		return false
-	}
-	return true
+	return id != "" && osName != "" && arch != "" && declaredPlatform != "" && assetName != "" &&
+		id == spec.candidateID && osName == spec.osName && arch == spec.goArch &&
+		declaredPlatform == platform && assetName == spec.assetName
 }
 
 func validReportRuntime(platform string, rt *evidenceRuntime) bool {
-	if rt == nil {
-		return true
-	}
-	wantOS, wantGoArch, wantNodeArch, _, ok := expectedPlatformSpec(platform)
-	if !ok {
+	spec, ok := expectedPlatformSpec(platform)
+	if !ok || rt == nil {
 		return false
 	}
-	if rt.Platform != "" && rt.Platform != wantOS && rt.Platform != platform {
-		return false
-	}
-	if rt.Arch != "" && rt.Arch != wantNodeArch && rt.Arch != wantGoArch {
-		return false
-	}
-	return true
+	return rt.Platform == platform && rt.Arch == spec.goArch
 }
 
 // adoptionResourceKindScope returns the resource kind and scope of one migrated
@@ -499,6 +513,10 @@ func pinnedEvidence(files fs.FS, digest, extension string) ([]byte, error) {
 // projections. Independent acceptance still owns coverage, limitations and
 // applicability; this loader does not run or reinterpret AQ qualification.
 func verifyProfileEvidence(files fs.FS, platform string, set platformQualificationSet, evidence profileEvidence) error {
+	spec, ok := expectedPlatformSpec(platform)
+	if !ok {
+		return errProductionQualification
+	}
 	manifestBytes, err := pinnedEvidence(files, evidence.ManifestSHA256, ".json")
 	if err != nil {
 		return err
@@ -511,7 +529,7 @@ func verifyProfileEvidence(files fs.FS, platform string, set platformQualificati
 		SchemaVersion int
 		ContractID    string
 		Revision      string
-		Candidate     struct{ ID, OS, Arch, Platform, AssetName, DeclaredSHA256 string }
+		Candidate     struct{ ID, OS, Arch, AssetName, DeclaredSHA256 string }
 		Profiles      []struct{ ID string }
 		Cases         []struct {
 			ID, ProofScope string
@@ -521,10 +539,18 @@ func verifyProfileEvidence(files fs.FS, platform string, set platformQualificati
 	var report struct {
 		SchemaVersion                                int
 		ContractID, ManifestRevision, ManifestSHA256 string
-		Runtime                                      *evidenceRuntime
-		Run                                          struct{ ID, RunnerCommit string }
-		ArtifactObservation                          struct{ CandidateRef, Provenance, ObservedArchiveSHA256, ObservedBinarySHA256 string }
-		Results                                      []struct {
+		Run                                          struct {
+			ID               string `json:"id"`
+			RunnerCommit     string `json:"runnerCommit"`
+			FixtureInputRefs []struct {
+				FixtureRef      string `json:"fixtureRef"`
+				Revision        string `json:"revision"`
+				ConfigProfileID string `json:"configProfileId"`
+				ModeProfileID   string `json:"modeProfileId"`
+			} `json:"fixtureInputRefs"`
+		}
+		ArtifactObservation struct{ CandidateRef, Provenance, ObservedArchiveSHA256, ObservedBinarySHA256 string }
+		Results             []struct {
 			CaseRef, ExecutionState, AssertionOutcome, Capability string
 			EvidenceRefs                                          []string
 		}
@@ -533,15 +559,21 @@ func verifyProfileEvidence(files fs.FS, platform string, set platformQualificati
 	if json.Unmarshal(manifestBytes, &manifest) != nil || json.Unmarshal(reportBytes, &report) != nil ||
 		manifest.SchemaVersion != 1 || report.SchemaVersion != 1 || manifest.ContractID != "cpamp-cpa-v8-qualification" ||
 		report.ContractID != manifest.ContractID || report.ManifestRevision != manifest.Revision ||
-		report.ManifestSHA256 != evidence.ManifestSHA256 || report.Run.RunnerCommit != evidence.ImplementationHead ||
-		!validCandidatePlatform(platform, manifest.Candidate.OS, manifest.Candidate.Arch, manifest.Candidate.Platform, manifest.Candidate.AssetName) ||
-		!validReportRuntime(platform, report.Runtime) ||
+		report.ManifestSHA256 != evidence.ManifestSHA256 || report.Run.ID == "" ||
+		report.Run.RunnerCommit != evidence.ImplementationHead ||
+		!validAQCandidatePlatform(platform, manifest.Candidate.ID, manifest.Candidate.OS, manifest.Candidate.Arch, manifest.Candidate.AssetName) ||
+		len(report.Run.FixtureInputRefs) == 0 ||
 		report.ArtifactObservation.CandidateRef != manifest.Candidate.ID ||
 		report.ArtifactObservation.Provenance != "locally-verified" ||
 		manifest.Candidate.DeclaredSHA256 != set.ArchiveSHA256 ||
 		report.ArtifactObservation.ObservedArchiveSHA256 != set.ArchiveSHA256 ||
 		report.ArtifactObservation.ObservedBinarySHA256 != set.BinarySHA256 || len(evidence.CaseRefs) == 0 {
 		return errProductionQualification
+	}
+	for _, ref := range report.Run.FixtureInputRefs {
+		if !strings.HasPrefix(ref.ModeProfileID, spec.aqModeProfilePrefix) {
+			return errProductionQualification
+		}
 	}
 	if !slices.ContainsFunc(manifest.Profiles, func(p struct{ ID string }) bool { return p.ID == evidence.Profile }) {
 		return errProductionQualification

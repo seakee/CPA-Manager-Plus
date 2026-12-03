@@ -160,9 +160,14 @@ func TestAdmittedCompletedUpgradeAdoptionArtifactIDAcceptsCurrentAndRetiredLinea
 	if err != nil {
 		t.Fatalf("QualifiedUpgradeAdoptionArtifactID: %v", err)
 	}
-	for _, item := range retiredUpgradeAdoptionArtifacts {
-		if !item.IsValid() {
-			t.Fatalf("invalid retired adoption artifact %q", item)
+	for platform, items := range retiredUpgradeAdoptionArtifactsByPlatform {
+		if !slices.Contains(requiredQualificationPlatforms, platform) {
+			t.Fatalf("unsupported retired adoption platform %q", platform)
+		}
+		for _, item := range items {
+			if !item.IsValid() {
+				t.Fatalf("invalid retired adoption artifact %q for %s", item, platform)
+			}
 		}
 	}
 	if ok, err := AdmittedCompletedUpgradeAdoptionArtifactID(current); err != nil || !ok {
@@ -190,12 +195,19 @@ func TestAdmittedCompletedUpgradeAdoptionArtifactIDAcceptsCurrentAndRetiredLinea
 // checked-in consumer.json snapshot.
 func TestUpgradeAdoptionAuthorityDualArchSynthetic(t *testing.T) {
 	_, files := allAcceptedConsumerFixture(t)
-	retiredV8055 := model.RuntimeArtifactID("sha256:e48c85c75a19adae186cbee590f6e6143fd8085417d8066b545e8533877175f7")
+	retiredV8055AMD64 := model.RuntimeArtifactID("sha256:e48c85c75a19adae186cbee590f6e6143fd8085417d8066b545e8533877175f7")
 	unqualified := model.RuntimeArtifactID("sha256:" + strings.Repeat("ab", 32))
 	for _, platform := range requiredQualificationPlatforms {
 		t.Run(platform, func(t *testing.T) {
 			_, _, wantBinary, _ := realCPA8PlatformProfile(t, platform)
 			wantArtifact := model.RuntimeArtifactID("sha256:" + wantBinary)
+			otherPlatform := "linux/arm64"
+			if platform == "linux/arm64" {
+				otherPlatform = "linux/amd64"
+			}
+			_, _, otherBinary, _ := realCPA8PlatformProfile(t, otherPlatform)
+			otherArtifact := model.RuntimeArtifactID("sha256:" + otherBinary)
+
 			consumers, err := loadProductionQualificationForPlatform(files, platform)
 			if err != nil {
 				t.Fatalf("load %s: %v", platform, err)
@@ -211,15 +223,30 @@ func TestUpgradeAdoptionAuthorityDualArchSynthetic(t *testing.T) {
 			if !slices.Equal(gotRefs, upgradeAdoptionRefs) {
 				t.Fatalf("%s refs = %v, want %v", platform, gotRefs, upgradeAdoptionRefs)
 			}
-			if ok, err := admittedCompletedUpgradeAdoptionArtifactIDFrom(consumers, retiredUpgradeAdoptionArtifacts, wantArtifact); err != nil || !ok {
+			retired := activeRetiredUpgradeAdoptionArtifactsForPlatform(platform)
+			if ok, err := admittedCompletedUpgradeAdoptionArtifactIDFrom(consumers, retired, wantArtifact); err != nil || !ok {
 				t.Fatalf("%s current artifact admission = (%v, %v), want (true, nil)", platform, ok, err)
 			}
-			if ok, err := admittedCompletedUpgradeAdoptionArtifactIDFrom(consumers, retiredUpgradeAdoptionArtifacts, retiredV8055); err != nil || !ok {
-				t.Fatalf("%s retired v8.0.55 artifact admission = (%v, %v), want (true, nil)", platform, ok, err)
+			wantRetiredV8055Admitted := platform == "linux/amd64"
+			if ok, err := admittedCompletedUpgradeAdoptionArtifactIDFrom(consumers, retired, retiredV8055AMD64); err != nil || ok != wantRetiredV8055Admitted {
+				t.Fatalf("%s retired v8.0.55 amd64 artifact admission = (%v, %v), want (%v, nil)", platform, ok, err, wantRetiredV8055Admitted)
 			}
-			if ok, err := admittedCompletedUpgradeAdoptionArtifactIDFrom(consumers, retiredUpgradeAdoptionArtifacts, unqualified); err != nil || ok {
+			if ok, err := admittedCompletedUpgradeAdoptionArtifactIDFrom(consumers, retired, otherArtifact); err != nil || ok {
+				t.Fatalf("%s cross-arch artifact admission = (%v, %v), want (false, nil)", platform, ok, err)
+			}
+			if ok, err := admittedCompletedUpgradeAdoptionArtifactIDFrom(consumers, retired, unqualified); err != nil || ok {
 				t.Fatalf("%s unqualified artifact admission = (%v, %v), want (false, nil)", platform, ok, err)
 			}
+			overrideRetired := model.RuntimeArtifactID("sha256:" + strings.Repeat("ef", 32))
+			WithRetiredUpgradeAdoptionArtifactsForTesting([]model.RuntimeArtifactID{overrideRetired}, func() {
+				overridden := activeRetiredUpgradeAdoptionArtifactsForPlatform(platform)
+				if ok, err := admittedCompletedUpgradeAdoptionArtifactIDFrom(consumers, overridden, overrideRetired); err != nil || !ok {
+					t.Fatalf("%s overridden retired artifact admission = (%v, %v), want (true, nil)", platform, ok, err)
+				}
+				if ok, err := admittedCompletedUpgradeAdoptionArtifactIDFrom(consumers, overridden, retiredV8055AMD64); err != nil || ok {
+					t.Fatalf("%s non-overridden retired artifact admission = (%v, %v), want (false, nil)", platform, ok, err)
+				}
+			})
 			// Missing network consumer must fail closed.
 			delete(consumers, consumerKey{Strategy: bootstrap.AdoptExisting, Class: bootstrap.AdoptNetworkExisting})
 			if _, _, err := qualifiedUpgradeAdoptionAuthorityFrom(consumers); !errors.Is(err, errProductionQualification) {

@@ -86,15 +86,18 @@ func QualifiedUpgradeAdoptionArtifactID() (model.RuntimeArtifactID, error) {
 	return artifact, err
 }
 
-// retiredUpgradeAdoptionArtifacts lists canonical v8 CPA artifacts that an
-// earlier accepted CPAMP v2 release's `consumer.json` proved for 1.x -> v2
-// Managed imports. When `consumer.json` is renewed to a newer bundled CPA
-// baseline, retaining the prior release's qualified `artifactId` here keeps
+// retiredUpgradeAdoptionArtifactsByPlatform maps each supported qualification
+// platform to canonical v8 CPA artifacts that an earlier accepted CPAMP v2
+// release's `consumer.json` proved for 1.x -> v2 Managed imports on that
+// platform. When `consumer.json` is renewed to a newer bundled CPA baseline,
+// retaining the prior release's qualified `artifactId` for its platform keeps
 // already-completed Managed installations admitted across CPAMP slot updates
 // and image upgrades without permitting new imports to stage onto retired
-// artifacts.
-var retiredUpgradeAdoptionArtifacts = []model.RuntimeArtifactID{
-	"sha256:e48c85c75a19adae186cbee590f6e6143fd8085417d8066b545e8533877175f7",
+// artifacts or admitting cross-architecture artifacts.
+var retiredUpgradeAdoptionArtifactsByPlatform = map[string][]model.RuntimeArtifactID{
+	"linux/amd64": {
+		"sha256:e48c85c75a19adae186cbee590f6e6143fd8085417d8066b545e8533877175f7",
+	},
 }
 
 var (
@@ -125,14 +128,18 @@ func WithRetiredUpgradeAdoptionArtifactsForTesting(retired []model.RuntimeArtifa
 	fn()
 }
 
-func activeRetiredUpgradeAdoptionArtifacts() []model.RuntimeArtifactID {
+func activeRetiredUpgradeAdoptionArtifactsForPlatform(platform string) []model.RuntimeArtifactID {
 	retiredUpgradeAdoptionArtifactsMu.RLock()
 	override := retiredUpgradeAdoptionArtifactsOverride
 	retiredUpgradeAdoptionArtifactsMu.RUnlock()
 	if override != nil {
 		return override
 	}
-	return retiredUpgradeAdoptionArtifacts
+	return retiredUpgradeAdoptionArtifactsByPlatform[platform]
+}
+
+func activeRetiredUpgradeAdoptionArtifacts() []model.RuntimeArtifactID {
+	return activeRetiredUpgradeAdoptionArtifactsForPlatform(currentQualificationPlatform())
 }
 
 // AdmittedCompletedUpgradeAdoptionArtifactID reports whether candidate names an

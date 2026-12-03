@@ -189,11 +189,13 @@ print('bounded')`;
     expect(r.stdout.trim()).toBe('{"errorCode":"ARTIFACT_INVALID"}');
     expect(existsSync(path.join(root, 'official'))).toBe(false);
   });
+  it('CLI rejects unsupported --arch flag with USAGE', () => {
     const badArchFlag = spawnSync('python3', ['-I', '-B', helper, '--arch', '386', 'a', 'b'], {
       encoding: 'utf8',
     });
     expect(badArchFlag.status).toBe(2);
     expect(badArchFlag.stdout.trim()).toBe('{"errorCode":"USAGE"}');
+  });
 });
 
 describe('AQ-02 bounded I/O and child ownership', () => {

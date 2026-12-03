@@ -624,6 +624,7 @@ func writeLegacyTransitionEvidence(t *testing.T, record freshstore.Record, statu
 	}
 	manifestName, manifestData, manifest := producerLegacyTransitionManifestForPlatform(t, platform)
 	if manifest.SchemaVersion != 1 || manifest.ContractID != "cpamp-cpa-v8-qualification" ||
+		!validGoCandidatePlatform(platform, manifest.Candidate.ID, manifest.Candidate.OS, manifest.Candidate.Arch, manifest.Candidate.Platform, manifest.Candidate.AssetName) ||
 		manifest.Candidate.DeclaredSHA256 != legacyArchiveSHA256 || manifest.Candidate.ArtifactID != string(artifact) ||
 		manifest.LegacySource.Version != legacyVersion ||
 		manifest.LegacySource.ArchiveSHA256 != legacyArchiveSHA256 ||
@@ -657,10 +658,15 @@ func writeLegacyTransitionEvidence(t *testing.T, record freshstore.Record, statu
 // output back into the production loader.
 func legacyTransitionEvidencePayloadForPlatform(t *testing.T, platform string, manifestData []byte, manifest legacyTransitionManifest, artifact model.RuntimeArtifactID, stagingV8Verified, gatewayPending bool, head, tree, sourceHead string) ([]byte, []byte, []byte) {
 	t.Helper()
+	spec, ok := expectedPlatformSpec(platform)
+	if !ok {
+		t.Fatalf("unsupported CPA qualification platform %q", platform)
+	}
 	version, archiveSHA256, binarySHA256, _ := realCPA8PlatformProfile(t, platform)
 	observation := map[string]any{
 		"schemaVersion":                1,
 		"caseRef":                      acceptedLegacyTransitionCaseRef,
+		"platform":                     platform,
 		"sourceClass":                  string(bootstrap.AdoptLegacyManaged),
 		"legacyVersion":                version,
 		"legacyArchiveSha256":          archiveSHA256,
@@ -686,7 +692,8 @@ func legacyTransitionEvidencePayloadForPlatform(t *testing.T, platform string, m
 		"contractId":       manifest.ContractID,
 		"manifestRevision": manifest.Revision,
 		"manifestSha256":   sha256Hex(manifestData),
-		"run":              map[string]any{"id": "cpamp-fresh-legacy-transition-" + head[:12], "runnerCommit": head, "testedTree": tree},
+		"runtime":          map[string]any{"platform": platform, "arch": spec.goArch},
+		"run":              map[string]any{"id": "cpamp-fresh-legacy-transition-" + spec.goArch + "-" + head[:12], "runnerCommit": head, "testedTree": tree},
 		"artifactObservation": map[string]any{
 			"candidateRef":          manifest.Candidate.ID,
 			"provenance":            "locally-verified",
@@ -961,7 +968,8 @@ func writeAdoptionResourceEvidence(t *testing.T, class bootstrap.AdoptSourceClas
 	platform := currentRealCPA8Platform(t)
 	version, archiveSHA256, binarySHA256, _ := realCPA8PlatformProfile(t, platform)
 	manifestName, manifestData, manifest := producerAdoptionResourceManifestForPlatform(t, platform, class)
-	if manifest.Candidate.ArtifactID != string(artifact) || manifest.Candidate.DeclaredSHA256 != archiveSHA256 ||
+	if !validGoCandidatePlatform(platform, manifest.Candidate.ID, manifest.Candidate.OS, manifest.Candidate.Arch, manifest.Candidate.Platform, manifest.Candidate.AssetName) ||
+		manifest.Candidate.ArtifactID != string(artifact) || manifest.Candidate.DeclaredSHA256 != archiveSHA256 ||
 		manifest.SourceClass != class || manifest.SchemaVersion != 1 || manifest.ContractID != adoptionResourceContract {
 		t.Fatalf("checked-in resource manifest does not bind this run: %s", manifestName)
 	}
@@ -1057,22 +1065,27 @@ func writeAdoptionResourceEvidence(t *testing.T, class bootstrap.AdoptSourceClas
 // into the production loader.
 func adoptionResourceEvidencePayloadForPlatform(t *testing.T, platform string, manifestData []byte, manifest adoptionResourceManifest, class bootstrap.AdoptSourceClass, artifact model.RuntimeArtifactID, read adoptionResourceReadTrace, replay adoptionResourceReplayTrace, verify adoptionResourceVerifyTrace, head, tree string) ([]byte, []byte, []byte, []byte, []byte) {
 	t.Helper()
+	spec, ok := expectedPlatformSpec(platform)
+	if !ok {
+		t.Fatalf("unsupported CPA qualification platform %q", platform)
+	}
 	version, archiveSHA256, binarySHA256, _ := realCPA8PlatformProfile(t, platform)
 	short := "network"
 	if class == bootstrap.AdoptLegacyManaged {
 		short = "legacy"
 	}
-	runID := "cpamp-fresh-adoption-resource-" + short + "-" + head[:12]
+	runID := "cpamp-fresh-adoption-resource-" + short + "-" + spec.goArch + "-" + head[:12]
 	implementation := consumerImplementationSHA256()
-	read.SchemaVersion, read.RunID, read.CaseRef, read.SourceClass, read.ConsumerImplementationSHA256 = 1, runID, manifest.Cases[0].ID, string(class), implementation
-	replay.SchemaVersion, replay.RunID, replay.CaseRef, replay.SourceClass, replay.ConsumerImplementationSHA256 = 1, runID, manifest.Cases[1].ID, string(class), implementation
-	verify.SchemaVersion, verify.RunID, verify.CaseRef, verify.SourceClass, verify.ConsumerImplementationSHA256 = 1, runID, manifest.Cases[2].ID, string(class), implementation
+	read.SchemaVersion, read.RunID, read.CaseRef, read.Platform, read.SourceClass, read.ConsumerImplementationSHA256 = 1, runID, manifest.Cases[0].ID, platform, string(class), implementation
+	replay.SchemaVersion, replay.RunID, replay.CaseRef, replay.Platform, replay.SourceClass, replay.ConsumerImplementationSHA256 = 1, runID, manifest.Cases[1].ID, platform, string(class), implementation
+	verify.SchemaVersion, verify.RunID, verify.CaseRef, verify.Platform, verify.SourceClass, verify.ConsumerImplementationSHA256 = 1, runID, manifest.Cases[2].ID, platform, string(class), implementation
 	readData := encodeJSON(t, read)
 	replayData := encodeJSON(t, replay)
 	verifyData := encodeJSON(t, verify)
 	report := evidenceReport{
 		SchemaVersion: 1, ContractID: manifest.ContractID, ManifestRevision: manifest.Revision,
 		ManifestSHA256: sha256Hex(manifestData),
+		Runtime:        &evidenceRuntime{Platform: platform, Arch: spec.goArch},
 		Run:            evidenceRun{ID: runID, RunnerCommit: head, TestedTree: tree},
 		ArtifactObservation: evidenceArtifactObservation{
 			CandidateRef: manifest.Candidate.ID, Provenance: "locally-verified",
