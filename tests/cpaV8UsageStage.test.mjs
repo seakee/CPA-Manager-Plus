@@ -289,4 +289,22 @@ describe('AQ-04 source and restore boundaries', () => {
       s.cleanupModes();
     }
   });
+  it('V-AQ04-14 carries prepared server.server-id into legacyConfig when supplied for CPA v8.1+', () => {
+    const config = fixtureConfig({
+      port: 1234,
+      stubPort: 4321,
+      authDir: '/unused',
+      managementKey: 'fixture-management',
+      clientKey: 'fixture-client',
+      upstreamKey: 'fixture-upstream',
+    });
+    const withoutId = legacyConfig(config, 'fixture-management');
+    expect(withoutId.server).toBeUndefined();
+    const withId = legacyConfig(
+      config,
+      'fixture-management',
+      '11111111-1111-4111-8111-111111111111'
+    );
+    expect(withId.server).toEqual({ 'server-id': '11111111-1111-4111-8111-111111111111' });
+  });
 });
