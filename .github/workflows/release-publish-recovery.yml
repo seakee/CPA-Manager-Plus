@@ -840,7 +840,7 @@ jobs:
             arm64_count="$(jq '[.manifest.manifests[] | select(.platform.os == "linux" and .platform.architecture == "arm64")] | length' "${output_file}")"
             revision_count="$(jq --arg revision "${RELEASE_SHA}" '[.image[] | select(.config.Labels["org.opencontainers.image.revision"] == $revision)] | length' "${output_file}")"
             version_count="$(jq --arg version "${RELEASE_VERSION}" '[.image[] | select(.config.Labels["org.opencontainers.image.version"] == $version)] | length' "${output_file}")"
-            source_count="$(jq '[.image[] | select(.config.Labels["org.opencontainers.image.source"] == "https://github.com/seakee/CPA-Manager-Plus")] | length' "${output_file}")"
+            source_count="$(jq '[.image[] | select((.config.Labels["org.opencontainers.image.source"] == "https://github.com/seakee/CPA-Manager-Plus" or .config.Labels["org.opencontainers.image.source"] == "https://github.com/cpamp-hq/cpamp"))] | length' "${output_file}")"
             if ! [[ "${digest}" =~ ^sha256:[0-9a-f]{64}$ ]] ||
               [ "${image_count}" != "2" ] ||
               [ "${amd64_count}" != "1" ] ||
@@ -1060,7 +1060,7 @@ jobs:
             arm64_count="$(jq '[.manifest.manifests[] | select(.platform.os == "linux" and .platform.architecture == "arm64")] | length' "${inspect_json}")"
             revision_count="$(jq --arg revision "${RELEASE_SHA}" '[.image[] | select(.config.Labels["org.opencontainers.image.revision"] == $revision)] | length' "${inspect_json}")"
             version_count="$(jq --arg version "${RELEASE_VERSION}" '[.image[] | select(.config.Labels["org.opencontainers.image.version"] == $version)] | length' "${inspect_json}")"
-            source_count="$(jq '[.image[] | select(.config.Labels["org.opencontainers.image.source"] == "https://github.com/seakee/CPA-Manager-Plus")] | length' "${inspect_json}")"
+            source_count="$(jq '[.image[] | select((.config.Labels["org.opencontainers.image.source"] == "https://github.com/seakee/CPA-Manager-Plus" or .config.Labels["org.opencontainers.image.source"] == "https://github.com/cpamp-hq/cpamp"))] | length' "${inspect_json}")"
             if ! [[ "${digest}" =~ ^sha256:[0-9a-f]{64}$ ]] ||
               [ "${image_count}" != "2" ] ||
               [ "${amd64_count}" != "1" ] ||
