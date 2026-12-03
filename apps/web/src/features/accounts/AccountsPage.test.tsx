@@ -20548,4 +20548,626 @@ describe('AccountsPage replacement flows', () => {
       }
     });
   });
+
+  describe('inline note and priority editing regression audit', () => {
+    const mountWithInlineSpies = async (viewMode: 'grid' | 'table') => {
+      const focusSpy = vi.fn();
+      const selectSpy = vi.fn();
+
+      let renderer: ReactTestRenderer | null = null;
+      await act(async () => {
+        renderer = create(<AccountsPage />, {
+          createNodeMock: (element) => {
+            if (element.type !== 'input') return null;
+            const props = element.props as Record<string, unknown> | null;
+            const noteKey = props?.['data-account-note-input'];
+            const priorityKey = props?.['data-account-priority-input'];
+            if (typeof noteKey !== 'string' && typeof priorityKey !== 'string') return null;
+            return {
+              focus: () => focusSpy(noteKey ?? priorityKey),
+              select: () => selectSpy(noteKey ?? priorityKey),
+              setSelectionRange: vi.fn(),
+              blur: vi.fn(),
+            };
+          },
+        });
+        await Promise.resolve();
+      });
+      mountedAccountsRenderers.add(renderer!);
+      await flushPromises();
+
+      if (viewMode === 'grid') {
+        const gridButton = renderer!.root.find(
+          (node) => node.type === 'button' && node.props['aria-label'] === 'accounts.view_mode_grid'
+        );
+        await act(async () => {
+          gridButton.props.onClick();
+          await Promise.resolve();
+        });
+        await flushPromises();
+      }
+
+      return { renderer: renderer!, focusSpy, selectSpy };
+    };
+
+    it.each([
+      { field: 'note', drafts: ['生', '生产', '生产主'], patch: { note: '生产主' } },
+      { field: 'priority', drafts: ['-', '-1', '-12'], patch: { priority: -12 } },
+    ])(
+      'only focuses and selects the inline $field input when editing starts',
+      async ({ field, drafts, patch }) => {
+        const targetFile = {
+          ...makeCodexFile('keystroke.json', 'auth-keystroke', 'keystroke@example.com'),
+          note: '生产备用账号',
+        };
+        mocks.files = [targetFile];
+
+        const selectSpy = vi.fn();
+        const focusSpy = vi.fn();
+
+        let renderer: ReactTestRenderer | null = null;
+        await act(async () => {
+          renderer = create(<AccountsPage />, {
+            createNodeMock: (element) => {
+              if (element.type !== 'input') return null;
+              const props = element.props as Record<string, unknown> | null;
+              const isInlineEditor =
+                typeof props?.['data-account-note-input'] === 'string' ||
+                typeof props?.['data-account-priority-input'] === 'string';
+              if (!isInlineEditor) return null;
+              return { focus: focusSpy, select: selectSpy, setSelectionRange: vi.fn() };
+            },
+          });
+          await Promise.resolve();
+        });
+        mountedAccountsRenderers.add(renderer!);
+        await flushPromises();
+
+        const gridButton = renderer!.root.find(
+          (node) => node.type === 'button' && node.props['aria-label'] === 'accounts.view_mode_grid'
+        );
+        await act(async () => {
+          gridButton.props.onClick();
+          await Promise.resolve();
+        });
+        await flushPromises();
+
+        const targetKey = getAuthFileSelectionKey(targetFile);
+        const triggerProps = { [`data-account-${field}-trigger`]: targetKey };
+        const inputProps = { [`data-account-${field}-input`]: targetKey };
+        await act(async () => {
+          renderer!.root.findByProps(triggerProps).props.onClick({ stopPropagation: vi.fn() });
+        });
+
+        // Opening the editor focuses and selects the existing value exactly once.
+        expect(focusSpy).toHaveBeenCalledTimes(1);
+        expect(selectSpy).toHaveBeenCalledTimes(1);
+
+        for (const value of drafts) {
+          await act(async () => {
+            renderer!.root.findByProps(inputProps).props.onChange({ target: { value } });
+          });
+          expect(renderer!.root.findByProps(inputProps).props.value).toBe(value);
+        }
+
+        // Typing must not re-run the focus/select effect: a second select() would select
+        // the whole field again and the next keystroke would replace it entirely.
+        expect(selectSpy).toHaveBeenCalledTimes(1);
+        expect(focusSpy).toHaveBeenCalledTimes(1);
+
+        mocks.batchPatchFields.mockClear();
+        await act(async () => {
+          await renderer!.root.findByProps(inputProps).props.onBlur({
+            currentTarget: { value: drafts[drafts.length - 1] },
+          });
+        });
+        expect(mocks.batchPatchFields).toHaveBeenCalledWith(
+          [getAuthFilePatchTarget(targetFile)],
+          patch
+        );
+        expect(renderer!.root.findAllByProps(inputProps)).toHaveLength(0);
+
+        // Reopening the same row must still focus/select, even though its rowKey is unchanged.
+        await act(async () => {
+          renderer!.root.findByProps(triggerProps).props.onClick({ stopPropagation: vi.fn() });
+        });
+        expect(focusSpy).toHaveBeenCalledTimes(2);
+        expect(selectSpy).toHaveBeenCalledTimes(2);
+
+        mocks.batchPatchFields.mockClear();
+        await act(async () => {
+          renderer!.root.findByProps(inputProps).props.onKeyDown({
+            key: 'Escape',
+            stopPropagation: vi.fn(),
+            preventDefault: vi.fn(),
+          });
+        });
+        expect(renderer!.root.findAllByProps(inputProps)).toHaveLength(0);
+        expect(mocks.batchPatchFields).not.toHaveBeenCalled();
+      }
+    );
+
+    it('supports clearing, retyping, and Enter saving for inline note in grid mode without reselecting', async () => {
+      const targetFile = {
+        ...makeCodexFile('note-clear-enter.json', 'auth-note-1', 'note1@example.com'),
+        note: '初始中文备注',
+      };
+      mocks.files = [targetFile];
+      const targetKey = getAuthFileSelectionKey(targetFile);
+      const { renderer, focusSpy, selectSpy } = await mountWithInlineSpies('grid');
+
+      await act(async () => {
+        renderer.root
+          .findByProps({ 'data-account-note-trigger': targetKey })
+          .props.onClick({ stopPropagation: vi.fn() });
+      });
+      expect(focusSpy).toHaveBeenCalledTimes(1);
+      expect(selectSpy).toHaveBeenCalledTimes(1);
+      expect(renderer.root.findByProps({ 'data-account-note-input': targetKey }).props.value).toBe(
+        '初始中文备注'
+      );
+
+      // Clear to empty string and retype multiple Chinese characters.
+      for (const draft of ['', '新', '新备', '新备注']) {
+        await act(async () => {
+          renderer.root
+            .findByProps({ 'data-account-note-input': targetKey })
+            .props.onChange({ target: { value: draft } });
+        });
+        expect(renderer.root.findByProps({ 'data-account-note-input': targetKey }).props.value).toBe(
+          draft
+        );
+      }
+      expect(focusSpy).toHaveBeenCalledTimes(1);
+      expect(selectSpy).toHaveBeenCalledTimes(1);
+
+      // Enter triggers currentTarget.blur() which saves the trimmed note.
+      mocks.batchPatchFields.mockClear();
+      await act(async () => {
+        const input = renderer.root.findByProps({ 'data-account-note-input': targetKey });
+        await input.props.onKeyDown({
+          key: 'Enter',
+          stopPropagation: vi.fn(),
+          preventDefault: vi.fn(),
+          currentTarget: {
+            value: '新备注',
+            blur: () => input.props.onBlur({ currentTarget: { value: '新备注' } }),
+          },
+        });
+      });
+      expect(mocks.batchPatchFields).toHaveBeenCalledWith(
+        [getAuthFilePatchTarget(targetFile)],
+        { note: '新备注' }
+      );
+      expect(renderer.root.findAllByProps({ 'data-account-note-input': targetKey })).toHaveLength(0);
+
+      // Reopen, clear completely to empty string, and save on blur.
+      await act(async () => {
+        renderer.root
+          .findByProps({ 'data-account-note-trigger': targetKey })
+          .props.onClick({ stopPropagation: vi.fn() });
+      });
+      expect(focusSpy).toHaveBeenCalledTimes(2);
+      expect(selectSpy).toHaveBeenCalledTimes(2);
+      await act(async () => {
+        renderer.root
+          .findByProps({ 'data-account-note-input': targetKey })
+          .props.onChange({ target: { value: '' } });
+      });
+      mocks.batchPatchFields.mockClear();
+      await act(async () => {
+        await renderer.root
+          .findByProps({ 'data-account-note-input': targetKey })
+          .props.onBlur({ currentTarget: { value: '' } });
+      });
+      expect(mocks.batchPatchFields).toHaveBeenCalledWith(
+        [getAuthFilePatchTarget(targetFile)],
+        { note: '' }
+      );
+    });
+
+    it.each(['grid', 'table'] as const)(
+      'supports positive, negative, clear-and-retype, Enter save, and Escape restore for inline priority in %s mode',
+      async (viewMode) => {
+        const targetFile = {
+          ...makeCodexFile(`prio-${viewMode}.json`, `auth-prio-${viewMode}`, 'prio@example.com'),
+          priority: 5,
+        };
+        mocks.files = [targetFile];
+        const targetKey = getAuthFileSelectionKey(targetFile);
+        const { renderer, focusSpy, selectSpy } = await mountWithInlineSpies(viewMode);
+
+        if (viewMode === 'table') {
+          expect(
+            renderer.root.findAllByProps({ 'data-account-note-trigger': targetKey })
+          ).toHaveLength(0);
+        }
+
+        // 1) Open -> clear -> type positive multi-digit priority -> Enter save
+        await act(async () => {
+          renderer.root
+            .findByProps({ 'data-account-priority-trigger': targetKey })
+            .props.onClick({ stopPropagation: vi.fn() });
+        });
+        expect(focusSpy).toHaveBeenCalledTimes(1);
+        expect(selectSpy).toHaveBeenCalledTimes(1);
+
+        for (const draft of ['', '1', '12']) {
+          await act(async () => {
+            renderer.root
+              .findByProps({ 'data-account-priority-input': targetKey })
+              .props.onChange({ target: { value: draft } });
+          });
+          expect(
+            renderer.root.findByProps({ 'data-account-priority-input': targetKey }).props.value
+          ).toBe(draft);
+        }
+        expect(focusSpy).toHaveBeenCalledTimes(1);
+        expect(selectSpy).toHaveBeenCalledTimes(1);
+
+        mocks.batchPatchFields.mockClear();
+        await act(async () => {
+          const input = renderer.root.findByProps({ 'data-account-priority-input': targetKey });
+          await input.props.onKeyDown({
+            key: 'Enter',
+            stopPropagation: vi.fn(),
+            preventDefault: vi.fn(),
+            currentTarget: {
+              value: '12',
+              blur: () => input.props.onBlur({ currentTarget: { value: '12' } }),
+            },
+          });
+        });
+        expect(mocks.batchPatchFields).toHaveBeenCalledWith(
+          [getAuthFilePatchTarget(targetFile)],
+          { priority: 12 }
+        );
+        expect(
+          renderer.root.findAllByProps({ 'data-account-priority-input': targetKey })
+        ).toHaveLength(0);
+
+        // 2) Reopen -> type negative multi-char -> Escape + subsequent blur does not save
+        await act(async () => {
+          renderer.root
+            .findByProps({ 'data-account-priority-trigger': targetKey })
+            .props.onClick({ stopPropagation: vi.fn() });
+        });
+        expect(focusSpy).toHaveBeenCalledTimes(2);
+        expect(selectSpy).toHaveBeenCalledTimes(2);
+
+        for (const draft of ['-', '-1', '-12']) {
+          await act(async () => {
+            renderer.root
+              .findByProps({ 'data-account-priority-input': targetKey })
+              .props.onChange({ target: { value: draft } });
+          });
+          expect(
+            renderer.root.findByProps({ 'data-account-priority-input': targetKey }).props.value
+          ).toBe(draft);
+        }
+        expect(focusSpy).toHaveBeenCalledTimes(2);
+        expect(selectSpy).toHaveBeenCalledTimes(2);
+
+        mocks.batchPatchFields.mockClear();
+        await act(async () => {
+          const input = renderer.root.findByProps({ 'data-account-priority-input': targetKey });
+          input.props.onKeyDown({
+            key: 'Escape',
+            stopPropagation: vi.fn(),
+            preventDefault: vi.fn(),
+          });
+          await input.props.onBlur({ currentTarget: { value: '-12' } });
+        });
+        expect(mocks.batchPatchFields).not.toHaveBeenCalled();
+        expect(
+          renderer.root.findAllByProps({ 'data-account-priority-input': targetKey })
+        ).toHaveLength(0);
+
+        // 3) Reopen after Escape -> restores original priority '5' and focuses/selects once
+        await act(async () => {
+          renderer.root
+            .findByProps({ 'data-account-priority-trigger': targetKey })
+            .props.onClick({ stopPropagation: vi.fn() });
+        });
+        expect(focusSpy).toHaveBeenCalledTimes(3);
+        expect(selectSpy).toHaveBeenCalledTimes(3);
+        expect(
+          renderer.root.findByProps({ 'data-account-priority-input': targetKey }).props.value
+        ).toBe('5');
+      }
+    );
+
+    it('focuses/selects once per credential when switching directly between credential A and credential B', async () => {
+      const fileA = {
+        ...makeCodexFile('switch-a.json', 'auth-a', 'a@example.com'),
+        note: '备注A',
+        priority: 1,
+      };
+      const fileB = {
+        ...makeCodexFile('switch-b.json', 'auth-b', 'b@example.com'),
+        note: '备注B',
+        priority: 2,
+      };
+      mocks.files = [fileA, fileB];
+      const keyA = getAuthFileSelectionKey(fileA);
+      const keyB = getAuthFileSelectionKey(fileB);
+
+      const { renderer, focusSpy, selectSpy } = await mountWithInlineSpies('grid');
+
+      // Switch note directly from A to B without intermediate blur
+      await act(async () => {
+        renderer.root
+          .findByProps({ 'data-account-note-trigger': keyA })
+          .props.onClick({ stopPropagation: vi.fn() });
+      });
+      expect(focusSpy).toHaveBeenNthCalledWith(1, keyA);
+      expect(selectSpy).toHaveBeenNthCalledWith(1, keyA);
+
+      await act(async () => {
+        renderer.root
+          .findByProps({ 'data-account-note-input': keyA })
+          .props.onChange({ target: { value: 'A草稿' } });
+      });
+      expect(focusSpy).toHaveBeenCalledTimes(1);
+      expect(selectSpy).toHaveBeenCalledTimes(1);
+
+      await act(async () => {
+        renderer.root
+          .findByProps({ 'data-account-note-trigger': keyB })
+          .props.onClick({ stopPropagation: vi.fn() });
+      });
+      expect(renderer.root.findAllByProps({ 'data-account-note-input': keyA })).toHaveLength(0);
+      expect(renderer.root.findByProps({ 'data-account-note-input': keyB }).props.value).toBe(
+        '备注B'
+      );
+      expect(focusSpy).toHaveBeenCalledTimes(2);
+      expect(selectSpy).toHaveBeenCalledTimes(2);
+      expect(focusSpy).toHaveBeenNthCalledWith(2, keyB);
+      expect(selectSpy).toHaveBeenNthCalledWith(2, keyB);
+
+      for (const draft of ['B', 'B新']) {
+        await act(async () => {
+          renderer.root
+            .findByProps({ 'data-account-note-input': keyB })
+            .props.onChange({ target: { value: draft } });
+        });
+      }
+      expect(focusSpy).toHaveBeenCalledTimes(2);
+      expect(selectSpy).toHaveBeenCalledTimes(2);
+
+      mocks.batchPatchFields.mockClear();
+      await act(async () => {
+        await renderer.root
+          .findByProps({ 'data-account-note-input': keyB })
+          .props.onBlur({ currentTarget: { value: 'B新' } });
+      });
+      expect(mocks.batchPatchFields).toHaveBeenCalledTimes(1);
+      expect(mocks.batchPatchFields).toHaveBeenCalledWith([getAuthFilePatchTarget(fileB)], {
+        note: 'B新',
+      });
+
+      // Switch priority directly from A to B
+      await act(async () => {
+        renderer.root
+          .findByProps({ 'data-account-priority-trigger': keyA })
+          .props.onClick({ stopPropagation: vi.fn() });
+      });
+      expect(focusSpy).toHaveBeenCalledTimes(3);
+      expect(selectSpy).toHaveBeenCalledTimes(3);
+      await act(async () => {
+        renderer.root
+          .findByProps({ 'data-account-priority-input': keyA })
+          .props.onChange({ target: { value: '99' } });
+      });
+      await act(async () => {
+        renderer.root
+          .findByProps({ 'data-account-priority-trigger': keyB })
+          .props.onClick({ stopPropagation: vi.fn() });
+      });
+      expect(focusSpy).toHaveBeenCalledTimes(4);
+      expect(selectSpy).toHaveBeenCalledTimes(4);
+      expect(renderer.root.findByProps({ 'data-account-priority-input': keyB }).props.value).toBe(
+        '2'
+      );
+      await act(async () => {
+        renderer.root
+          .findByProps({ 'data-account-priority-input': keyB })
+          .props.onChange({ target: { value: '25' } });
+      });
+      expect(focusSpy).toHaveBeenCalledTimes(4);
+      expect(selectSpy).toHaveBeenCalledTimes(4);
+    });
+
+    it.each([
+      { field: 'note', draft: '失败备注', failMode: 'reject' as const },
+      { field: 'note', draft: '失败备注2', failMode: 'partial' as const },
+      { field: 'priority', draft: '77', failMode: 'reject' as const },
+      { field: 'priority', draft: '-77', failMode: 'partial' as const },
+    ])(
+      'closes editor without extra focus/select and reverts display when $field save fails ($failMode)',
+      async ({ field, draft, failMode }) => {
+        const targetFile = {
+          ...makeCodexFile('fail-save.json', 'auth-fail', 'fail@example.com'),
+          note: '原备注',
+          priority: 3,
+        };
+        mocks.files = [targetFile];
+        const targetKey = getAuthFileSelectionKey(targetFile);
+        const { renderer, focusSpy, selectSpy } = await mountWithInlineSpies('grid');
+
+        const triggerProps = { [`data-account-${field}-trigger`]: targetKey };
+        const inputProps = { [`data-account-${field}-input`]: targetKey };
+
+        await act(async () => {
+          renderer.root.findByProps(triggerProps).props.onClick({ stopPropagation: vi.fn() });
+        });
+        expect(focusSpy).toHaveBeenCalledTimes(1);
+        expect(selectSpy).toHaveBeenCalledTimes(1);
+
+        await act(async () => {
+          renderer.root.findByProps(inputProps).props.onChange({ target: { value: draft } });
+        });
+        expect(focusSpy).toHaveBeenCalledTimes(1);
+        expect(selectSpy).toHaveBeenCalledTimes(1);
+
+        const deferred = createDeferred<{ success: number; failed: number; failedNames: never[] }>();
+        mocks.batchPatchFields.mockReturnValueOnce(deferred.promise);
+        mocks.showNotification.mockClear();
+
+        let blurPromise!: Promise<void>;
+        await act(async () => {
+          blurPromise = renderer.root.findByProps(inputProps).props.onBlur({
+            currentTarget: { value: draft },
+          });
+        });
+
+        // While saving, input remains mounted & disabled without re-running focus/select
+        expect(renderer.root.findByProps(inputProps).props.disabled).toBe(true);
+        expect(focusSpy).toHaveBeenCalledTimes(1);
+        expect(selectSpy).toHaveBeenCalledTimes(1);
+
+        await act(async () => {
+          if (failMode === 'reject') {
+            deferred.reject(new Error('save failed'));
+          } else {
+            deferred.resolve({ success: 0, failed: 1, failedNames: [] });
+          }
+          await blurPromise;
+        });
+
+        // Editor closes and reverts to original value; notification shown; no extra focus/select
+        expect(renderer.root.findAllByProps(inputProps)).toHaveLength(0);
+        expect(focusSpy).toHaveBeenCalledTimes(1);
+        expect(selectSpy).toHaveBeenCalledTimes(1);
+        expect(mocks.showNotification).toHaveBeenCalledWith(
+          failMode === 'reject'
+            ? 'save failed'
+            : field === 'note'
+              ? 'accounts.note_update_failed'
+              : 'accounts.priority_update_failed',
+          'error'
+        );
+
+        // Reopening shows original value and focuses/selects cleanly
+        await act(async () => {
+          renderer.root.findByProps(triggerProps).props.onClick({ stopPropagation: vi.fn() });
+        });
+        expect(focusSpy).toHaveBeenCalledTimes(2);
+        expect(selectSpy).toHaveBeenCalledTimes(2);
+        expect(renderer.root.findByProps(inputProps).props.value).toBe(
+          field === 'note' ? '原备注' : '3'
+        );
+      }
+    );
+
+    it('focuses/selects once per credential across sequential blur-save and credential switch in table mode', async () => {
+      const fileA = {
+        ...makeCodexFile('seq-a.json', 'auth-seq-a', 'seq-a@example.com'),
+        priority: 1,
+      };
+      const fileB = {
+        ...makeCodexFile('seq-b.json', 'auth-seq-b', 'seq-b@example.com'),
+        priority: 2,
+      };
+      mocks.files = [fileA, fileB];
+      const keyA = getAuthFileSelectionKey(fileA);
+      const keyB = getAuthFileSelectionKey(fileB);
+
+      const { renderer, focusSpy, selectSpy } = await mountWithInlineSpies('table');
+
+      await act(async () => {
+        renderer.root
+          .findByProps({ 'data-account-priority-trigger': keyA })
+          .props.onClick({ stopPropagation: vi.fn() });
+      });
+      expect(focusSpy).toHaveBeenCalledTimes(1);
+      expect(selectSpy).toHaveBeenCalledTimes(1);
+
+      for (const draft of ['1', '18']) {
+        await act(async () => {
+          renderer.root
+            .findByProps({ 'data-account-priority-input': keyA })
+            .props.onChange({ target: { value: draft } });
+        });
+      }
+      expect(focusSpy).toHaveBeenCalledTimes(1);
+      expect(selectSpy).toHaveBeenCalledTimes(1);
+
+      mocks.batchPatchFields.mockClear();
+      await act(async () => {
+        await renderer.root
+          .findByProps({ 'data-account-priority-input': keyA })
+          .props.onBlur({ currentTarget: { value: '18' } });
+      });
+      expect(mocks.batchPatchFields).toHaveBeenCalledWith([getAuthFilePatchTarget(fileA)], {
+        priority: 18,
+      });
+
+      await act(async () => {
+        renderer.root
+          .findByProps({ 'data-account-priority-trigger': keyB })
+          .props.onClick({ stopPropagation: vi.fn() });
+      });
+      expect(focusSpy).toHaveBeenCalledTimes(2);
+      expect(selectSpy).toHaveBeenCalledTimes(2);
+      expect(focusSpy).toHaveBeenNthCalledWith(2, keyB);
+      expect(selectSpy).toHaveBeenNthCalledWith(2, keyB);
+
+      for (const draft of ['', '-', '-5']) {
+        await act(async () => {
+          renderer.root
+            .findByProps({ 'data-account-priority-input': keyB })
+            .props.onChange({ target: { value: draft } });
+        });
+      }
+      expect(focusSpy).toHaveBeenCalledTimes(2);
+      expect(selectSpy).toHaveBeenCalledTimes(2);
+
+      mocks.batchPatchFields.mockClear();
+      await act(async () => {
+        await renderer.root
+          .findByProps({ 'data-account-priority-input': keyB })
+          .props.onBlur({ currentTarget: { value: '-5' } });
+      });
+      expect(mocks.batchPatchFields).toHaveBeenCalledWith([getAuthFilePatchTarget(fileB)], {
+        priority: -5,
+      });
+    });
+
+    it('rejects cleared empty priority on blur without extra focus/select and restores cleanly', async () => {
+      const targetFile = {
+        ...makeCodexFile('empty-prio.json', 'auth-empty-prio', 'emptyprio@example.com'),
+        priority: 7,
+      };
+      mocks.files = [targetFile];
+      const targetKey = getAuthFileSelectionKey(targetFile);
+      const { renderer, focusSpy, selectSpy } = await mountWithInlineSpies('grid');
+
+      await act(async () => {
+        renderer.root
+          .findByProps({ 'data-account-priority-trigger': targetKey })
+          .props.onClick({ stopPropagation: vi.fn() });
+      });
+      await act(async () => {
+        renderer.root
+          .findByProps({ 'data-account-priority-input': targetKey })
+          .props.onChange({ target: { value: '' } });
+      });
+
+      mocks.batchPatchFields.mockClear();
+      mocks.showNotification.mockClear();
+      await act(async () => {
+        await renderer.root
+          .findByProps({ 'data-account-priority-input': targetKey })
+          .props.onBlur({ currentTarget: { value: '' } });
+      });
+      expect(mocks.batchPatchFields).not.toHaveBeenCalled();
+      expect(mocks.showNotification).toHaveBeenCalledWith('accounts.priority_invalid', 'error');
+      expect(renderer.root.findAllByProps({ 'data-account-priority-input': targetKey })).toHaveLength(
+        0
+      );
+      expect(focusSpy).toHaveBeenCalledTimes(1);
+      expect(selectSpy).toHaveBeenCalledTimes(1);
+    });
+  });
 });
