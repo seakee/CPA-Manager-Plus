@@ -73,9 +73,10 @@ describe('AQ-02 V01–04 archive boundary (synthetic bytes, never execution)', (
 import importlib.util, pathlib, io, tarfile, gzip, hashlib, json, sys, os
 spec=importlib.util.spec_from_file_location('aq02',sys.argv[1]); m=importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
 root=pathlib.Path(sys.argv[2]); mode=sys.argv[3]; raw=io.BytesIO()
-elf=bytearray(64); elf[:7]=b'\\x7fELF\\x02\\x01\\x01'; elf[18:20]=b'\\x3e\\x00'
+elf=bytearray(64); elf[:7]=b'\\x7fELF\\x02\\x01\\x01'; elf[18:20]=b'\\xb7\\x00' if mode in ('valid-arm64','arm64-bad-arch','amd64-flag-on-arm64') else b'\\x3e\\x00'
 if mode=='bad-elf': elf[:4]=b'NOPE'
 if mode=='bad-arch': elf[18:20]=b'\\xb7\\x00'
+if mode=='arm64-bad-arch': elf[18:20]=b'\\x3e\\x00'
 with tarfile.open(fileobj=raw,mode='w',format=tarfile.PAX_FORMAT) as t:
  for name in sorted(m.MEMBERS):
   data=bytes(elf) if name=='cli-proxy-api' else b'synthetic fixture'
@@ -90,15 +91,17 @@ with tarfile.open(fileobj=raw,mode='w',format=tarfile.PAX_FORMAT) as t:
 data=gzip.compress(raw.getvalue())
 if mode=='truncated': data=data[:-6]
 if mode=='crc': data=data[:-8]+bytes([data[-8]^1])+data[-7:]
-p=root/m.ASSET; p.write_bytes(data); p.chmod(0o600)
+asset_name=m.ARCH_PROFILES['arm64']['asset'] if mode in ('valid-arm64','arm64-bad-arch','amd64-flag-on-arm64') else m.ASSET
+p=root/asset_name; p.write_bytes(data); p.chmod(0o600)
 if mode=='archive-link': q=root/'actual'; p.rename(q); p.symlink_to(q)
 if mode=='archive-hardlink': os.link(p,root/'alias')
 if mode=='wrong-name': q=root/'wrong.tar.gz'; p.rename(q); p=q
 dest=root/'staged'
 if mode=='existing': dest.mkdir(); (dest/'keep').write_text('keep')
 try:
- result=m.stage(p,dest,expected_sha='0'*64 if mode=='hash' else hashlib.sha256(data).hexdigest(),expected_size=len(data)+(1 if mode=='size' else 0))
- print(json.dumps({'accepted':True,'members':sorted(x.name for x in dest.iterdir()),'binaryHash':result['observedBinarySha256']}))
+ stage_arch='arm64' if mode=='arm64-flag-on-amd64' else ('amd64' if mode=='amd64-flag-on-arm64' else None)
+ result=m.stage(p,dest,expected_sha='0'*64 if mode=='hash' else hashlib.sha256(data).hexdigest(),expected_size=len(data)+(1 if mode=='size' else 0),arch=stage_arch)
+ print(json.dumps({'accepted':True,'members':sorted(x.name for x in dest.iterdir()),'binaryHash':result['observedBinarySha256'],'architecture':result['architecture']}))
 except Exception:
  print(json.dumps({'accepted':False,'staged':dest.exists(),'outside':(root/'outside').exists(),'kept':(dest/'keep').exists()}))
 `;
@@ -111,11 +114,19 @@ except Exception:
     expect(r.stderr).toBe('');
     return JSON.parse(r.stdout);
   };
-  it('accepts the five regular members and observes an ELF hash', () => {
+  it('accepts the five regular members and observes an ELF hash for amd64', () => {
     const r = stage('valid');
     expect(r.accepted).toBe(true);
     expect(r.members).toHaveLength(5);
     expect(r.binaryHash).toMatch(/^[a-f0-9]{64}$/);
+    expect(r.architecture).toBe('amd64');
+  });
+  it('accepts the five regular members and observes an ELF hash for arm64', () => {
+    const arm = stage('valid-arm64');
+    expect(arm.accepted).toBe(true);
+    expect(arm.members).toHaveLength(5);
+    expect(arm.binaryHash).toMatch(/^[a-f0-9]{64}$/);
+    expect(arm.architecture).toBe('arm64');
   });
   it.each([
     'hash',
@@ -138,6 +149,9 @@ except Exception:
     'crc',
     'bad-elf',
     'bad-arch',
+    'arm64-bad-arch',
+    'arm64-flag-on-amd64',
+    'amd64-flag-on-arm64',
   ])('V01–04 rejects %s and leaves no partial staging', (mode) =>
     expect(stage(mode)).toEqual({ accepted: false, staged: false, outside: false, kept: false })
   );
@@ -174,6 +188,13 @@ print('bounded')`;
     expect(r.status).toBe(1);
     expect(r.stdout.trim()).toBe('{"errorCode":"ARTIFACT_INVALID"}');
     expect(existsSync(path.join(root, 'official'))).toBe(false);
+  });
+  it('CLI rejects unsupported --arch flag with USAGE', () => {
+    const badArchFlag = spawnSync('python3', ['-I', '-B', helper, '--arch', '386', 'a', 'b'], {
+      encoding: 'utf8',
+    });
+    expect(badArchFlag.status).toBe(2);
+    expect(badArchFlag.stdout.trim()).toBe('{"errorCode":"USAGE"}');
   });
 });
 
@@ -395,7 +416,7 @@ setTimeout(()=>http.createServer((req,res)=>{
   });
 });
 
-function isolation() {
+function isolation(arch = 'amd64') {
   return {
     Image: 'sha256:' + 'a'.repeat(64),
     Id: 'b'.repeat(64),
@@ -415,7 +436,7 @@ function isolation() {
       Tmpfs: {},
     },
     Mounts: [
-      '/input/' + createManagementManifest().candidate.assetName,
+      '/input/' + createManagementManifest(arch).candidate.assetName,
       '/run/aq02-isolation.json',
       '/run/aq02-manifest.json',
       '/work',
@@ -436,9 +457,15 @@ const runtime = {
 describe('AQ-02 isolation, CLI and partial evidence', () => {
   it('V06 rejects every missing isolation guarantee', () => {
     expect(checkIsolation(isolation(), runtime).imageDigest).toMatch(/^sha256:/);
+    expect(checkIsolation(isolation('arm64'), { ...runtime, arch: 'arm64' }).imageDigest).toMatch(
+      /^sha256:/
+    );
+    expect(() => checkIsolation(isolation('arm64'), runtime)).toThrow();
+    expect(() => checkIsolation(isolation('amd64'), { ...runtime, arch: 'arm64' })).toThrow();
+    expect(() => checkIsolation(isolation('arm64'), { ...runtime, arch: 'arm64', uid: 0 })).toThrow();
     for (const [key, value] of Object.entries({
       platform: 'darwin',
-      arch: 'arm64',
+      arch: 'ia32',
       uid: 0,
       nodeMajor: 22,
       libc: '',
@@ -448,6 +475,7 @@ describe('AQ-02 isolation, CLI and partial evidence', () => {
       noCapabilities: false,
     }))
       expect(() => checkIsolation(isolation(), { ...runtime, [key]: value })).toThrow();
+    expect(() => checkIsolation(isolation(), { ...runtime, arch: 'arm64' })).toThrow();
     for (const [key, value] of Object.entries({
       NetworkMode: 'host',
       ReadonlyRootfs: false,
@@ -561,6 +589,13 @@ let calls=[];for(const [object,names] of [[fs,['writeFileSync','mkdirSync','mkdt
     const data = JSON.parse(r.stdout);
     expect(data.calls).toEqual([]);
     expect(data.result.exitCode).toBe(0);
+  });
+  it('accepts dual-arch amd64 and arm64 manifests in plan validation', async () => {
+    const arm64Manifest = path.join(root, 'manifest-arm64.json');
+    writeFileSync(arm64Manifest, encode(createManagementManifest('arm64')), { mode: 0o600 });
+    const r = await runCli(['--manifest', arm64Manifest]);
+    expect(r.exitCode).toBe(0);
+    expect(r.summary.validationStatus).toBe('manifest_valid');
   });
   it.each([{ flags: [] }, { flags: ['--preserve-symlinks-main'] }])(
     'CLI symlink still enforces flags ($flags)',

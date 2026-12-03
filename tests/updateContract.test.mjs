@@ -206,13 +206,13 @@ const v2Pairing = (tag = v2Tag) => ({
   source_commit: v2SourceCommit,
   platforms: ['linux/amd64', 'linux/arm64'],
   cpa: {
-    version: '8.0.55',
+    version: '8.1.12',
     artifacts: {
       'linux/amd64': {
-        artifact_id: 'sha256:e48c85c75a19adae186cbee590f6e6143fd8085417d8066b545e8533877175f7',
+        artifact_id: 'sha256:7ab39886b124b7841534de2473cb56d2e06f3a645d9833b4e6587beb62f89c74',
       },
       'linux/arm64': {
-        artifact_id: 'sha256:4a5b43cc3700d36c72b7c1953e9b11eca0888c13b789ea2f99471117504a7d5d',
+        artifact_id: 'sha256:6dbfa3b75bdbf6cb7ac082e28e6c81f6824b0a6efb708ef320fe380fe866d385',
       },
     },
   },
@@ -270,7 +270,7 @@ const v2Notes = (overrides = {}) =>
       minimum_direct_upgrade_version: 'v2.0.0-beta.1',
       upgrade_guide_url: 'https://cpamp-docs.seakee.dev/next/operations/update.html',
     },
-    compatibility: { minimum_cpa_version: 'v8.0.55' },
+    compatibility: { minimum_cpa_version: 'v8.1.12' },
     ...overrides,
   }) +
   '\n-->';
@@ -405,7 +405,7 @@ describe('v2 beta release contract', () => {
         minimum_direct_upgrade_version: 'v2.0.0-beta.1',
         upgrade_guide_url: 'https://cpamp-docs.seakee.dev/next/operations/update.html',
       },
-      compatibility: { minimum_cpa_version: 'v8.0.55' },
+      compatibility: { minimum_cpa_version: 'v8.1.12' },
       supported_modes: ['docker', 'native', 'panel-only'],
       supported_platforms: { docker: ['linux/amd64', 'linux/arm64'], native: ['linux/amd64', 'linux/arm64'] },
     });
@@ -521,6 +521,11 @@ describe('v2 beta release contract', () => {
         allowV2Beta: true,
       })
     ).toThrow(/CPA/);
+    expect(() =>
+      validateInfo({ ...info, compatibility: { minimum_cpa_version: 'v8.0.55' } }, v2Tag, {
+        allowV2Beta: true,
+      })
+    ).toThrow(/CPA v8\.1\.12/);
     expect(() =>
       validateInfo(
         {
@@ -784,6 +789,12 @@ describe('v2 beta release contract', () => {
     expect(() =>
       validateInfo(fixtureInfo, v2Tag, { allowV2Beta: true, requireDualArch: true })
     ).toThrow(/Unsupported v2 platform set/);
+    expect(fixtureInfo.compatibility.minimum_cpa_version).toBe('v8.0.55');
+    expect(() =>
+      validateInfo({ ...fixtureInfo, compatibility: { minimum_cpa_version: 'v8.0.54' } }, v2Tag, {
+        allowV2Beta: true,
+      })
+    ).toThrow(/CPA v8\.1\.12/);
 
     // Half-baked mix (e.g. dual-arch docker + single-arch native) is always rejected.
     const halfBaked = structuredClone(fixtureInfo);

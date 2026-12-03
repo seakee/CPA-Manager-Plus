@@ -1,0 +1,34 @@
+{
+  "schemaVersion": 1,
+  "runId": "AQ02-bd32ffdd8628a30ce2d1970d0cf21839ac09a859ee38887b",
+  "caseRef": "AQ04-S05-v8",
+  "records": [
+    {
+      "expectationRef": "AQ04-S05-v8-OBSERVATION",
+      "outcome": "pass",
+      "observationCode": "EXPECTED_MATCH",
+      "httpStatus": 200,
+      "elapsedMs": 41484,
+      "requestBytes": 0,
+      "responseBytes": 1126
+    },
+    {
+      "expectationRef": "AQ04-S05-v8-STATE",
+      "outcome": "pass",
+      "observationCode": "EXPECTED_MATCH",
+      "httpStatus": 200,
+      "elapsedMs": 41484,
+      "requestBytes": 0,
+      "responseBytes": 1126
+    },
+    {
+      "expectationRef": "AQ04-S05-v8-CONTROL",
+      "outcome": "pass",
+      "observationCode": "EXPECTED_MATCH",
+      "httpStatus": 200,
+      "elapsedMs": 41484,
+      "requestBytes": 0,
+      "responseBytes": 1126
+    }
+  ]
+}

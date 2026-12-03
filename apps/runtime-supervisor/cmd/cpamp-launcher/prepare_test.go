@@ -668,6 +668,107 @@ func TestPreparePreservesHistoricalBootstrapSeedAcrossOfficialSeedChange(t *test
 	}
 }
 
+func TestPrepareAcceptsBootstrapSeedWithPersistedServerIDAndRefusesTampering(t *testing.T) {
+	const config = "/data/runtime/gateway/config.yaml"
+	seed, err := os.ReadFile("../../../../docker/runtime/config.v8.default.seed.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sys := newFakeSystem(t)
+	sys.mustSeedFile(t, DefaultSeedConfigPath, seed, RootUID, RootGID, 0o444)
+	if _, err := prepare(PrepareConfig{}, sys); err != nil {
+		t.Fatalf("initial prepare failed: %v", err)
+	}
+
+	// Simulate CPA v8.1+ startup persisting server.server-id into the bootstrap seed.
+	persisted := []byte(`# Normal v2 bootstrap: official CPA v8, no client/provider credentials.
+# CPA's empty-key behavior is permissive. Keep it loopback-only while the
+# normal Compose Gateway remains Pending; this is not public admission.
+config-version: 8
+server:
+  host: "127.0.0.1"
+  port: 8317
+  server-id: e8e68d36-8bae-44fa-a198-6b19cdaa8741
+management:
+  allow-remote: false
+  secret-key: ""
+  disable-control-panel: true
+  disable-auto-update-panel: true
+access:
+  api-keys: []
+oauth:
+  auth-dir: "/runtime/gateway/auth"
+plugins:
+  enabled: false
+  dir: "/runtime/gateway/plugins"
+observability:
+  logs:
+    logging-to-file: false
+  usage:
+    usage-statistics-enabled: false
+`)
+	sys.mustSeedFile(t, config, persisted, CPAUID, CPAGID, GatewayConfigMode)
+	if _, err := prepare(PrepareConfig{}, sys); err != nil {
+		t.Fatalf("expected CPA v8.1+ server-id bootstrap rewrite to be accepted, got: %v", err)
+	}
+	if actual, err := sys.ReadFile(config); err != nil || !bytes.Equal(actual, persisted) {
+		t.Fatalf("prepare unexpectedly altered persisted bootstrap config: %v", err)
+	}
+
+	for _, tc := range []struct {
+		name    string
+		content []byte
+	}{
+		{
+			name:    "appended unknown comment",
+			content: append(bytes.Clone(persisted), []byte("\n# unknown edit\n")...),
+		},
+		{
+			name:    "nil UUID rejected",
+			content: bytes.Replace(persisted, []byte("e8e68d36-8bae-44fa-a198-6b19cdaa8741"), []byte("00000000-0000-0000-0000-000000000000"), 1),
+		},
+		{
+			name:    "uppercase UUID rejected",
+			content: bytes.Replace(persisted, []byte("e8e68d36-8bae-44fa-a198-6b19cdaa8741"), []byte("E8E68D36-8BAE-44FA-A198-6B19CDAA8741"), 1),
+		},
+		{
+			name:    "modified listener host rejected",
+			content: bytes.Replace(persisted, []byte(`host: "127.0.0.1"`), []byte(`host: "0.0.0.0"`), 1),
+		},
+		{
+			name:    "added api key rejected",
+			content: bytes.Replace(persisted, []byte("api-keys: []"), []byte("api-keys:\n    - sk-injected"), 1),
+		},
+		{
+			name:    "trailing yaml document rejected",
+			content: append(bytes.Clone(persisted), []byte("---\nextra: true\n")...),
+		},
+		{
+			name:    "duplicate server-id rejected",
+			content: bytes.Replace(persisted, []byte("  server-id: e8e68d36-8bae-44fa-a198-6b19cdaa8741\n"), []byte("  server-id: e8e68d36-8bae-44fa-a198-6b19cdaa8741\n  server-id: 11111111-1111-4111-8111-111111111111\n"), 1),
+		},
+		{
+			name:    "quoted server-id rejected",
+			content: bytes.Replace(persisted, []byte("  server-id: e8e68d36-8bae-44fa-a198-6b19cdaa8741\n"), []byte("  server-id: \"e8e68d36-8bae-44fa-a198-6b19cdaa8741\"\n"), 1),
+		},
+		{
+			name:    "yaml anchor on server-id rejected",
+			content: bytes.Replace(persisted, []byte("  server-id: e8e68d36-8bae-44fa-a198-6b19cdaa8741\n"), []byte("  server-id: &sid e8e68d36-8bae-44fa-a198-6b19cdaa8741\n"), 1),
+		},
+		{
+			name:    "yaml merge key rejected",
+			content: bytes.Replace(persisted, []byte("server:\n"), []byte("defaults: &d\n  port: 8317\nserver:\n  <<: *d\n"), 1),
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			sys.mustSeedFile(t, config, tc.content, CPAUID, CPAGID, GatewayConfigMode)
+			if _, err := prepare(PrepareConfig{}, sys); err == nil || !strings.Contains(err.Error(), "modified or incompatible bootstrap config") {
+				t.Fatalf("expected %s to be refused, got: %v", tc.name, err)
+			}
+		})
+	}
+}
+
 func TestPrepareRejectsUntrustedBootstrapConfig(t *testing.T) {
 	for _, tc := range []struct {
 		name     string

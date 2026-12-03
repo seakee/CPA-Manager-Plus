@@ -56,7 +56,7 @@ const en = {
   newHelp: 'Create a new managed CPA instance on this host.',
   newManaged: 'New embedded installation',
   newDetail:
-    'Use the official CPA this deployment provides, or download/upload the official release when the image ships without it. Linux/amd64 embedded only.',
+    'Use the official CPA this deployment provides, or download/upload the official release when the image ships without it. Linux (amd64 / arm64) embedded only.',
   adopt: 'Adopt existing CPA',
   adoptHelp:
     'Copy the credentials, gateway configuration and client keys of another CPA v8 into the CPA this Manager runs. The source is only read.',
@@ -79,7 +79,7 @@ const en = {
     'The console address did not answer as required, so the route could not be verified. Check that the public address in use is reachable from inside the container, then retry.',
   destination: 'Destination',
   host: 'This deployment',
-  version: 'Official packaged CPA 8.0.55',
+  version: 'Official packaged CPA 8.1.12',
   inspect: 'Check deployment',
   inspecting: 'Checking deployment…',
   unavailable: 'Cannot read this deployment. Check the Runtime service and try again.',
@@ -172,7 +172,7 @@ const zh: typeof en = {
   newHelp: '在当前宿主机创建全新的托管 CPA 实例。',
   newManaged: '内置托管安装',
   newDetail:
-    '使用本部署提供的官方 CPA；镜像未附带引擎时可先下载或上传官方发布包。仅支持 Linux/amd64 内嵌模式。',
+    '使用本部署提供的官方 CPA；镜像未附带引擎时可先下载或上传官方发布包。仅支持 Linux (amd64 / arm64) 内嵌模式。',
   adopt: '接管现有 CPA',
   adoptHelp:
     '把另一个 CPA v8 的凭证、网关配置与客户端密钥迁移到本管理程序运行的 CPA。源 CPA 只会被读取。',
@@ -191,7 +191,7 @@ const zh: typeof en = {
     '控制台地址没有按预期响应，无法完成路由校验。请确认当前公开地址在容器内可以访问，然后重试。',
   destination: '安装目标',
   host: '当前部署',
-  version: '官方随附 CPA 8.0.55',
+  version: '官方随附 CPA 8.1.12',
   inspect: '检查部署环境',
   inspecting: '正在检查部署环境…',
   unavailable: '暂时无法读取部署环境，请检查 Runtime 服务后重试。',
@@ -265,7 +265,7 @@ const tw: typeof en = {
   newHelp: '在目前主機建立全新的受管 CPA 執行個體。',
   newManaged: '內建託管安裝',
   newDetail:
-    '使用本部署提供的官方 CPA；映像未附帶引擎時可先下載或上傳官方發佈包。僅支援 Linux/amd64 內嵌模式。',
+    '使用本部署提供的官方 CPA；映像未附帶引擎時可先下載或上傳官方發佈包。僅支援 Linux (amd64 / arm64) 內嵌模式。',
   adopt: '接管現有 CPA',
   adoptHelp:
     '把另一個 CPA v8 的憑證、閘道設定與用戶端金鑰遷移到本管理程式執行的 CPA。來源 CPA 只會被讀取。',
@@ -284,7 +284,7 @@ const tw: typeof en = {
     '控制台位址沒有按預期回應，無法完成路由驗證。請確認目前公開位址在容器內可以存取，然後重試。',
   destination: '安裝目標',
   host: '目前部署',
-  version: '官方隨附 CPA 8.0.55',
+  version: '官方隨附 CPA 8.1.12',
   inspect: '檢查部署環境',
   inspecting: '正在檢查部署環境…',
   unavailable: '暫時無法讀取部署環境，請檢查 Runtime 服務後重試。',
@@ -359,7 +359,7 @@ const ru: typeof en = {
   newHelp: 'Создать новый управляемый экземпляр CPA на этом хосте.',
   newManaged: 'Новая встроенная установка',
   newDetail:
-    'Используется официальный CPA из этого развёртывания; если образ поставляется без движка, скачайте или загрузите официальный пакет. Только встроенный режим Linux/amd64.',
+    'Используется официальный CPA из этого развёртывания; если образ поставляется без движка, скачайте или загрузите официальный пакет. Только встроенный режим Linux (amd64 / arm64).',
   adopt: 'Подключить существующий CPA',
   adoptHelp:
     'Скопируйте учётные данные, конфигурацию шлюза и клиентские ключи другого CPA v8 в CPA этого Manager. Источник только читается.',
@@ -381,7 +381,7 @@ const ru: typeof en = {
     'Адрес консоли не ответил должным образом, поэтому маршрут не удалось проверить. Убедитесь, что публичный адрес доступен изнутри контейнера, и повторите попытку.',
   destination: 'Место установки',
   host: 'Текущее развёртывание',
-  version: 'Официальный CPA 8.0.55 из комплекта',
+  version: 'Официальный CPA 8.1.12 из комплекта',
   inspect: 'Проверить развёртывание',
   inspecting: 'Проверка развёртывания…',
   unavailable:

@@ -1,5 +1,5 @@
-# AQ-02 tooling only. Linux amd64 official Node 24.13.0 / Debian bookworm.
-FROM node:24.13.0-bookworm-slim@sha256:46feb5752989c05b8606e6323fbbc3db667d14ade1c24f5d0d44d9ca9909d607
+# AQ-02 tooling only. Linux amd64/arm64 official Node 24.13.0 / Debian bookworm.
+FROM node:24.13.0-bookworm-slim@sha256:4660b1ca8b28d6d1906fd644abe34b2ed81d15434d26d845ef0aced307cf4b6f
 RUN apt-get update && apt-get install -y --no-install-recommends python3 openssl \
     && rm -rf /var/lib/apt/lists/*
 ARG RUNNER_COMMIT

@@ -1,0 +1,34 @@
+{
+  "schemaVersion": 1,
+  "runId": "AQ02-4ba6820000cf67055e87697d9ddb0ad169b93b468d837656",
+  "caseRef": "AQ03-E01-real-config",
+  "records": [
+    {
+      "expectationRef": "AQ03-E01-real-config-HTTP",
+      "outcome": "pass",
+      "observationCode": "EXPECTED_MATCH",
+      "httpStatus": 200,
+      "elapsedMs": 36217,
+      "requestBytes": 0,
+      "responseBytes": 685
+    },
+    {
+      "expectationRef": "AQ03-E01-real-config-STATE",
+      "outcome": "pass",
+      "observationCode": "EXPECTED_MATCH",
+      "httpStatus": 200,
+      "elapsedMs": 36217,
+      "requestBytes": 0,
+      "responseBytes": 685
+    },
+    {
+      "expectationRef": "AQ03-E01-real-config-CONTROL",
+      "outcome": "pass",
+      "observationCode": "EXPECTED_MATCH",
+      "httpStatus": 200,
+      "elapsedMs": 36217,
+      "requestBytes": 0,
+      "responseBytes": 685
+    }
+  ]
+}

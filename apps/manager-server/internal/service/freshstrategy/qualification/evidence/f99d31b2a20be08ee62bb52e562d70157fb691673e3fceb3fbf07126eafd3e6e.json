@@ -1,0 +1,1072 @@
+{
+  "schemaVersion": 1,
+  "contractId": "cpamp-cpa-v8-qualification",
+  "manifestRevision": "r4",
+  "manifestSha256": "8798eb1ee21fda8910103d0bf53e6efe62f390de84d02612d00d91e5a12cdb47",
+  "run": {
+    "id": "AQ02-bd32ffdd8628a30ce2d1970d0cf21839ac09a859ee38887b",
+    "kind": "upstream-run",
+    "runnerCommit": "aa7de6f63970512bf6bece56f2744f16f6e98965",
+    "state": "aborted",
+    "selectedCaseRefs": [
+      "AQ04-U01-config",
+      "AQ04-U02-enable",
+      "AQ04-U02-receipt",
+      "AQ04-U03-batch",
+      "AQ04-U04-disable",
+      "AQ04-U04-backlog",
+      "AQ04-U05-availability",
+      "AQ04-U05-clear",
+      "AQ04-U06-five-seconds",
+      "AQ04-U07-sixty-seconds",
+      "AQ04-U08-bounds",
+      "AQ04-U09-pop",
+      "AQ04-U09-relay",
+      "AQ04-U10-unknown-cutpoint",
+      "AQ04-U11-projection",
+      "AQ04-U12-graceful",
+      "AQ04-U13-forced",
+      "AQ04-U14-competition",
+      "AQ04-U15-subscribe",
+      "AQ04-U16-fanout",
+      "AQ04-U17-pressure",
+      "AQ04-U17-overflow-unknown",
+      "AQ04-U18-binding",
+      "AQ04-S01-snapshot",
+      "AQ04-S02-legacy",
+      "AQ04-S03-plaintext",
+      "AQ04-S04-mixed",
+      "AQ04-S05-v8",
+      "AQ04-S06-paths",
+      "AQ04-S07-invalid",
+      "AQ04-S08-readonly",
+      "AQ04-S09-commit",
+      "AQ04-S10-rejected",
+      "AQ04-S11-reconcile",
+      "AQ04-S11-lost-reply",
+      "AQ04-S12-precommit",
+      "AQ04-S13-restore",
+      "AQ04-S14-fence",
+      "AQ04-S15-tamper",
+      "AQ04-S16-crash"
+    ],
+    "startedAt": "2026-12-03T01:30:20.314Z",
+    "endedAt": "2026-12-03T01:31:21.405Z",
+    "setupState": "ready",
+    "cleanupState": "completed",
+    "fixtureInputRefs": [
+      {
+        "fixtureRef": "CPA8-USAGE-STAGE-upstream-real-r4",
+        "revision": "r4",
+        "configProfileId": "usage-stage-owned-r4",
+        "modeProfileId": "linux-amd64-network-none-r4"
+      },
+      {
+        "fixtureRef": "CPA8-USAGE-STAGE-local-stub-r4",
+        "revision": "r4",
+        "configProfileId": "usage-stage-owned-r4",
+        "modeProfileId": "linux-amd64-network-none-r4"
+      },
+      {
+        "fixtureRef": "CPA8-USAGE-STAGE-boundary-deny-r4",
+        "revision": "r4",
+        "configProfileId": "usage-stage-owned-r4",
+        "modeProfileId": "linux-amd64-network-none-r4"
+      }
+    ]
+  },
+  "artifactObservation": {
+    "candidateRef": "CPA8-8.1.12-linux-amd64-plugin",
+    "provenance": "locally-verified",
+    "observedArchiveSha256": "0632a5ddb077b2ed2e8be4545a555407d2117da2e976dd80ec200116817e42ec",
+    "observedBinarySha256": "7ab39886b124b7841534de2473cb56d2e06f3a645d9833b4e6587beb62f89c74"
+  },
+  "results": [
+    {
+      "caseRef": "AQ04-U01-config",
+      "executionState": "completed",
+      "assertionOutcome": "pass",
+      "capability": "limited",
+      "reasonCode": "COVERAGE_UNKNOWN",
+      "assertions": [
+        {
+          "expectationRef": "AQ04-U01-config-OBSERVATION",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ04-U01-config-STATE",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ04-U01-config-CONTROL",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        }
+      ],
+      "evidenceRefs": [
+        "AQ04-U01-config-TRACE"
+      ]
+    },
+    {
+      "caseRef": "AQ04-U02-enable",
+      "executionState": "aborted",
+      "assertionOutcome": "error",
+      "capability": "unknown",
+      "reasonCode": "SETUP_FAILED",
+      "assertions": [],
+      "evidenceRefs": []
+    },
+    {
+      "caseRef": "AQ04-U02-receipt",
+      "executionState": "aborted",
+      "assertionOutcome": "error",
+      "capability": "unknown",
+      "reasonCode": "SETUP_FAILED",
+      "assertions": [],
+      "evidenceRefs": []
+    },
+    {
+      "caseRef": "AQ04-U03-batch",
+      "executionState": "aborted",
+      "assertionOutcome": "error",
+      "capability": "unknown",
+      "reasonCode": "SETUP_FAILED",
+      "assertions": [],
+      "evidenceRefs": []
+    },
+    {
+      "caseRef": "AQ04-U04-disable",
+      "executionState": "aborted",
+      "assertionOutcome": "error",
+      "capability": "unknown",
+      "reasonCode": "SETUP_FAILED",
+      "assertions": [],
+      "evidenceRefs": []
+    },
+    {
+      "caseRef": "AQ04-U04-backlog",
+      "executionState": "completed",
+      "assertionOutcome": "pass",
+      "capability": "limited",
+      "reasonCode": "COVERAGE_UNKNOWN",
+      "assertions": [
+        {
+          "expectationRef": "AQ04-U04-backlog-OBSERVATION",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ04-U04-backlog-STATE",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ04-U04-backlog-CONTROL",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        }
+      ],
+      "evidenceRefs": [
+        "AQ04-U04-backlog-TRACE"
+      ]
+    },
+    {
+      "caseRef": "AQ04-U05-availability",
+      "executionState": "completed",
+      "assertionOutcome": "pass",
+      "capability": "limited",
+      "reasonCode": "COVERAGE_UNKNOWN",
+      "assertions": [
+        {
+          "expectationRef": "AQ04-U05-availability-OBSERVATION",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ04-U05-availability-STATE",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ04-U05-availability-CONTROL",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        }
+      ],
+      "evidenceRefs": [
+        "AQ04-U05-availability-TRACE"
+      ]
+    },
+    {
+      "caseRef": "AQ04-U05-clear",
+      "executionState": "completed",
+      "assertionOutcome": "pass",
+      "capability": "limited",
+      "reasonCode": "COVERAGE_UNKNOWN",
+      "assertions": [
+        {
+          "expectationRef": "AQ04-U05-clear-OBSERVATION",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ04-U05-clear-STATE",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ04-U05-clear-CONTROL",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        }
+      ],
+      "evidenceRefs": [
+        "AQ04-U05-clear-TRACE"
+      ]
+    },
+    {
+      "caseRef": "AQ04-U06-five-seconds",
+      "executionState": "aborted",
+      "assertionOutcome": "error",
+      "capability": "unknown",
+      "reasonCode": "SETUP_FAILED",
+      "assertions": [],
+      "evidenceRefs": []
+    },
+    {
+      "caseRef": "AQ04-U07-sixty-seconds",
+      "executionState": "aborted",
+      "assertionOutcome": "error",
+      "capability": "unknown",
+      "reasonCode": "SETUP_FAILED",
+      "assertions": [],
+      "evidenceRefs": []
+    },
+    {
+      "caseRef": "AQ04-U08-bounds",
+      "executionState": "completed",
+      "assertionOutcome": "pass",
+      "capability": "limited",
+      "reasonCode": "COVERAGE_UNKNOWN",
+      "assertions": [
+        {
+          "expectationRef": "AQ04-U08-bounds-OBSERVATION",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ04-U08-bounds-STATE",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ04-U08-bounds-CONTROL",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        }
+      ],
+      "evidenceRefs": [
+        "AQ04-U08-bounds-TRACE"
+      ]
+    },
+    {
+      "caseRef": "AQ04-U09-pop",
+      "executionState": "completed",
+      "assertionOutcome": "pass",
+      "capability": "limited",
+      "reasonCode": "COVERAGE_UNKNOWN",
+      "assertions": [
+        {
+          "expectationRef": "AQ04-U09-pop-OBSERVATION",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ04-U09-pop-STATE",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ04-U09-pop-CONTROL",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        }
+      ],
+      "evidenceRefs": [
+        "AQ04-U09-pop-TRACE"
+      ]
+    },
+    {
+      "caseRef": "AQ04-U09-relay",
+      "executionState": "aborted",
+      "assertionOutcome": "error",
+      "capability": "unknown",
+      "reasonCode": "SETUP_FAILED",
+      "assertions": [],
+      "evidenceRefs": []
+    },
+    {
+      "caseRef": "AQ04-U10-unknown-cutpoint",
+      "executionState": "aborted",
+      "assertionOutcome": "error",
+      "capability": "unknown",
+      "reasonCode": "SETUP_FAILED",
+      "assertions": [],
+      "evidenceRefs": []
+    },
+    {
+      "caseRef": "AQ04-U11-projection",
+      "executionState": "completed",
+      "assertionOutcome": "pass",
+      "capability": "unknown",
+      "reasonCode": "COVERAGE_UNKNOWN",
+      "assertions": [
+        {
+          "expectationRef": "AQ04-U11-projection-OBSERVATION",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ04-U11-projection-STATE",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ04-U11-projection-CONTROL",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        }
+      ],
+      "evidenceRefs": [
+        "AQ04-U11-projection-TRACE"
+      ]
+    },
+    {
+      "caseRef": "AQ04-U12-graceful",
+      "executionState": "completed",
+      "assertionOutcome": "pass",
+      "capability": "limited",
+      "reasonCode": "COVERAGE_UNKNOWN",
+      "assertions": [
+        {
+          "expectationRef": "AQ04-U12-graceful-OBSERVATION",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ04-U12-graceful-STATE",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ04-U12-graceful-CONTROL",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        }
+      ],
+      "evidenceRefs": [
+        "AQ04-U12-graceful-TRACE"
+      ]
+    },
+    {
+      "caseRef": "AQ04-U13-forced",
+      "executionState": "aborted",
+      "assertionOutcome": "error",
+      "capability": "unknown",
+      "reasonCode": "SETUP_FAILED",
+      "assertions": [],
+      "evidenceRefs": []
+    },
+    {
+      "caseRef": "AQ04-U14-competition",
+      "executionState": "aborted",
+      "assertionOutcome": "error",
+      "capability": "unknown",
+      "reasonCode": "SETUP_FAILED",
+      "assertions": [],
+      "evidenceRefs": []
+    },
+    {
+      "caseRef": "AQ04-U15-subscribe",
+      "executionState": "aborted",
+      "assertionOutcome": "error",
+      "capability": "unknown",
+      "reasonCode": "SETUP_FAILED",
+      "assertions": [],
+      "evidenceRefs": []
+    },
+    {
+      "caseRef": "AQ04-U16-fanout",
+      "executionState": "completed",
+      "assertionOutcome": "pass",
+      "capability": "limited",
+      "reasonCode": "COVERAGE_UNKNOWN",
+      "assertions": [
+        {
+          "expectationRef": "AQ04-U16-fanout-OBSERVATION",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ04-U16-fanout-STATE",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ04-U16-fanout-CONTROL",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        }
+      ],
+      "evidenceRefs": [
+        "AQ04-U16-fanout-TRACE"
+      ]
+    },
+    {
+      "caseRef": "AQ04-U17-pressure",
+      "executionState": "completed",
+      "assertionOutcome": "pass",
+      "capability": "limited",
+      "reasonCode": "COVERAGE_UNKNOWN",
+      "assertions": [
+        {
+          "expectationRef": "AQ04-U17-pressure-OBSERVATION",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ04-U17-pressure-STATE",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ04-U17-pressure-CONTROL",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        }
+      ],
+      "evidenceRefs": [
+        "AQ04-U17-pressure-TRACE"
+      ]
+    },
+    {
+      "caseRef": "AQ04-U17-overflow-unknown",
+      "executionState": "aborted",
+      "assertionOutcome": "error",
+      "capability": "unknown",
+      "reasonCode": "SETUP_FAILED",
+      "assertions": [],
+      "evidenceRefs": []
+    },
+    {
+      "caseRef": "AQ04-U18-binding",
+      "executionState": "aborted",
+      "assertionOutcome": "error",
+      "capability": "unknown",
+      "reasonCode": "SETUP_FAILED",
+      "assertions": [],
+      "evidenceRefs": []
+    },
+    {
+      "caseRef": "AQ04-S01-snapshot",
+      "executionState": "completed",
+      "assertionOutcome": "pass",
+      "capability": "unknown",
+      "reasonCode": "COVERAGE_UNKNOWN",
+      "assertions": [
+        {
+          "expectationRef": "AQ04-S01-snapshot-OBSERVATION",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ04-S01-snapshot-STATE",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ04-S01-snapshot-CONTROL",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        }
+      ],
+      "evidenceRefs": [
+        "AQ04-S01-snapshot-TRACE"
+      ]
+    },
+    {
+      "caseRef": "AQ04-S02-legacy",
+      "executionState": "completed",
+      "assertionOutcome": "pass",
+      "capability": "limited",
+      "reasonCode": "COVERAGE_UNKNOWN",
+      "assertions": [
+        {
+          "expectationRef": "AQ04-S02-legacy-OBSERVATION",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ04-S02-legacy-STATE",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ04-S02-legacy-CONTROL",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        }
+      ],
+      "evidenceRefs": [
+        "AQ04-S02-legacy-TRACE"
+      ]
+    },
+    {
+      "caseRef": "AQ04-S03-plaintext",
+      "executionState": "completed",
+      "assertionOutcome": "pass",
+      "capability": "limited",
+      "reasonCode": "COVERAGE_UNKNOWN",
+      "assertions": [
+        {
+          "expectationRef": "AQ04-S03-plaintext-OBSERVATION",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ04-S03-plaintext-STATE",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ04-S03-plaintext-CONTROL",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        }
+      ],
+      "evidenceRefs": [
+        "AQ04-S03-plaintext-TRACE"
+      ]
+    },
+    {
+      "caseRef": "AQ04-S04-mixed",
+      "executionState": "completed",
+      "assertionOutcome": "pass",
+      "capability": "limited",
+      "reasonCode": "COVERAGE_UNKNOWN",
+      "assertions": [
+        {
+          "expectationRef": "AQ04-S04-mixed-OBSERVATION",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ04-S04-mixed-STATE",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ04-S04-mixed-CONTROL",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        }
+      ],
+      "evidenceRefs": [
+        "AQ04-S04-mixed-TRACE"
+      ]
+    },
+    {
+      "caseRef": "AQ04-S05-v8",
+      "executionState": "completed",
+      "assertionOutcome": "pass",
+      "capability": "limited",
+      "reasonCode": "COVERAGE_UNKNOWN",
+      "assertions": [
+        {
+          "expectationRef": "AQ04-S05-v8-OBSERVATION",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ04-S05-v8-STATE",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ04-S05-v8-CONTROL",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        }
+      ],
+      "evidenceRefs": [
+        "AQ04-S05-v8-TRACE"
+      ]
+    },
+    {
+      "caseRef": "AQ04-S06-paths",
+      "executionState": "completed",
+      "assertionOutcome": "pass",
+      "capability": "limited",
+      "reasonCode": "COVERAGE_UNKNOWN",
+      "assertions": [
+        {
+          "expectationRef": "AQ04-S06-paths-OBSERVATION",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ04-S06-paths-STATE",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ04-S06-paths-CONTROL",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        }
+      ],
+      "evidenceRefs": [
+        "AQ04-S06-paths-TRACE"
+      ]
+    },
+    {
+      "caseRef": "AQ04-S07-invalid",
+      "executionState": "completed",
+      "assertionOutcome": "pass",
+      "capability": "limited",
+      "reasonCode": "COVERAGE_UNKNOWN",
+      "assertions": [
+        {
+          "expectationRef": "AQ04-S07-invalid-OBSERVATION",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ04-S07-invalid-STATE",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ04-S07-invalid-CONTROL",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        }
+      ],
+      "evidenceRefs": [
+        "AQ04-S07-invalid-TRACE"
+      ]
+    },
+    {
+      "caseRef": "AQ04-S08-readonly",
+      "executionState": "aborted",
+      "assertionOutcome": "error",
+      "capability": "unknown",
+      "reasonCode": "SETUP_FAILED",
+      "assertions": [],
+      "evidenceRefs": []
+    },
+    {
+      "caseRef": "AQ04-S09-commit",
+      "executionState": "completed",
+      "assertionOutcome": "pass",
+      "capability": "limited",
+      "reasonCode": "COVERAGE_UNKNOWN",
+      "assertions": [
+        {
+          "expectationRef": "AQ04-S09-commit-OBSERVATION",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ04-S09-commit-STATE",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ04-S09-commit-CONTROL",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        }
+      ],
+      "evidenceRefs": [
+        "AQ04-S09-commit-TRACE"
+      ]
+    },
+    {
+      "caseRef": "AQ04-S10-rejected",
+      "executionState": "completed",
+      "assertionOutcome": "pass",
+      "capability": "limited",
+      "reasonCode": "COVERAGE_UNKNOWN",
+      "assertions": [
+        {
+          "expectationRef": "AQ04-S10-rejected-OBSERVATION",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ04-S10-rejected-STATE",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ04-S10-rejected-CONTROL",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        }
+      ],
+      "evidenceRefs": [
+        "AQ04-S10-rejected-TRACE"
+      ]
+    },
+    {
+      "caseRef": "AQ04-S11-reconcile",
+      "executionState": "completed",
+      "assertionOutcome": "pass",
+      "capability": "limited",
+      "reasonCode": "COVERAGE_UNKNOWN",
+      "assertions": [
+        {
+          "expectationRef": "AQ04-S11-reconcile-OBSERVATION",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ04-S11-reconcile-STATE",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ04-S11-reconcile-CONTROL",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        }
+      ],
+      "evidenceRefs": [
+        "AQ04-S11-reconcile-TRACE"
+      ]
+    },
+    {
+      "caseRef": "AQ04-S11-lost-reply",
+      "executionState": "completed",
+      "assertionOutcome": "pass",
+      "capability": "unknown",
+      "reasonCode": "COVERAGE_UNKNOWN",
+      "assertions": [
+        {
+          "expectationRef": "AQ04-S11-lost-reply-OBSERVATION",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ04-S11-lost-reply-STATE",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ04-S11-lost-reply-CONTROL",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        }
+      ],
+      "evidenceRefs": [
+        "AQ04-S11-lost-reply-TRACE"
+      ]
+    },
+    {
+      "caseRef": "AQ04-S12-precommit",
+      "executionState": "completed",
+      "assertionOutcome": "pass",
+      "capability": "unknown",
+      "reasonCode": "COVERAGE_UNKNOWN",
+      "assertions": [
+        {
+          "expectationRef": "AQ04-S12-precommit-OBSERVATION",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ04-S12-precommit-STATE",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ04-S12-precommit-CONTROL",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        }
+      ],
+      "evidenceRefs": [
+        "AQ04-S12-precommit-TRACE"
+      ]
+    },
+    {
+      "caseRef": "AQ04-S13-restore",
+      "executionState": "completed",
+      "assertionOutcome": "pass",
+      "capability": "unknown",
+      "reasonCode": "COVERAGE_UNKNOWN",
+      "assertions": [
+        {
+          "expectationRef": "AQ04-S13-restore-OBSERVATION",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ04-S13-restore-STATE",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ04-S13-restore-CONTROL",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        }
+      ],
+      "evidenceRefs": [
+        "AQ04-S13-restore-TRACE"
+      ]
+    },
+    {
+      "caseRef": "AQ04-S14-fence",
+      "executionState": "completed",
+      "assertionOutcome": "pass",
+      "capability": "unknown",
+      "reasonCode": "COVERAGE_UNKNOWN",
+      "assertions": [
+        {
+          "expectationRef": "AQ04-S14-fence-OBSERVATION",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ04-S14-fence-STATE",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ04-S14-fence-CONTROL",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        }
+      ],
+      "evidenceRefs": [
+        "AQ04-S14-fence-TRACE"
+      ]
+    },
+    {
+      "caseRef": "AQ04-S15-tamper",
+      "executionState": "completed",
+      "assertionOutcome": "pass",
+      "capability": "unknown",
+      "reasonCode": "COVERAGE_UNKNOWN",
+      "assertions": [
+        {
+          "expectationRef": "AQ04-S15-tamper-OBSERVATION",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ04-S15-tamper-STATE",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ04-S15-tamper-CONTROL",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        }
+      ],
+      "evidenceRefs": [
+        "AQ04-S15-tamper-TRACE"
+      ]
+    },
+    {
+      "caseRef": "AQ04-S16-crash",
+      "executionState": "completed",
+      "assertionOutcome": "pass",
+      "capability": "unknown",
+      "reasonCode": "COVERAGE_UNKNOWN",
+      "assertions": [
+        {
+          "expectationRef": "AQ04-S16-crash-OBSERVATION",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ04-S16-crash-STATE",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ04-S16-crash-CONTROL",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        }
+      ],
+      "evidenceRefs": [
+        "AQ04-S16-crash-TRACE"
+      ]
+    }
+  ],
+  "evidence": [
+    {
+      "id": "AQ04-U01-config-TRACE",
+      "kind": "sanitized-trace",
+      "relativePath": "AQ04-U01-config.json",
+      "sha256": "17bfba9c6e40ada91aa20e335ff9c99728f4a2a5ccb16784c2487d184e00c22c"
+    },
+    {
+      "id": "AQ04-U04-backlog-TRACE",
+      "kind": "sanitized-trace",
+      "relativePath": "AQ04-U04-backlog.json",
+      "sha256": "7e40607d1cc862650026ef59b59890630679b2de58b3c52fa5131b46ca901d36"
+    },
+    {
+      "id": "AQ04-U05-availability-TRACE",
+      "kind": "sanitized-trace",
+      "relativePath": "AQ04-U05-availability.json",
+      "sha256": "8489582793b2e1d2c4f5c6e6d689583f52e33de8670d53a4841f66315bf7bd2b"
+    },
+    {
+      "id": "AQ04-U05-clear-TRACE",
+      "kind": "sanitized-trace",
+      "relativePath": "AQ04-U05-clear.json",
+      "sha256": "8861b6e3e9cebb74d86cefd55cf25010a871c8219fcabfc97e40bf28de894077"
+    },
+    {
+      "id": "AQ04-U08-bounds-TRACE",
+      "kind": "sanitized-trace",
+      "relativePath": "AQ04-U08-bounds.json",
+      "sha256": "197a6aea07d3627633be7def1ade96b91b558e5ad82301cd654bdbe8783bf4b2"
+    },
+    {
+      "id": "AQ04-U09-pop-TRACE",
+      "kind": "sanitized-trace",
+      "relativePath": "AQ04-U09-pop.json",
+      "sha256": "9c855ccfaef4aa60e0e9a5524a255b9e30957f7ef3a79cce2dd960d03c820e5f"
+    },
+    {
+      "id": "AQ04-U11-projection-TRACE",
+      "kind": "sanitized-trace",
+      "relativePath": "AQ04-U11-projection.json",
+      "sha256": "8c639ad2d6801c528b8cf6c5fc4f0e033d0a10316fba1798ef93e8ab62b31827"
+    },
+    {
+      "id": "AQ04-U12-graceful-TRACE",
+      "kind": "sanitized-trace",
+      "relativePath": "AQ04-U12-graceful.json",
+      "sha256": "c2d8990d5ca7329fac01d9495549f3434a39d4659eae6220db48c99bdd0d3457"
+    },
+    {
+      "id": "AQ04-U16-fanout-TRACE",
+      "kind": "sanitized-trace",
+      "relativePath": "AQ04-U16-fanout.json",
+      "sha256": "d32dd421cc39f0e99d68d3f30597852f60ff38512bd892891bb0698cbdd772f4"
+    },
+    {
+      "id": "AQ04-U17-pressure-TRACE",
+      "kind": "sanitized-trace",
+      "relativePath": "AQ04-U17-pressure.json",
+      "sha256": "059706265a93f6016722816092636a9c40566debbd774a6c06e8cebef25b293d"
+    },
+    {
+      "id": "AQ04-S01-snapshot-TRACE",
+      "kind": "sanitized-trace",
+      "relativePath": "AQ04-S01-snapshot.json",
+      "sha256": "3f50325a9a9dd8908e73eb5860983addaadb166d58738157b7ea44679a0b4bf0"
+    },
+    {
+      "id": "AQ04-S02-legacy-TRACE",
+      "kind": "sanitized-trace",
+      "relativePath": "AQ04-S02-legacy.json",
+      "sha256": "e665806d3a441dc774c5459c7e6919a38c19c26c6ea55b68bab5867b665fe681"
+    },
+    {
+      "id": "AQ04-S03-plaintext-TRACE",
+      "kind": "sanitized-trace",
+      "relativePath": "AQ04-S03-plaintext.json",
+      "sha256": "3251608d3bb535aac0e4064fbd639146bd15e55a0aee445d9d75d274d6172b83"
+    },
+    {
+      "id": "AQ04-S04-mixed-TRACE",
+      "kind": "sanitized-trace",
+      "relativePath": "AQ04-S04-mixed.json",
+      "sha256": "a5d0ca040e47563e7aef722e1cf1b44c1e5854186da32a304cdf8f213a006450"
+    },
+    {
+      "id": "AQ04-S05-v8-TRACE",
+      "kind": "sanitized-trace",
+      "relativePath": "AQ04-S05-v8.json",
+      "sha256": "134f13efd9e5cfb3ebbba50b5175cca1b269f06fb71b4291d0b45c616f1fc5e6"
+    },
+    {
+      "id": "AQ04-S06-paths-TRACE",
+      "kind": "sanitized-trace",
+      "relativePath": "AQ04-S06-paths.json",
+      "sha256": "a03f1d1c8ac9d7a6e839aec8ea4bf6bef225280ac706523d6666e458a5b32db5"
+    },
+    {
+      "id": "AQ04-S07-invalid-TRACE",
+      "kind": "sanitized-trace",
+      "relativePath": "AQ04-S07-invalid.json",
+      "sha256": "5fea9a2a0e35148b45cfff5841b8d2f6197eefccf11d7f114e5e69b8fa383b3c"
+    },
+    {
+      "id": "AQ04-S09-commit-TRACE",
+      "kind": "sanitized-trace",
+      "relativePath": "AQ04-S09-commit.json",
+      "sha256": "83cd2dcbd98fae3288b759eee06c1b6a5c9bf0d46b0914bd782ffac8a56a321b"
+    },
+    {
+      "id": "AQ04-S10-rejected-TRACE",
+      "kind": "sanitized-trace",
+      "relativePath": "AQ04-S10-rejected.json",
+      "sha256": "d7151f7ef98a8f9d7652b024f6845f58e2700d266ad85602d44f924c24c42228"
+    },
+    {
+      "id": "AQ04-S11-reconcile-TRACE",
+      "kind": "sanitized-trace",
+      "relativePath": "AQ04-S11-reconcile.json",
+      "sha256": "b35f09be989e80862b99432f744a539d08d406cdaf310ae21e948355134ccff1"
+    },
+    {
+      "id": "AQ04-S11-lost-reply-TRACE",
+      "kind": "sanitized-trace",
+      "relativePath": "AQ04-S11-lost-reply.json",
+      "sha256": "5096618f40406f98705d9023986656f29636a1be83124ff55d6fc87cb91cc596"
+    },
+    {
+      "id": "AQ04-S12-precommit-TRACE",
+      "kind": "sanitized-trace",
+      "relativePath": "AQ04-S12-precommit.json",
+      "sha256": "58090f26613def0f3cf49fa35d6bd71386433105040a6c2d23e317b1df1a74da"
+    },
+    {
+      "id": "AQ04-S13-restore-TRACE",
+      "kind": "sanitized-trace",
+      "relativePath": "AQ04-S13-restore.json",
+      "sha256": "14a0d9d70902a6caccd7180fa2da600136c9afd3ddc9d5ae073d88dc739d6ea1"
+    },
+    {
+      "id": "AQ04-S14-fence-TRACE",
+      "kind": "sanitized-trace",
+      "relativePath": "AQ04-S14-fence.json",
+      "sha256": "99eb36ead49e9cfa643da2848b17916e682d14d39f2784df8c40d6ae66c8ae6e"
+    },
+    {
+      "id": "AQ04-S15-tamper-TRACE",
+      "kind": "sanitized-trace",
+      "relativePath": "AQ04-S15-tamper.json",
+      "sha256": "c18d2a783d237dccdd8f80c55a16a6bf34a6120622559ba0f4a7c274749822b8"
+    },
+    {
+      "id": "AQ04-S16-crash-TRACE",
+      "kind": "sanitized-trace",
+      "relativePath": "AQ04-S16-crash.json",
+      "sha256": "c6d2feaffb2cf12f5f6aa35453213a98672f9f5c941b7bc51afc162042cf96c6"
+    }
+  ]
+}

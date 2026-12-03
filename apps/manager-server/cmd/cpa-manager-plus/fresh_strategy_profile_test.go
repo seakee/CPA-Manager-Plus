@@ -3588,7 +3588,7 @@ func TestEmbeddedReconcilerRetiresViaSignalWithoutFastPolling(t *testing.T) {
 // fail closed with an HTTP error and zero start/restart/activate RPCs reaching
 // the Supervisor, and succeed once SQLite recovers.
 func TestEmbeddedStartLedgerWriteFailureRefusesMutatingSupervisorRPCsAndRecoversOnRetry(t *testing.T) {
-	const productionArtifactID = "sha256:e48c85c75a19adae186cbee590f6e6143fd8085417d8066b545e8533877175f7"
+	productionArtifactID := currentProductionCPAArtifactID(t)
 
 	installLedgerWriteFailure := func(t *testing.T, app *freshApplication) (recoverStore func()) {
 		t.Helper()
@@ -3747,7 +3747,7 @@ func TestEmbeddedStartLedgerWriteFailureRefusesMutatingSupervisorRPCsAndRecovers
 					Strategy:                  bootstrap.NewManaged,
 					ExpectedRuntimeIdentity:   "runtime-01",
 					ExpectedRuntimeGeneration: 1,
-					ExpectedArtifactID:        productionArtifactID,
+					ExpectedArtifactID:        model.RuntimeArtifactID(productionArtifactID),
 				},
 			})
 			if marshalErr != nil {
@@ -4065,10 +4065,8 @@ func TestEmbeddedStartLedgerWriteFailureRefusesMutatingSupervisorRPCsAndRecovers
 // observed, and allows Connect External when "unresolved" is empty and the
 // Supervisor reports offline with disarmed recovery.
 func TestLegacyEverDispatchedStartLedgerRowCompatibilityAcrossRestart(t *testing.T) {
-	const (
-		management           = externalAuthorityManagement
-		productionArtifactID = "sha256:e48c85c75a19adae186cbee590f6e6143fd8085417d8066b545e8533877175f7"
-	)
+	const management = externalAuthorityManagement
+	productionArtifactID := currentProductionCPAArtifactID(t)
 
 	newExternalServer := func(t *testing.T) *httptest.Server {
 		t.Helper()
@@ -4306,10 +4304,8 @@ func TestLegacyEverDispatchedStartLedgerRowCompatibilityAcrossRestart(t *testing
 // unreachable Supervisor or an unresolved start-ledger entry, and commits once
 // the Supervisor reports healthy offline + disarmed status.
 func TestValidatedExternalCheckpointKeepsSupervisorAndStartLedgerFenceAcrossRestart(t *testing.T) {
-	const (
-		management           = externalAuthorityManagement
-		productionArtifactID = "sha256:e48c85c75a19adae186cbee590f6e6143fd8085417d8066b545e8533877175f7"
-	)
+	const management = externalAuthorityManagement
+	productionArtifactID := currentProductionCPAArtifactID(t)
 
 	externalServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "Bearer "+management {
@@ -4510,10 +4506,8 @@ func TestValidatedExternalCheckpointKeepsSupervisorAndStartLedgerFenceAcrossRest
 // instead it executes the operation cleanly once and Supervisor never received
 // the first failed request.
 func TestRuntimeOperationDoubleWriteFailureNeverReplaysFakeAcceptedOnSameRequestIDRetry(t *testing.T) {
-	const (
-		productionArtifactID = "sha256:e48c85c75a19adae186cbee590f6e6143fd8085417d8066b545e8533877175f7"
-		sameRequestID        = "77777777-7777-4777-8777-777777777777"
-	)
+	const sameRequestID = "77777777-7777-4777-8777-777777777777"
+	productionArtifactID := currentProductionCPAArtifactID(t)
 
 	var (
 		mutatingHits atomic.Int32
@@ -4679,10 +4673,10 @@ func TestRuntimeOperationDoubleWriteFailureNeverReplaysFakeAcceptedOnSameRequest
 // advances with offline + disarmed recovery.
 func TestRuntimeOperationPromotionAndLedgerCleanupFailureKeepsExternalFencedUntilGenerationChanges(t *testing.T) {
 	const (
-		productionArtifactID = "sha256:e48c85c75a19adae186cbee590f6e6143fd8085417d8066b545e8533877175f7"
-		management           = externalAuthorityManagement
-		requestID            = "88888888-8888-4888-8888-888888888888"
+		management = externalAuthorityManagement
+		requestID  = "88888888-8888-4888-8888-888888888888"
 	)
+	productionArtifactID := currentProductionCPAArtifactID(t)
 
 	externalServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "Bearer "+management {

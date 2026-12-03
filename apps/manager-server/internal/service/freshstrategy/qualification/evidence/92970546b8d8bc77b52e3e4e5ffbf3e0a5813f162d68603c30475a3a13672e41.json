@@ -1,0 +1,39 @@
+{
+  "artifactObservation": {
+    "candidateRef": "CPA8-8.1.12-linux-arm64-plugin",
+    "observedArchiveSha256": "365bf58cf027b94e4d29dc478932bbd1e4ee909beba00c7c39ad04d922d534ab",
+    "observedBinarySha256": "6dbfa3b75bdbf6cb7ac082e28e6c81f6824b0a6efb708ef320fe380fe866d385",
+    "provenance": "locally-verified"
+  },
+  "contractId": "cpamp-cpa-v8-qualification",
+  "evidence": [
+    {
+      "id": "fresh-legacy-managed-stage-v8-r1",
+      "kind": "sanitized-trace",
+      "sha256": "bc41e2a7a311ffdc1fe09b475d5dbcc16a06607182dfd18567ded684cc493900"
+    }
+  ],
+  "manifestRevision": "fresh-legacy-managed-stage-v8-r1",
+  "manifestSha256": "0783cabf13e4d4958e15a49eede8225088fe4e20bb1703e278eb9e5050dff6df",
+  "results": [
+    {
+      "assertionOutcome": "pass",
+      "capability": "supported",
+      "caseRef": "fresh-legacy-managed-stage-v8-r1",
+      "evidenceRefs": [
+        "fresh-legacy-managed-stage-v8-r1"
+      ],
+      "executionState": "completed"
+    }
+  ],
+  "run": {
+    "id": "cpamp-fresh-legacy-transition-arm64-5a4a78086326",
+    "runnerCommit": "5a4a780863268f8ecc3c7266675845a2b7fb71be",
+    "testedTree": "614139dcb0bc3d8c0740de9f89d675ccb5f2f798"
+  },
+  "runtime": {
+    "arch": "arm64",
+    "platform": "linux/arm64"
+  },
+  "schemaVersion": 1
+}

@@ -126,7 +126,7 @@ async function setup(
       return Response.json({
         schemaVersion: 1,
         pinned: {
-          version: '8.0.55',
+          version: '8.1.12',
           artifactId: runtime.activeGatewayArtifact.artifactId,
         },
         active: artifactRequired
@@ -1498,7 +1498,7 @@ it('persists NewManaged prefix draft before strategy execution so starting+refre
     if (resource === 'runtime/artifact') {
       return Response.json({
         schemaVersion: 1,
-        pinned: { version: '8.0.55', artifactId: runtime.activeGatewayArtifact.artifactId },
+        pinned: { version: '8.1.12', artifactId: runtime.activeGatewayArtifact.artifactId },
         active: { artifactId: runtime.activeGatewayArtifact.artifactId, origin: 'bundled' },
         required: false,
         operation: null,
@@ -1879,7 +1879,7 @@ it('keeps immutable server suggestions untouched before admin commit and persist
     if (resource === 'runtime/artifact') {
       return Response.json({
         schemaVersion: 1,
-        pinned: { version: '8.0.55', artifactId: runtime.activeGatewayArtifact.artifactId },
+        pinned: { version: '8.1.12', artifactId: runtime.activeGatewayArtifact.artifactId },
         active: { artifactId: runtime.activeGatewayArtifact.artifactId, origin: 'bundled' },
         required: false,
         operation: null,

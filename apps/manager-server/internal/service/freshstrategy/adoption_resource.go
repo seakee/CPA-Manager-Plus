@@ -101,6 +101,7 @@ type adoptionResourceReadTrace struct {
 	SchemaVersion                int    `json:"schemaVersion"`
 	RunID                        string `json:"runId"`
 	CaseRef                      string `json:"caseRef"`
+	Platform                     string `json:"platform"`
 	SourceClass                  string `json:"sourceClass"`
 	ConsumerImplementationSHA256 string `json:"consumerImplementationSha256"`
 	ReadVerified                 bool   `json:"readVerified"`
@@ -119,6 +120,7 @@ type adoptionResourceReplayTrace struct {
 	SchemaVersion                int    `json:"schemaVersion"`
 	RunID                        string `json:"runId"`
 	CaseRef                      string `json:"caseRef"`
+	Platform                     string `json:"platform"`
 	SourceClass                  string `json:"sourceClass"`
 	ConsumerImplementationSHA256 string `json:"consumerImplementationSha256"`
 	ReplayVerified               bool   `json:"replayVerified"`
@@ -137,6 +139,7 @@ type adoptionResourceVerifyTrace struct {
 	SchemaVersion                int    `json:"schemaVersion"`
 	RunID                        string `json:"runId"`
 	CaseRef                      string `json:"caseRef"`
+	Platform                     string `json:"platform"`
 	SourceClass                  string `json:"sourceClass"`
 	ConsumerImplementationSHA256 string `json:"consumerImplementationSha256"`
 	ReadbackVerified             bool   `json:"readbackVerified"`
@@ -155,7 +158,11 @@ type adoptionResourceVerifyTrace struct {
 // A missing, mismatched or cross-class chain grants no resource decisions and
 // no destination ArtifactID. This function never grants source/profile or
 // legacy-transition qualification.
-func verifyAdoptionResourceEvidence(files fs.FS, record productionRecord, consumer consumerRecord, class bootstrap.AdoptSourceClass) ([]bootstrap.ResourceRef, error) {
+func verifyAdoptionResourceEvidence(files fs.FS, platform string, set platformQualificationSet, consumer consumerRecord, class bootstrap.AdoptSourceClass) ([]bootstrap.ResourceRef, error) {
+	legacyVersion, legacyArchive, legacyBinary, ok := cpa.AcceptedLegacyManagedProfile(platform)
+	if !ok {
+		return nil, errProductionQualification
+	}
 	binding := consumer.AdoptionEvidence
 	if binding == nil || binding.Profile != adoptionResourceProfile ||
 		binding.ReadCaseRef == "" || binding.ReplayCaseRef == "" || binding.VerifyCaseRef == "" ||
@@ -174,8 +181,9 @@ func verifyAdoptionResourceEvidence(files fs.FS, record productionRecord, consum
 	if json.Unmarshal(manifestData, &manifest) != nil || manifest.SchemaVersion != 1 ||
 		manifest.ContractID != adoptionResourceContract || manifest.Revision == "" ||
 		manifest.SourceClass != class ||
-		manifest.Candidate.DeclaredSHA256 != record.ArchiveSHA256 ||
-		manifest.Candidate.ArtifactID != string(record.ArtifactID) ||
+		!validGoCandidatePlatform(platform, manifest.Candidate.ID, manifest.Candidate.OS, manifest.Candidate.Arch, manifest.Candidate.Platform, manifest.Candidate.AssetName) ||
+		manifest.Candidate.DeclaredSHA256 != set.ArchiveSHA256 ||
+		manifest.Candidate.ArtifactID != string(set.ArtifactID) ||
 		len(manifest.Profiles) != 1 || manifest.Profiles[0].ID != adoptionResourceProfile ||
 		len(manifest.Cases) != 3 {
 		return nil, errProductionQualification
@@ -187,9 +195,9 @@ func verifyAdoptionResourceEvidence(files fs.FS, record productionRecord, consum
 		}
 	case bootstrap.AdoptLegacyManaged:
 		if manifest.SourceProfile != "" || manifest.LegacySource == nil ||
-			manifest.LegacySource.Version != cpa.AcceptedLegacyManagedVersion ||
-			manifest.LegacySource.ArchiveSHA256 != cpa.AcceptedLegacyManagedArchiveSHA256 ||
-			manifest.LegacySource.BinarySHA256 != cpa.AcceptedLegacyManagedBinarySHA256 {
+			manifest.LegacySource.Version != legacyVersion ||
+			manifest.LegacySource.ArchiveSHA256 != legacyArchive ||
+			manifest.LegacySource.BinarySHA256 != legacyBinary {
 			return nil, errProductionQualification
 		}
 	}
@@ -219,10 +227,11 @@ func verifyAdoptionResourceEvidence(files fs.FS, record productionRecord, consum
 		report.ContractID != manifest.ContractID || report.ManifestRevision != manifest.Revision ||
 		report.ManifestSHA256 != binding.ManifestSHA256 || report.Run.ID == "" ||
 		report.Run.RunnerCommit != binding.ImplementationHead ||
+		!validReportRuntime(platform, report.Runtime) ||
 		report.ArtifactObservation.CandidateRef != manifest.Candidate.ID ||
 		report.ArtifactObservation.Provenance != "locally-verified" ||
-		report.ArtifactObservation.ObservedArchiveSHA256 != record.ArchiveSHA256 ||
-		report.ArtifactObservation.ObservedBinarySHA256 != record.BinarySHA256 ||
+		report.ArtifactObservation.ObservedArchiveSHA256 != set.ArchiveSHA256 ||
+		report.ArtifactObservation.ObservedBinarySHA256 != set.BinarySHA256 ||
 		len(report.Results) != 3 || len(report.Evidence) != 3 {
 		return nil, errProductionQualification
 	}
@@ -257,7 +266,7 @@ func verifyAdoptionResourceEvidence(files fs.FS, record productionRecord, consum
 		}
 		switch expectedScope[caseRef] {
 		case adoptionResourceProofRead:
-			if json.Unmarshal(traceData, &readTrace) != nil || !validAdoptionResourceTraceBase(readTrace.SchemaVersion, readTrace.RunID, readTrace.CaseRef, readTrace.SourceClass, readTrace.ConsumerImplementationSHA256, report.Run.ID, caseRef, class) ||
+			if json.Unmarshal(traceData, &readTrace) != nil || !validAdoptionResourceTraceBase(readTrace.SchemaVersion, readTrace.RunID, readTrace.CaseRef, readTrace.Platform, readTrace.SourceClass, readTrace.ConsumerImplementationSHA256, report.Run.ID, caseRef, platform, class) ||
 				!readTrace.ReadVerified || readTrace.ClientKeyCount < 1 {
 				return nil, errProductionQualification
 			}
@@ -267,24 +276,24 @@ func verifyAdoptionResourceEvidence(files fs.FS, record productionRecord, consum
 					return nil, errProductionQualification
 				}
 			case bootstrap.AdoptLegacyManaged:
-				if readTrace.ManagementGeneration != "" || readTrace.LegacyVersion != cpa.AcceptedLegacyManagedVersion ||
-					readTrace.LegacyArchiveSHA256 != cpa.AcceptedLegacyManagedArchiveSHA256 ||
-					readTrace.LegacyBinarySHA256 != cpa.AcceptedLegacyManagedBinarySHA256 {
+				if readTrace.ManagementGeneration != "" || readTrace.LegacyVersion != legacyVersion ||
+					readTrace.LegacyArchiveSHA256 != legacyArchive ||
+					readTrace.LegacyBinarySHA256 != legacyBinary {
 					return nil, errProductionQualification
 				}
 			}
 		case adoptionResourceProofReplay:
-			if json.Unmarshal(traceData, &replayTrace) != nil || !validAdoptionResourceTraceBase(replayTrace.SchemaVersion, replayTrace.RunID, replayTrace.CaseRef, replayTrace.SourceClass, replayTrace.ConsumerImplementationSHA256, report.Run.ID, caseRef, class) ||
-				!replayTrace.ReplayVerified || replayTrace.TargetArtifactID != string(record.ArtifactID) ||
-				replayTrace.TargetArchiveSHA256 != record.ArchiveSHA256 || replayTrace.TargetBinarySHA256 != record.BinarySHA256 ||
+			if json.Unmarshal(traceData, &replayTrace) != nil || !validAdoptionResourceTraceBase(replayTrace.SchemaVersion, replayTrace.RunID, replayTrace.CaseRef, replayTrace.Platform, replayTrace.SourceClass, replayTrace.ConsumerImplementationSHA256, report.Run.ID, caseRef, platform, class) ||
+				!replayTrace.ReplayVerified || replayTrace.TargetArtifactID != string(set.ArtifactID) ||
+				replayTrace.TargetArchiveSHA256 != set.ArchiveSHA256 || replayTrace.TargetBinarySHA256 != set.BinarySHA256 ||
 				!replayTrace.SourcePreserved || !replayTrace.GatewayPending {
 				return nil, errProductionQualification
 			}
 		case adoptionResourceProofVerify:
-			if json.Unmarshal(traceData, &verifyTrace) != nil || !validAdoptionResourceTraceBase(verifyTrace.SchemaVersion, verifyTrace.RunID, verifyTrace.CaseRef, verifyTrace.SourceClass, verifyTrace.ConsumerImplementationSHA256, report.Run.ID, caseRef, class) ||
+			if json.Unmarshal(traceData, &verifyTrace) != nil || !validAdoptionResourceTraceBase(verifyTrace.SchemaVersion, verifyTrace.RunID, verifyTrace.CaseRef, verifyTrace.Platform, verifyTrace.SourceClass, verifyTrace.ConsumerImplementationSHA256, report.Run.ID, caseRef, platform, class) ||
 				!verifyTrace.ReadbackVerified || !verifyTrace.EffectiveAuthVerified || !verifyTrace.DestinationVerified ||
-				verifyTrace.TargetArtifactID != string(record.ArtifactID) || verifyTrace.TargetArchiveSHA256 != record.ArchiveSHA256 ||
-				verifyTrace.TargetBinarySHA256 != record.BinarySHA256 || !verifyTrace.GatewayPending {
+				verifyTrace.TargetArtifactID != string(set.ArtifactID) || verifyTrace.TargetArchiveSHA256 != set.ArchiveSHA256 ||
+				verifyTrace.TargetBinarySHA256 != set.BinarySHA256 || !verifyTrace.GatewayPending {
 				return nil, errProductionQualification
 			}
 		default:
@@ -312,7 +321,8 @@ func verifyAdoptionResourceEvidence(files fs.FS, record productionRecord, consum
 	return authorized, nil
 }
 
-func validAdoptionResourceTraceBase(schemaVersion int, runID, caseRef, sourceClass, implementationSHA256, reportRunID, expectedCaseRef string, class bootstrap.AdoptSourceClass) bool {
+func validAdoptionResourceTraceBase(schemaVersion int, runID, caseRef, tracePlatform, sourceClass, implementationSHA256, reportRunID, expectedCaseRef, expectedPlatform string, class bootstrap.AdoptSourceClass) bool {
 	return schemaVersion == 1 && runID == reportRunID && caseRef == expectedCaseRef &&
+		tracePlatform == expectedPlatform &&
 		sourceClass == string(class) && implementationSHA256 == consumerImplementationSHA256()
 }

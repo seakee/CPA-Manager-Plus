@@ -14,29 +14,37 @@ import (
 )
 
 func TestProductionAdoptionResourceAcceptanceCannotComeFromSafeRead(t *testing.T) {
+	platform := currentTestPlatform(t)
 	for _, index := range []int{2, 3} {
 		record, files := resourceConsumerFixture(t, index)
 		consumers, err := loadProductionQualification(files)
 		if err != nil {
 			t.Fatal(err)
 		}
-		key := consumerKey{record.Consumers[index].Strategy, record.Consumers[index].SourceClass}
-		if len(consumers[key].AdoptionResources) != expectedAdoptionResourceCount(record.Consumers[index].SourceClass) || consumers[key].ArtifactID != record.ArtifactID {
+		set := record.Platforms[platform]
+		key := consumerKey{set.Consumers[index].Strategy, set.Consumers[index].SourceClass}
+		if len(consumers[key].AdoptionResources) != expectedAdoptionResourceCount(set.Consumers[index].SourceClass) || consumers[key].ArtifactID != set.ArtifactID {
 			t.Fatal("accepted scoped resources unavailable")
 		}
 		for _, change := range []func(*consumerRecord){func(c *consumerRecord) { c.AdoptionEvidence.Profile = "CPA8-EXTERNAL-SAFETY-r1" }, func(c *consumerRecord) { c.AdoptionEvidence.ReadCaseRef = "unaccepted-read" }, func(c *consumerRecord) { c.AdoptionEvidence.ReplayCaseRef = c.AdoptionEvidence.ReadCaseRef }, func(c *consumerRecord) { c.AdoptionEvidence.VerifyCaseRef = "" }} {
-			original := record.Consumers[index].AdoptionEvidence
+			original := record.Platforms[platform].Consumers[index].AdoptionEvidence
 			copy := *original
-			record.Consumers[index].AdoptionEvidence = &copy
-			change(&record.Consumers[index])
+			updatePlatformSet(&record, platform, func(s *platformQualificationSet) {
+				s.Consumers[index].AdoptionEvidence = &copy
+				change(&s.Consumers[index])
+			})
 			files["qualification/consumer.json"] = &fstest.MapFile{Data: encodeJSON(t, record)}
 			if _, err := loadProductionQualification(files); err == nil {
 				t.Fatal("unaccepted resource evidence granted replay")
 			}
-			record.Consumers[index].AdoptionEvidence = original
+			updatePlatformSet(&record, platform, func(s *platformQualificationSet) {
+				s.Consumers[index].AdoptionEvidence = original
+			})
 		}
 		// Source qualification alone grants no native resource or target ID.
-		record.Consumers[index].AdoptionEvidence = nil
+		updatePlatformSet(&record, platform, func(s *platformQualificationSet) {
+			s.Consumers[index].AdoptionEvidence = nil
+		})
 		files["qualification/consumer.json"] = &fstest.MapFile{Data: encodeJSON(t, record)}
 		consumers, err = loadProductionQualification(files)
 		if err != nil || len(consumers[key].AdoptionResources) != 0 || consumers[key].ArtifactID != "" {

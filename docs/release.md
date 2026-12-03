@@ -199,7 +199,7 @@ Minimal v2+ schema-2 template:
     "upgrade_guide_url": "https://cpamp-docs.seakee.dev/next/"
   },
   "compatibility": {
-    "minimum_cpa_version": "v8.0.55"
+    "minimum_cpa_version": "v8.1.12"
   }
 }
 -->
@@ -213,7 +213,7 @@ Field requirements:
 - `update.migration_required`: Must be an explicit boolean (`true` or `false`).
 - `update.minimum_direct_upgrade_version`: Valid SemVer tag string, or `null` if there is no lower bound for direct upgrades.
 - `update.upgrade_guide_url`: Valid HTTPS URL pointing to the upgrade guide within `https://github.com/seakee/CPA-Manager-Plus/` (1.x schema-1) or within `https://github.com/cpamp-hq/cpamp/` or `https://cpamp-docs.seakee.dev/` (v2 schema-2).
-- `compatibility.minimum_cpa_version`: Valid SemVer tag string, or `null` if there is no minimum CPA version requirement (v2 Beta requires `"v8.0.55"`).
+- `compatibility.minimum_cpa_version`: Valid SemVer tag string, or `null` if there is no minimum CPA version requirement (new dual-arch v2 Beta releases require `"v8.1.12"`; historical `v2.0.0-beta.1` and `v2.0.0-beta.2` releases recorded `"v8.0.55"`).
 
 For 1.x schema-1, `release-info.json` emits `content.summary.{zh,en}` and `content.notes.{zh,en}` under the retained `https://github.com/seakee/CPA-Manager-Plus/` prefix. For v2 schema-2, `release-info.json` emits `content.summary.{zh,en,ja}` and `content.notes.{zh,en,ja}` under `https://github.com/cpamp-hq/cpamp/`, and publishes distribution metadata only for `seakee/cpamp` and `ghcr.io/cpamp-hq/cpamp`.
 
@@ -401,7 +401,7 @@ with `update_dockerhub_overview` running as a non-blocking leaf job after
 `build_and_push_docker` so Docker Hub overview API permissions cannot strand a
 published release.
 
-`PACKAGE_MODE=v2` builds only `linux/amd64` with deterministic `BUILD_DATE`
+`PACKAGE_MODE=v2` builds both `linux/amd64` and `linux/arm64` (`V2_NATIVE_ARCHES="amd64 arm64"`) with deterministic `BUILD_DATE`
 bound to the commit timestamp and stages `share/cpamp/release/public-api-transport-contract.json`
 in the Native archive so `package-cpamp-slot.mjs` builds the signed control-plane
 slot directly from the extracted Native package. Live publication requires
@@ -418,22 +418,24 @@ version. Live v2 Beta publication requires both GHCR and Docker Hub credentials:
 1. `build_and_push_docker` publishes only the six immutable exact-version tags
    (`ghcr.io/cpamp-hq/cpamp`, `docker.io/seakee/cpamp`, and transitional
    `docker.io/seakee/cpa-manager-plus` × `{VERSION_TAG, VERSION_TAG-full}`) via
-   `bin/release/publish-v2-oci-tags.sh` (`skopeo --override-os linux --override-arch amd64 copy --preserve-digests`),
+   `bin/release/publish-v2-oci-tags.sh` (`skopeo copy --all --preserve-digests`),
    after preflighting that no existing exact-version tag holds a conflicting
    digest and snapshotting `docker.io/seakee/cpa-manager-plus:latest` before and
    after writes. On a rerun where the GitHub Release is already published,
    `build_and_push_docker` skips rebuilding/pushing and reuses the verified
    published `embedded-release-pairing.json` and `docker-compose.v2-embedded.yml`.
 2. `package_release_assets` flattens the v2 bundle into `dist/release/` and
-   emits flat-basename `checksums.txt` for all seven published assets:
+   emits flat-basename `checksums.txt` for all nine published assets:
    - `cpamp-native-v2_<tag>_linux_amd64.tar.gz`;
+   - `cpamp-native-v2_<tag>_linux_arm64.tar.gz`;
    - `cpamp-slot_<tag>_linux_amd64.tar.gz`;
+   - `cpamp-slot_<tag>_linux_arm64.tar.gz`;
    - `management.html`;
    - `docker-compose.v2-embedded.yml`;
    - `embedded-release-pairing.json`;
    - schema-version-2 `release-info.json` (emitting `content.summary.{zh,en,ja}`
      and `content.notes.{zh,en,ja}`);
-   - `checksums.txt` (the other six assets by basename, no self-checksum).
+   - `checksums.txt` (the other eight assets by basename, no self-checksum).
 3. `publish_github_release` publishes the verified draft as a non-Latest
    GitHub Prerelease (`prerelease: true`, `make_latest: "false"`).
 4. `publish_update_index` calls `update-index-publish.yml` with

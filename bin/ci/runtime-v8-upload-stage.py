@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Real Supervisor HTTP helper for CPA v8.0.55 Runtime lifecycle E2E scripts.
+"""Real Supervisor HTTP helper for CPA v8.1.12 Runtime lifecycle E2E scripts.
 
 Provides loopback HTTP subcommands inside a running container without installing
 extra tools in the production Alpine image, forging stage files, or exposing
@@ -7,7 +7,7 @@ Runtime/CPA credentials on host or container process command lines:
 
   upload-pinned <container_id> <bundled_hold_path> <runtime_root>
     Reads the Runtime transport token directly inside <container_id>, packages
-    the container's own unmodified pinned CPA v8.0.55 executable and LICENSE
+    the container's own unmodified pinned CPA v8.1.12 executable and LICENSE
     into an in-memory .tar.gz, verifies GET /v1/runtime/artifact reports
     acquisition required, streams PUT /v1/runtime/artifact/upload, and verifies
     both active selection and finalized stage metadata (including exact
@@ -41,7 +41,7 @@ import tarfile
 import tempfile
 import threading
 
-EXPECTED_CPA_VERSION = "8.0.55"
+EXPECTED_CPA_VERSION = "8.1.12"
 ARTIFACT_ID_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
 MANIFEST_PATH = "/usr/local/share/cpamp/runtime/cpa-artifact.json"
 LICENSE_PATH = "/usr/local/share/licenses/cli-proxy-api/LICENSE"

@@ -1,0 +1,3164 @@
+{
+  "schemaVersion": 1,
+  "contractId": "cpamp-cpa-v8-qualification",
+  "manifestRevision": "r2",
+  "manifestSha256": "c538d7dfd80f0381ecebabfbb376da84a2a83c536f0c93940ff3b80f30558180",
+  "run": {
+    "id": "AQ02-33d62f88ee469e08845938c078642a0a4a3357cacbda271c",
+    "kind": "upstream-run",
+    "runnerCommit": "aa7de6f63970512bf6bece56f2744f16f6e98965",
+    "state": "completed",
+    "selectedCaseRefs": [
+      "AQ02-M01-bearer",
+      "AQ02-M02-header",
+      "AQ02-M02-bearer-precedence",
+      "AQ02-M03-missing",
+      "AQ02-M03-wrong",
+      "AQ02-M04-ban",
+      "AQ02-M05-client-as-management",
+      "AQ02-M05-upstream-as-management",
+      "AQ02-M05-management-as-client",
+      "AQ02-M05-upstream-as-client",
+      "AQ02-M06-no-secret",
+      "AQ02-M06-env-secret",
+      "AQ02-M07-client",
+      "AQ02-M08-missing",
+      "AQ02-M08-wrong",
+      "AQ02-M08-provider-error",
+      "AQ02-M09-empty",
+      "AQ02-M09-absent",
+      "AQ02-M09-null",
+      "AQ02-M10-rotate",
+      "AQ02-M10-remove",
+      "AQ02-M11-root",
+      "AQ02-M11-subtree",
+      "AQ02-M11-yaml",
+      "AQ02-M12-read-only",
+      "AQ02-M13-root-put",
+      "AQ02-M14-subtree-put",
+      "AQ02-M14-map-patch",
+      "AQ02-M14-list-patch",
+      "AQ02-M15-delete",
+      "AQ02-M15-absent",
+      "AQ02-M15-null",
+      "AQ02-M15-empty",
+      "AQ02-M15-false",
+      "AQ02-M15-zero",
+      "AQ02-M15-invalid-type",
+      "AQ02-M16-readonly",
+      "AQ02-M16-invalid-path",
+      "AQ02-M16-invalid-body",
+      "AQ02-M17-yaml-put",
+      "AQ02-M17-response-loss",
+      "AQ02-M18-populated",
+      "AQ02-M18-empty",
+      "AQ02-M19-put",
+      "AQ02-M19-patch",
+      "AQ02-M19-delete",
+      "AQ02-M20-invalid",
+      "AQ02-M20-duplicate",
+      "AQ02-M20-write-failure",
+      "AQ02-M20-response-loss",
+      "AQ02-M21-empty",
+      "AQ02-M21-populated",
+      "AQ02-M22-raw",
+      "AQ02-M22-multipart",
+      "AQ02-M22-invalid",
+      "AQ02-M22-duplicate",
+      "AQ02-M22-partial",
+      "AQ02-M23-delete",
+      "AQ02-M23-missing",
+      "AQ02-M23-unsafe",
+      "AQ02-M24-status",
+      "AQ02-M24-fields",
+      "AQ02-M24-invalid",
+      "AQ02-M24-readonly",
+      "AQ02-M24-conflict",
+      "AQ02-M25-missing",
+      "AQ02-M25-invalid",
+      "AQ02-M25-refresh-error",
+      "AQ02-M26-start",
+      "AQ02-M26-missing-provider",
+      "AQ02-M26-unknown-provider",
+      "AQ02-M27-pending",
+      "AQ02-M27-unknown",
+      "AQ02-M27-auth",
+      "AQ02-M28-get-missing",
+      "AQ02-M28-post-missing",
+      "AQ02-M28-invalid",
+      "AQ02-M28-unknown",
+      "AQ02-M28-mismatch",
+      "AQ02-M29-error-callback",
+      "AQ02-M30-cancel",
+      "AQ02-M30-auth",
+      "AQ02-M30-replay",
+      "AQ02-M30-missing",
+      "AQ02-M31-repeated",
+      "AQ02-M31-race",
+      "AQ02-M34-registered",
+      "AQ02-M34-missing",
+      "AQ02-M34-unknown",
+      "AQ02-M35-codex",
+      "AQ02-M35-unknown",
+      "AQ02-M36-model-reload"
+    ],
+    "startedAt": "2026-12-03T01:12:16.833Z",
+    "endedAt": "2026-12-03T01:13:40.274Z",
+    "setupState": "ready",
+    "cleanupState": "completed",
+    "fixtureInputRefs": [
+      {
+        "fixtureRef": "CPA8-MANAGEMENT-r2",
+        "revision": "r2",
+        "configProfileId": "management-per-case-r2",
+        "modeProfileId": "linux-amd64-network-none-r2"
+      }
+    ]
+  },
+  "artifactObservation": {
+    "candidateRef": "CPA8-8.1.12-linux-amd64-plugin",
+    "provenance": "locally-verified",
+    "observedArchiveSha256": "0632a5ddb077b2ed2e8be4545a555407d2117da2e976dd80ec200116817e42ec",
+    "observedBinarySha256": "7ab39886b124b7841534de2473cb56d2e06f3a645d9833b4e6587beb62f89c74"
+  },
+  "results": [
+    {
+      "caseRef": "AQ02-M01-bearer",
+      "executionState": "completed",
+      "assertionOutcome": "pass",
+      "capability": "supported",
+      "reasonCode": "NONE",
+      "assertions": [
+        {
+          "expectationRef": "AQ02-M01-bearer-HTTP",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ02-M01-bearer-STATE",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ02-M01-bearer-CONTROL",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        }
+      ],
+      "evidenceRefs": [
+        "AQ02-M01-bearer-TRACE"
+      ]
+    },
+    {
+      "caseRef": "AQ02-M02-header",
+      "executionState": "completed",
+      "assertionOutcome": "pass",
+      "capability": "supported",
+      "reasonCode": "NONE",
+      "assertions": [
+        {
+          "expectationRef": "AQ02-M02-header-HTTP",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ02-M02-header-STATE",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ02-M02-header-CONTROL",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        }
+      ],
+      "evidenceRefs": [
+        "AQ02-M02-header-TRACE"
+      ]
+    },
+    {
+      "caseRef": "AQ02-M02-bearer-precedence",
+      "executionState": "completed",
+      "assertionOutcome": "pass",
+      "capability": "supported",
+      "reasonCode": "NONE",
+      "assertions": [
+        {
+          "expectationRef": "AQ02-M02-bearer-precedence-HTTP",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ02-M02-bearer-precedence-STATE",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ02-M02-bearer-precedence-CONTROL",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        }
+      ],
+      "evidenceRefs": [
+        "AQ02-M02-bearer-precedence-TRACE"
+      ]
+    },
+    {
+      "caseRef": "AQ02-M03-missing",
+      "executionState": "completed",
+      "assertionOutcome": "pass",
+      "capability": "limited",
+      "reasonCode": "COVERAGE_UNKNOWN",
+      "assertions": [
+        {
+          "expectationRef": "AQ02-M03-missing-HTTP",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ02-M03-missing-STATE",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ02-M03-missing-CONTROL",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        }
+      ],
+      "evidenceRefs": [
+        "AQ02-M03-missing-TRACE"
+      ]
+    },
+    {
+      "caseRef": "AQ02-M03-wrong",
+      "executionState": "completed",
+      "assertionOutcome": "pass",
+      "capability": "limited",
+      "reasonCode": "COVERAGE_UNKNOWN",
+      "assertions": [
+        {
+          "expectationRef": "AQ02-M03-wrong-HTTP",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ02-M03-wrong-STATE",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ02-M03-wrong-CONTROL",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        }
+      ],
+      "evidenceRefs": [
+        "AQ02-M03-wrong-TRACE"
+      ]
+    },
+    {
+      "caseRef": "AQ02-M04-ban",
+      "executionState": "completed",
+      "assertionOutcome": "pass",
+      "capability": "limited",
+      "reasonCode": "COVERAGE_UNKNOWN",
+      "assertions": [
+        {
+          "expectationRef": "AQ02-M04-ban-HTTP",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ02-M04-ban-STATE",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ02-M04-ban-CONTROL",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        }
+      ],
+      "evidenceRefs": [
+        "AQ02-M04-ban-TRACE"
+      ]
+    },
+    {
+      "caseRef": "AQ02-M05-client-as-management",
+      "executionState": "completed",
+      "assertionOutcome": "pass",
+      "capability": "limited",
+      "reasonCode": "COVERAGE_UNKNOWN",
+      "assertions": [
+        {
+          "expectationRef": "AQ02-M05-client-as-management-HTTP",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ02-M05-client-as-management-STATE",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ02-M05-client-as-management-CONTROL",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        }
+      ],
+      "evidenceRefs": [
+        "AQ02-M05-client-as-management-TRACE"
+      ]
+    },
+    {
+      "caseRef": "AQ02-M05-upstream-as-management",
+      "executionState": "completed",
+      "assertionOutcome": "pass",
+      "capability": "limited",
+      "reasonCode": "COVERAGE_UNKNOWN",
+      "assertions": [
+        {
+          "expectationRef": "AQ02-M05-upstream-as-management-HTTP",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ02-M05-upstream-as-management-STATE",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ02-M05-upstream-as-management-CONTROL",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        }
+      ],
+      "evidenceRefs": [
+        "AQ02-M05-upstream-as-management-TRACE"
+      ]
+    },
+    {
+      "caseRef": "AQ02-M05-management-as-client",
+      "executionState": "completed",
+      "assertionOutcome": "pass",
+      "capability": "limited",
+      "reasonCode": "COVERAGE_UNKNOWN",
+      "assertions": [
+        {
+          "expectationRef": "AQ02-M05-management-as-client-HTTP",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ02-M05-management-as-client-STATE",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ02-M05-management-as-client-CONTROL",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        }
+      ],
+      "evidenceRefs": [
+        "AQ02-M05-management-as-client-TRACE"
+      ]
+    },
+    {
+      "caseRef": "AQ02-M05-upstream-as-client",
+      "executionState": "completed",
+      "assertionOutcome": "pass",
+      "capability": "limited",
+      "reasonCode": "COVERAGE_UNKNOWN",
+      "assertions": [
+        {
+          "expectationRef": "AQ02-M05-upstream-as-client-HTTP",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ02-M05-upstream-as-client-STATE",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ02-M05-upstream-as-client-CONTROL",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        }
+      ],
+      "evidenceRefs": [
+        "AQ02-M05-upstream-as-client-TRACE"
+      ]
+    },
+    {
+      "caseRef": "AQ02-M06-no-secret",
+      "executionState": "completed",
+      "assertionOutcome": "pass",
+      "capability": "limited",
+      "reasonCode": "COVERAGE_UNKNOWN",
+      "assertions": [
+        {
+          "expectationRef": "AQ02-M06-no-secret-HTTP",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ02-M06-no-secret-STATE",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ02-M06-no-secret-CONTROL",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        }
+      ],
+      "evidenceRefs": [
+        "AQ02-M06-no-secret-TRACE"
+      ]
+    },
+    {
+      "caseRef": "AQ02-M06-env-secret",
+      "executionState": "completed",
+      "assertionOutcome": "pass",
+      "capability": "limited",
+      "reasonCode": "COVERAGE_UNKNOWN",
+      "assertions": [
+        {
+          "expectationRef": "AQ02-M06-env-secret-HTTP",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ02-M06-env-secret-STATE",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ02-M06-env-secret-CONTROL",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        }
+      ],
+      "evidenceRefs": [
+        "AQ02-M06-env-secret-TRACE"
+      ]
+    },
+    {
+      "caseRef": "AQ02-M07-client",
+      "executionState": "completed",
+      "assertionOutcome": "pass",
+      "capability": "supported",
+      "reasonCode": "NONE",
+      "assertions": [
+        {
+          "expectationRef": "AQ02-M07-client-HTTP",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ02-M07-client-STATE",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ02-M07-client-CONTROL",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        }
+      ],
+      "evidenceRefs": [
+        "AQ02-M07-client-TRACE"
+      ]
+    },
+    {
+      "caseRef": "AQ02-M08-missing",
+      "executionState": "completed",
+      "assertionOutcome": "pass",
+      "capability": "limited",
+      "reasonCode": "COVERAGE_UNKNOWN",
+      "assertions": [
+        {
+          "expectationRef": "AQ02-M08-missing-HTTP",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ02-M08-missing-STATE",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ02-M08-missing-CONTROL",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        }
+      ],
+      "evidenceRefs": [
+        "AQ02-M08-missing-TRACE"
+      ]
+    },
+    {
+      "caseRef": "AQ02-M08-wrong",
+      "executionState": "completed",
+      "assertionOutcome": "pass",
+      "capability": "limited",
+      "reasonCode": "COVERAGE_UNKNOWN",
+      "assertions": [
+        {
+          "expectationRef": "AQ02-M08-wrong-HTTP",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ02-M08-wrong-STATE",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ02-M08-wrong-CONTROL",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        }
+      ],
+      "evidenceRefs": [
+        "AQ02-M08-wrong-TRACE"
+      ]
+    },
+    {
+      "caseRef": "AQ02-M08-provider-error",
+      "executionState": "completed",
+      "assertionOutcome": "pass",
+      "capability": "limited",
+      "reasonCode": "COVERAGE_UNKNOWN",
+      "assertions": [
+        {
+          "expectationRef": "AQ02-M08-provider-error-HTTP",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ02-M08-provider-error-STATE",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ02-M08-provider-error-CONTROL",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        }
+      ],
+      "evidenceRefs": [
+        "AQ02-M08-provider-error-TRACE"
+      ]
+    },
+    {
+      "caseRef": "AQ02-M09-empty",
+      "executionState": "completed",
+      "assertionOutcome": "pass",
+      "capability": "limited",
+      "reasonCode": "COVERAGE_UNKNOWN",
+      "assertions": [
+        {
+          "expectationRef": "AQ02-M09-empty-HTTP",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ02-M09-empty-STATE",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ02-M09-empty-CONTROL",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        }
+      ],
+      "evidenceRefs": [
+        "AQ02-M09-empty-TRACE"
+      ]
+    },
+    {
+      "caseRef": "AQ02-M09-absent",
+      "executionState": "completed",
+      "assertionOutcome": "pass",
+      "capability": "limited",
+      "reasonCode": "COVERAGE_UNKNOWN",
+      "assertions": [
+        {
+          "expectationRef": "AQ02-M09-absent-HTTP",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ02-M09-absent-STATE",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ02-M09-absent-CONTROL",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        }
+      ],
+      "evidenceRefs": [
+        "AQ02-M09-absent-TRACE"
+      ]
+    },
+    {
+      "caseRef": "AQ02-M09-null",
+      "executionState": "completed",
+      "assertionOutcome": "pass",
+      "capability": "limited",
+      "reasonCode": "COVERAGE_UNKNOWN",
+      "assertions": [
+        {
+          "expectationRef": "AQ02-M09-null-HTTP",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ02-M09-null-STATE",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ02-M09-null-CONTROL",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        }
+      ],
+      "evidenceRefs": [
+        "AQ02-M09-null-TRACE"
+      ]
+    },
+    {
+      "caseRef": "AQ02-M10-rotate",
+      "executionState": "completed",
+      "assertionOutcome": "pass",
+      "capability": "supported",
+      "reasonCode": "NONE",
+      "assertions": [
+        {
+          "expectationRef": "AQ02-M10-rotate-HTTP",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ02-M10-rotate-STATE",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ02-M10-rotate-CONTROL",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        }
+      ],
+      "evidenceRefs": [
+        "AQ02-M10-rotate-TRACE"
+      ]
+    },
+    {
+      "caseRef": "AQ02-M10-remove",
+      "executionState": "completed",
+      "assertionOutcome": "pass",
+      "capability": "supported",
+      "reasonCode": "NONE",
+      "assertions": [
+        {
+          "expectationRef": "AQ02-M10-remove-HTTP",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ02-M10-remove-STATE",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ02-M10-remove-CONTROL",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        }
+      ],
+      "evidenceRefs": [
+        "AQ02-M10-remove-TRACE"
+      ]
+    },
+    {
+      "caseRef": "AQ02-M11-root",
+      "executionState": "completed",
+      "assertionOutcome": "pass",
+      "capability": "supported",
+      "reasonCode": "NONE",
+      "assertions": [
+        {
+          "expectationRef": "AQ02-M11-root-HTTP",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ02-M11-root-STATE",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ02-M11-root-CONTROL",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        }
+      ],
+      "evidenceRefs": [
+        "AQ02-M11-root-TRACE"
+      ]
+    },
+    {
+      "caseRef": "AQ02-M11-subtree",
+      "executionState": "completed",
+      "assertionOutcome": "pass",
+      "capability": "supported",
+      "reasonCode": "NONE",
+      "assertions": [
+        {
+          "expectationRef": "AQ02-M11-subtree-HTTP",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ02-M11-subtree-STATE",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ02-M11-subtree-CONTROL",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        }
+      ],
+      "evidenceRefs": [
+        "AQ02-M11-subtree-TRACE"
+      ]
+    },
+    {
+      "caseRef": "AQ02-M11-yaml",
+      "executionState": "completed",
+      "assertionOutcome": "pass",
+      "capability": "supported",
+      "reasonCode": "NONE",
+      "assertions": [
+        {
+          "expectationRef": "AQ02-M11-yaml-HTTP",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ02-M11-yaml-STATE",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ02-M11-yaml-CONTROL",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        }
+      ],
+      "evidenceRefs": [
+        "AQ02-M11-yaml-TRACE"
+      ]
+    },
+    {
+      "caseRef": "AQ02-M12-read-only",
+      "executionState": "completed",
+      "assertionOutcome": "pass",
+      "capability": "supported",
+      "reasonCode": "NONE",
+      "assertions": [
+        {
+          "expectationRef": "AQ02-M12-read-only-HTTP",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ02-M12-read-only-STATE",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ02-M12-read-only-CONTROL",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        }
+      ],
+      "evidenceRefs": [
+        "AQ02-M12-read-only-TRACE"
+      ]
+    },
+    {
+      "caseRef": "AQ02-M13-root-put",
+      "executionState": "completed",
+      "assertionOutcome": "fail",
+      "capability": "unknown",
+      "reasonCode": "ASSERTION_FAILED",
+      "assertions": [
+        {
+          "expectationRef": "AQ02-M13-root-put-HTTP",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ02-M13-root-put-STATE",
+          "outcome": "fail",
+          "observationCode": "EXPECTED_MISMATCH"
+        },
+        {
+          "expectationRef": "AQ02-M13-root-put-CONTROL",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        }
+      ],
+      "evidenceRefs": [
+        "AQ02-M13-root-put-TRACE"
+      ]
+    },
+    {
+      "caseRef": "AQ02-M14-subtree-put",
+      "executionState": "completed",
+      "assertionOutcome": "fail",
+      "capability": "unknown",
+      "reasonCode": "ASSERTION_FAILED",
+      "assertions": [
+        {
+          "expectationRef": "AQ02-M14-subtree-put-HTTP",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ02-M14-subtree-put-STATE",
+          "outcome": "fail",
+          "observationCode": "EXPECTED_MISMATCH"
+        },
+        {
+          "expectationRef": "AQ02-M14-subtree-put-CONTROL",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        }
+      ],
+      "evidenceRefs": [
+        "AQ02-M14-subtree-put-TRACE"
+      ]
+    },
+    {
+      "caseRef": "AQ02-M14-map-patch",
+      "executionState": "completed",
+      "assertionOutcome": "fail",
+      "capability": "unknown",
+      "reasonCode": "ASSERTION_FAILED",
+      "assertions": [
+        {
+          "expectationRef": "AQ02-M14-map-patch-HTTP",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ02-M14-map-patch-STATE",
+          "outcome": "fail",
+          "observationCode": "EXPECTED_MISMATCH"
+        },
+        {
+          "expectationRef": "AQ02-M14-map-patch-CONTROL",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        }
+      ],
+      "evidenceRefs": [
+        "AQ02-M14-map-patch-TRACE"
+      ]
+    },
+    {
+      "caseRef": "AQ02-M14-list-patch",
+      "executionState": "completed",
+      "assertionOutcome": "fail",
+      "capability": "unknown",
+      "reasonCode": "ASSERTION_FAILED",
+      "assertions": [
+        {
+          "expectationRef": "AQ02-M14-list-patch-HTTP",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ02-M14-list-patch-STATE",
+          "outcome": "fail",
+          "observationCode": "EXPECTED_MISMATCH"
+        },
+        {
+          "expectationRef": "AQ02-M14-list-patch-CONTROL",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        }
+      ],
+      "evidenceRefs": [
+        "AQ02-M14-list-patch-TRACE"
+      ]
+    },
+    {
+      "caseRef": "AQ02-M15-delete",
+      "executionState": "completed",
+      "assertionOutcome": "pass",
+      "capability": "limited",
+      "reasonCode": "COVERAGE_UNKNOWN",
+      "assertions": [
+        {
+          "expectationRef": "AQ02-M15-delete-HTTP",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ02-M15-delete-STATE",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ02-M15-delete-CONTROL",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        }
+      ],
+      "evidenceRefs": [
+        "AQ02-M15-delete-TRACE"
+      ]
+    },
+    {
+      "caseRef": "AQ02-M15-absent",
+      "executionState": "completed",
+      "assertionOutcome": "pass",
+      "capability": "limited",
+      "reasonCode": "COVERAGE_UNKNOWN",
+      "assertions": [
+        {
+          "expectationRef": "AQ02-M15-absent-HTTP",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ02-M15-absent-STATE",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ02-M15-absent-CONTROL",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        }
+      ],
+      "evidenceRefs": [
+        "AQ02-M15-absent-TRACE"
+      ]
+    },
+    {
+      "caseRef": "AQ02-M15-null",
+      "executionState": "completed",
+      "assertionOutcome": "pass",
+      "capability": "limited",
+      "reasonCode": "COVERAGE_UNKNOWN",
+      "assertions": [
+        {
+          "expectationRef": "AQ02-M15-null-HTTP",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ02-M15-null-STATE",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ02-M15-null-CONTROL",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        }
+      ],
+      "evidenceRefs": [
+        "AQ02-M15-null-TRACE"
+      ]
+    },
+    {
+      "caseRef": "AQ02-M15-empty",
+      "executionState": "completed",
+      "assertionOutcome": "pass",
+      "capability": "limited",
+      "reasonCode": "COVERAGE_UNKNOWN",
+      "assertions": [
+        {
+          "expectationRef": "AQ02-M15-empty-HTTP",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ02-M15-empty-STATE",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ02-M15-empty-CONTROL",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        }
+      ],
+      "evidenceRefs": [
+        "AQ02-M15-empty-TRACE"
+      ]
+    },
+    {
+      "caseRef": "AQ02-M15-false",
+      "executionState": "completed",
+      "assertionOutcome": "pass",
+      "capability": "limited",
+      "reasonCode": "COVERAGE_UNKNOWN",
+      "assertions": [
+        {
+          "expectationRef": "AQ02-M15-false-HTTP",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ02-M15-false-STATE",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ02-M15-false-CONTROL",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        }
+      ],
+      "evidenceRefs": [
+        "AQ02-M15-false-TRACE"
+      ]
+    },
+    {
+      "caseRef": "AQ02-M15-zero",
+      "executionState": "completed",
+      "assertionOutcome": "pass",
+      "capability": "limited",
+      "reasonCode": "COVERAGE_UNKNOWN",
+      "assertions": [
+        {
+          "expectationRef": "AQ02-M15-zero-HTTP",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ02-M15-zero-STATE",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ02-M15-zero-CONTROL",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        }
+      ],
+      "evidenceRefs": [
+        "AQ02-M15-zero-TRACE"
+      ]
+    },
+    {
+      "caseRef": "AQ02-M15-invalid-type",
+      "executionState": "completed",
+      "assertionOutcome": "pass",
+      "capability": "limited",
+      "reasonCode": "COVERAGE_UNKNOWN",
+      "assertions": [
+        {
+          "expectationRef": "AQ02-M15-invalid-type-HTTP",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ02-M15-invalid-type-STATE",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ02-M15-invalid-type-CONTROL",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        }
+      ],
+      "evidenceRefs": [
+        "AQ02-M15-invalid-type-TRACE"
+      ]
+    },
+    {
+      "caseRef": "AQ02-M16-readonly",
+      "executionState": "completed",
+      "assertionOutcome": "pass",
+      "capability": "limited",
+      "reasonCode": "COVERAGE_UNKNOWN",
+      "assertions": [
+        {
+          "expectationRef": "AQ02-M16-readonly-HTTP",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ02-M16-readonly-STATE",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ02-M16-readonly-CONTROL",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        }
+      ],
+      "evidenceRefs": [
+        "AQ02-M16-readonly-TRACE"
+      ]
+    },
+    {
+      "caseRef": "AQ02-M16-invalid-path",
+      "executionState": "completed",
+      "assertionOutcome": "pass",
+      "capability": "limited",
+      "reasonCode": "COVERAGE_UNKNOWN",
+      "assertions": [
+        {
+          "expectationRef": "AQ02-M16-invalid-path-HTTP",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ02-M16-invalid-path-STATE",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ02-M16-invalid-path-CONTROL",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        }
+      ],
+      "evidenceRefs": [
+        "AQ02-M16-invalid-path-TRACE"
+      ]
+    },
+    {
+      "caseRef": "AQ02-M16-invalid-body",
+      "executionState": "completed",
+      "assertionOutcome": "pass",
+      "capability": "limited",
+      "reasonCode": "COVERAGE_UNKNOWN",
+      "assertions": [
+        {
+          "expectationRef": "AQ02-M16-invalid-body-HTTP",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ02-M16-invalid-body-STATE",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ02-M16-invalid-body-CONTROL",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        }
+      ],
+      "evidenceRefs": [
+        "AQ02-M16-invalid-body-TRACE"
+      ]
+    },
+    {
+      "caseRef": "AQ02-M17-yaml-put",
+      "executionState": "completed",
+      "assertionOutcome": "pass",
+      "capability": "supported",
+      "reasonCode": "NONE",
+      "assertions": [
+        {
+          "expectationRef": "AQ02-M17-yaml-put-HTTP",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ02-M17-yaml-put-STATE",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ02-M17-yaml-put-CONTROL",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        }
+      ],
+      "evidenceRefs": [
+        "AQ02-M17-yaml-put-TRACE"
+      ]
+    },
+    {
+      "caseRef": "AQ02-M17-response-loss",
+      "executionState": "completed",
+      "assertionOutcome": "pass",
+      "capability": "limited",
+      "reasonCode": "COVERAGE_UNKNOWN",
+      "assertions": [
+        {
+          "expectationRef": "AQ02-M17-response-loss-HTTP",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ02-M17-response-loss-STATE",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ02-M17-response-loss-CONTROL",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        }
+      ],
+      "evidenceRefs": [
+        "AQ02-M17-response-loss-TRACE"
+      ]
+    },
+    {
+      "caseRef": "AQ02-M18-populated",
+      "executionState": "completed",
+      "assertionOutcome": "pass",
+      "capability": "supported",
+      "reasonCode": "NONE",
+      "assertions": [
+        {
+          "expectationRef": "AQ02-M18-populated-HTTP",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ02-M18-populated-STATE",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ02-M18-populated-CONTROL",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        }
+      ],
+      "evidenceRefs": [
+        "AQ02-M18-populated-TRACE"
+      ]
+    },
+    {
+      "caseRef": "AQ02-M18-empty",
+      "executionState": "completed",
+      "assertionOutcome": "pass",
+      "capability": "limited",
+      "reasonCode": "COVERAGE_UNKNOWN",
+      "assertions": [
+        {
+          "expectationRef": "AQ02-M18-empty-HTTP",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ02-M18-empty-STATE",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ02-M18-empty-CONTROL",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        }
+      ],
+      "evidenceRefs": [
+        "AQ02-M18-empty-TRACE"
+      ]
+    },
+    {
+      "caseRef": "AQ02-M19-put",
+      "executionState": "completed",
+      "assertionOutcome": "pass",
+      "capability": "supported",
+      "reasonCode": "NONE",
+      "assertions": [
+        {
+          "expectationRef": "AQ02-M19-put-HTTP",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ02-M19-put-STATE",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ02-M19-put-CONTROL",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        }
+      ],
+      "evidenceRefs": [
+        "AQ02-M19-put-TRACE"
+      ]
+    },
+    {
+      "caseRef": "AQ02-M19-patch",
+      "executionState": "completed",
+      "assertionOutcome": "pass",
+      "capability": "supported",
+      "reasonCode": "NONE",
+      "assertions": [
+        {
+          "expectationRef": "AQ02-M19-patch-HTTP",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ02-M19-patch-STATE",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ02-M19-patch-CONTROL",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        }
+      ],
+      "evidenceRefs": [
+        "AQ02-M19-patch-TRACE"
+      ]
+    },
+    {
+      "caseRef": "AQ02-M19-delete",
+      "executionState": "completed",
+      "assertionOutcome": "pass",
+      "capability": "limited",
+      "reasonCode": "COVERAGE_UNKNOWN",
+      "assertions": [
+        {
+          "expectationRef": "AQ02-M19-delete-HTTP",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ02-M19-delete-STATE",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ02-M19-delete-CONTROL",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        }
+      ],
+      "evidenceRefs": [
+        "AQ02-M19-delete-TRACE"
+      ]
+    },
+    {
+      "caseRef": "AQ02-M20-invalid",
+      "executionState": "completed",
+      "assertionOutcome": "pass",
+      "capability": "limited",
+      "reasonCode": "COVERAGE_UNKNOWN",
+      "assertions": [
+        {
+          "expectationRef": "AQ02-M20-invalid-HTTP",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ02-M20-invalid-STATE",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ02-M20-invalid-CONTROL",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        }
+      ],
+      "evidenceRefs": [
+        "AQ02-M20-invalid-TRACE"
+      ]
+    },
+    {
+      "caseRef": "AQ02-M20-duplicate",
+      "executionState": "completed",
+      "assertionOutcome": "pass",
+      "capability": "limited",
+      "reasonCode": "COVERAGE_UNKNOWN",
+      "assertions": [
+        {
+          "expectationRef": "AQ02-M20-duplicate-HTTP",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ02-M20-duplicate-STATE",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ02-M20-duplicate-CONTROL",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        }
+      ],
+      "evidenceRefs": [
+        "AQ02-M20-duplicate-TRACE"
+      ]
+    },
+    {
+      "caseRef": "AQ02-M20-write-failure",
+      "executionState": "completed",
+      "assertionOutcome": "pass",
+      "capability": "limited",
+      "reasonCode": "COVERAGE_UNKNOWN",
+      "assertions": [
+        {
+          "expectationRef": "AQ02-M20-write-failure-HTTP",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ02-M20-write-failure-STATE",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ02-M20-write-failure-CONTROL",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        }
+      ],
+      "evidenceRefs": [
+        "AQ02-M20-write-failure-TRACE"
+      ]
+    },
+    {
+      "caseRef": "AQ02-M20-response-loss",
+      "executionState": "completed",
+      "assertionOutcome": "pass",
+      "capability": "limited",
+      "reasonCode": "COVERAGE_UNKNOWN",
+      "assertions": [
+        {
+          "expectationRef": "AQ02-M20-response-loss-HTTP",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ02-M20-response-loss-STATE",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ02-M20-response-loss-CONTROL",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        }
+      ],
+      "evidenceRefs": [
+        "AQ02-M20-response-loss-TRACE"
+      ]
+    },
+    {
+      "caseRef": "AQ02-M21-empty",
+      "executionState": "completed",
+      "assertionOutcome": "pass",
+      "capability": "limited",
+      "reasonCode": "COVERAGE_UNKNOWN",
+      "assertions": [
+        {
+          "expectationRef": "AQ02-M21-empty-HTTP",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ02-M21-empty-STATE",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ02-M21-empty-CONTROL",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        }
+      ],
+      "evidenceRefs": [
+        "AQ02-M21-empty-TRACE"
+      ]
+    },
+    {
+      "caseRef": "AQ02-M21-populated",
+      "executionState": "completed",
+      "assertionOutcome": "pass",
+      "capability": "limited",
+      "reasonCode": "COVERAGE_UNKNOWN",
+      "assertions": [
+        {
+          "expectationRef": "AQ02-M21-populated-HTTP",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ02-M21-populated-STATE",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ02-M21-populated-CONTROL",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        }
+      ],
+      "evidenceRefs": [
+        "AQ02-M21-populated-TRACE"
+      ]
+    },
+    {
+      "caseRef": "AQ02-M22-raw",
+      "executionState": "completed",
+      "assertionOutcome": "pass",
+      "capability": "limited",
+      "reasonCode": "COVERAGE_UNKNOWN",
+      "assertions": [
+        {
+          "expectationRef": "AQ02-M22-raw-HTTP",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ02-M22-raw-STATE",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ02-M22-raw-CONTROL",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        }
+      ],
+      "evidenceRefs": [
+        "AQ02-M22-raw-TRACE"
+      ]
+    },
+    {
+      "caseRef": "AQ02-M22-multipart",
+      "executionState": "completed",
+      "assertionOutcome": "pass",
+      "capability": "limited",
+      "reasonCode": "COVERAGE_UNKNOWN",
+      "assertions": [
+        {
+          "expectationRef": "AQ02-M22-multipart-HTTP",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ02-M22-multipart-STATE",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ02-M22-multipart-CONTROL",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        }
+      ],
+      "evidenceRefs": [
+        "AQ02-M22-multipart-TRACE"
+      ]
+    },
+    {
+      "caseRef": "AQ02-M22-invalid",
+      "executionState": "completed",
+      "assertionOutcome": "fail",
+      "capability": "unknown",
+      "reasonCode": "ASSERTION_FAILED",
+      "assertions": [
+        {
+          "expectationRef": "AQ02-M22-invalid-HTTP",
+          "outcome": "fail",
+          "observationCode": "EXPECTED_MISMATCH"
+        },
+        {
+          "expectationRef": "AQ02-M22-invalid-STATE",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ02-M22-invalid-CONTROL",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        }
+      ],
+      "evidenceRefs": [
+        "AQ02-M22-invalid-TRACE"
+      ]
+    },
+    {
+      "caseRef": "AQ02-M22-duplicate",
+      "executionState": "completed",
+      "assertionOutcome": "pass",
+      "capability": "limited",
+      "reasonCode": "COVERAGE_UNKNOWN",
+      "assertions": [
+        {
+          "expectationRef": "AQ02-M22-duplicate-HTTP",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ02-M22-duplicate-STATE",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ02-M22-duplicate-CONTROL",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        }
+      ],
+      "evidenceRefs": [
+        "AQ02-M22-duplicate-TRACE"
+      ]
+    },
+    {
+      "caseRef": "AQ02-M22-partial",
+      "executionState": "completed",
+      "assertionOutcome": "pass",
+      "capability": "limited",
+      "reasonCode": "COVERAGE_UNKNOWN",
+      "assertions": [
+        {
+          "expectationRef": "AQ02-M22-partial-HTTP",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ02-M22-partial-STATE",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ02-M22-partial-CONTROL",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        }
+      ],
+      "evidenceRefs": [
+        "AQ02-M22-partial-TRACE"
+      ]
+    },
+    {
+      "caseRef": "AQ02-M23-delete",
+      "executionState": "completed",
+      "assertionOutcome": "pass",
+      "capability": "limited",
+      "reasonCode": "COVERAGE_UNKNOWN",
+      "assertions": [
+        {
+          "expectationRef": "AQ02-M23-delete-HTTP",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ02-M23-delete-STATE",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ02-M23-delete-CONTROL",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        }
+      ],
+      "evidenceRefs": [
+        "AQ02-M23-delete-TRACE"
+      ]
+    },
+    {
+      "caseRef": "AQ02-M23-missing",
+      "executionState": "completed",
+      "assertionOutcome": "pass",
+      "capability": "limited",
+      "reasonCode": "COVERAGE_UNKNOWN",
+      "assertions": [
+        {
+          "expectationRef": "AQ02-M23-missing-HTTP",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ02-M23-missing-STATE",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ02-M23-missing-CONTROL",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        }
+      ],
+      "evidenceRefs": [
+        "AQ02-M23-missing-TRACE"
+      ]
+    },
+    {
+      "caseRef": "AQ02-M23-unsafe",
+      "executionState": "completed",
+      "assertionOutcome": "pass",
+      "capability": "limited",
+      "reasonCode": "COVERAGE_UNKNOWN",
+      "assertions": [
+        {
+          "expectationRef": "AQ02-M23-unsafe-HTTP",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ02-M23-unsafe-STATE",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ02-M23-unsafe-CONTROL",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        }
+      ],
+      "evidenceRefs": [
+        "AQ02-M23-unsafe-TRACE"
+      ]
+    },
+    {
+      "caseRef": "AQ02-M24-status",
+      "executionState": "completed",
+      "assertionOutcome": "pass",
+      "capability": "limited",
+      "reasonCode": "COVERAGE_UNKNOWN",
+      "assertions": [
+        {
+          "expectationRef": "AQ02-M24-status-HTTP",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ02-M24-status-STATE",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ02-M24-status-CONTROL",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        }
+      ],
+      "evidenceRefs": [
+        "AQ02-M24-status-TRACE"
+      ]
+    },
+    {
+      "caseRef": "AQ02-M24-fields",
+      "executionState": "completed",
+      "assertionOutcome": "pass",
+      "capability": "limited",
+      "reasonCode": "COVERAGE_UNKNOWN",
+      "assertions": [
+        {
+          "expectationRef": "AQ02-M24-fields-HTTP",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ02-M24-fields-STATE",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ02-M24-fields-CONTROL",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        }
+      ],
+      "evidenceRefs": [
+        "AQ02-M24-fields-TRACE"
+      ]
+    },
+    {
+      "caseRef": "AQ02-M24-invalid",
+      "executionState": "completed",
+      "assertionOutcome": "pass",
+      "capability": "limited",
+      "reasonCode": "COVERAGE_UNKNOWN",
+      "assertions": [
+        {
+          "expectationRef": "AQ02-M24-invalid-HTTP",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ02-M24-invalid-STATE",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ02-M24-invalid-CONTROL",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        }
+      ],
+      "evidenceRefs": [
+        "AQ02-M24-invalid-TRACE"
+      ]
+    },
+    {
+      "caseRef": "AQ02-M24-readonly",
+      "executionState": "completed",
+      "assertionOutcome": "pass",
+      "capability": "limited",
+      "reasonCode": "COVERAGE_UNKNOWN",
+      "assertions": [
+        {
+          "expectationRef": "AQ02-M24-readonly-HTTP",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ02-M24-readonly-STATE",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ02-M24-readonly-CONTROL",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        }
+      ],
+      "evidenceRefs": [
+        "AQ02-M24-readonly-TRACE"
+      ]
+    },
+    {
+      "caseRef": "AQ02-M24-conflict",
+      "executionState": "completed",
+      "assertionOutcome": "pass",
+      "capability": "limited",
+      "reasonCode": "COVERAGE_UNKNOWN",
+      "assertions": [
+        {
+          "expectationRef": "AQ02-M24-conflict-HTTP",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ02-M24-conflict-STATE",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ02-M24-conflict-CONTROL",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        }
+      ],
+      "evidenceRefs": [
+        "AQ02-M24-conflict-TRACE"
+      ]
+    },
+    {
+      "caseRef": "AQ02-M25-missing",
+      "executionState": "completed",
+      "assertionOutcome": "pass",
+      "capability": "limited",
+      "reasonCode": "COVERAGE_UNKNOWN",
+      "assertions": [
+        {
+          "expectationRef": "AQ02-M25-missing-HTTP",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ02-M25-missing-STATE",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ02-M25-missing-CONTROL",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        }
+      ],
+      "evidenceRefs": [
+        "AQ02-M25-missing-TRACE"
+      ]
+    },
+    {
+      "caseRef": "AQ02-M25-invalid",
+      "executionState": "completed",
+      "assertionOutcome": "pass",
+      "capability": "limited",
+      "reasonCode": "COVERAGE_UNKNOWN",
+      "assertions": [
+        {
+          "expectationRef": "AQ02-M25-invalid-HTTP",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ02-M25-invalid-STATE",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ02-M25-invalid-CONTROL",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        }
+      ],
+      "evidenceRefs": [
+        "AQ02-M25-invalid-TRACE"
+      ]
+    },
+    {
+      "caseRef": "AQ02-M25-refresh-error",
+      "executionState": "completed",
+      "assertionOutcome": "pass",
+      "capability": "limited",
+      "reasonCode": "COVERAGE_UNKNOWN",
+      "assertions": [
+        {
+          "expectationRef": "AQ02-M25-refresh-error-HTTP",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ02-M25-refresh-error-STATE",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ02-M25-refresh-error-CONTROL",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        }
+      ],
+      "evidenceRefs": [
+        "AQ02-M25-refresh-error-TRACE"
+      ]
+    },
+    {
+      "caseRef": "AQ02-M26-start",
+      "executionState": "completed",
+      "assertionOutcome": "pass",
+      "capability": "limited",
+      "reasonCode": "COVERAGE_UNKNOWN",
+      "assertions": [
+        {
+          "expectationRef": "AQ02-M26-start-HTTP",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ02-M26-start-STATE",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ02-M26-start-CONTROL",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        }
+      ],
+      "evidenceRefs": [
+        "AQ02-M26-start-TRACE"
+      ]
+    },
+    {
+      "caseRef": "AQ02-M26-missing-provider",
+      "executionState": "completed",
+      "assertionOutcome": "pass",
+      "capability": "limited",
+      "reasonCode": "COVERAGE_UNKNOWN",
+      "assertions": [
+        {
+          "expectationRef": "AQ02-M26-missing-provider-HTTP",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ02-M26-missing-provider-STATE",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ02-M26-missing-provider-CONTROL",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        }
+      ],
+      "evidenceRefs": [
+        "AQ02-M26-missing-provider-TRACE"
+      ]
+    },
+    {
+      "caseRef": "AQ02-M26-unknown-provider",
+      "executionState": "completed",
+      "assertionOutcome": "pass",
+      "capability": "limited",
+      "reasonCode": "COVERAGE_UNKNOWN",
+      "assertions": [
+        {
+          "expectationRef": "AQ02-M26-unknown-provider-HTTP",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ02-M26-unknown-provider-STATE",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ02-M26-unknown-provider-CONTROL",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        }
+      ],
+      "evidenceRefs": [
+        "AQ02-M26-unknown-provider-TRACE"
+      ]
+    },
+    {
+      "caseRef": "AQ02-M27-pending",
+      "executionState": "completed",
+      "assertionOutcome": "pass",
+      "capability": "limited",
+      "reasonCode": "COVERAGE_UNKNOWN",
+      "assertions": [
+        {
+          "expectationRef": "AQ02-M27-pending-HTTP",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ02-M27-pending-STATE",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ02-M27-pending-CONTROL",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        }
+      ],
+      "evidenceRefs": [
+        "AQ02-M27-pending-TRACE"
+      ]
+    },
+    {
+      "caseRef": "AQ02-M27-unknown",
+      "executionState": "completed",
+      "assertionOutcome": "pass",
+      "capability": "limited",
+      "reasonCode": "COVERAGE_UNKNOWN",
+      "assertions": [
+        {
+          "expectationRef": "AQ02-M27-unknown-HTTP",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ02-M27-unknown-STATE",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ02-M27-unknown-CONTROL",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        }
+      ],
+      "evidenceRefs": [
+        "AQ02-M27-unknown-TRACE"
+      ]
+    },
+    {
+      "caseRef": "AQ02-M27-auth",
+      "executionState": "completed",
+      "assertionOutcome": "pass",
+      "capability": "limited",
+      "reasonCode": "COVERAGE_UNKNOWN",
+      "assertions": [
+        {
+          "expectationRef": "AQ02-M27-auth-HTTP",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ02-M27-auth-STATE",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ02-M27-auth-CONTROL",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        }
+      ],
+      "evidenceRefs": [
+        "AQ02-M27-auth-TRACE"
+      ]
+    },
+    {
+      "caseRef": "AQ02-M28-get-missing",
+      "executionState": "completed",
+      "assertionOutcome": "pass",
+      "capability": "limited",
+      "reasonCode": "COVERAGE_UNKNOWN",
+      "assertions": [
+        {
+          "expectationRef": "AQ02-M28-get-missing-HTTP",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ02-M28-get-missing-STATE",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ02-M28-get-missing-CONTROL",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        }
+      ],
+      "evidenceRefs": [
+        "AQ02-M28-get-missing-TRACE"
+      ]
+    },
+    {
+      "caseRef": "AQ02-M28-post-missing",
+      "executionState": "completed",
+      "assertionOutcome": "pass",
+      "capability": "limited",
+      "reasonCode": "COVERAGE_UNKNOWN",
+      "assertions": [
+        {
+          "expectationRef": "AQ02-M28-post-missing-HTTP",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ02-M28-post-missing-STATE",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ02-M28-post-missing-CONTROL",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        }
+      ],
+      "evidenceRefs": [
+        "AQ02-M28-post-missing-TRACE"
+      ]
+    },
+    {
+      "caseRef": "AQ02-M28-invalid",
+      "executionState": "completed",
+      "assertionOutcome": "pass",
+      "capability": "limited",
+      "reasonCode": "COVERAGE_UNKNOWN",
+      "assertions": [
+        {
+          "expectationRef": "AQ02-M28-invalid-HTTP",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ02-M28-invalid-STATE",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ02-M28-invalid-CONTROL",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        }
+      ],
+      "evidenceRefs": [
+        "AQ02-M28-invalid-TRACE"
+      ]
+    },
+    {
+      "caseRef": "AQ02-M28-unknown",
+      "executionState": "completed",
+      "assertionOutcome": "pass",
+      "capability": "limited",
+      "reasonCode": "COVERAGE_UNKNOWN",
+      "assertions": [
+        {
+          "expectationRef": "AQ02-M28-unknown-HTTP",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ02-M28-unknown-STATE",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ02-M28-unknown-CONTROL",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        }
+      ],
+      "evidenceRefs": [
+        "AQ02-M28-unknown-TRACE"
+      ]
+    },
+    {
+      "caseRef": "AQ02-M28-mismatch",
+      "executionState": "completed",
+      "assertionOutcome": "pass",
+      "capability": "limited",
+      "reasonCode": "COVERAGE_UNKNOWN",
+      "assertions": [
+        {
+          "expectationRef": "AQ02-M28-mismatch-HTTP",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ02-M28-mismatch-STATE",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ02-M28-mismatch-CONTROL",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        }
+      ],
+      "evidenceRefs": [
+        "AQ02-M28-mismatch-TRACE"
+      ]
+    },
+    {
+      "caseRef": "AQ02-M29-error-callback",
+      "executionState": "completed",
+      "assertionOutcome": "pass",
+      "capability": "limited",
+      "reasonCode": "COVERAGE_UNKNOWN",
+      "assertions": [
+        {
+          "expectationRef": "AQ02-M29-error-callback-HTTP",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ02-M29-error-callback-STATE",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ02-M29-error-callback-CONTROL",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        }
+      ],
+      "evidenceRefs": [
+        "AQ02-M29-error-callback-TRACE"
+      ]
+    },
+    {
+      "caseRef": "AQ02-M30-cancel",
+      "executionState": "completed",
+      "assertionOutcome": "pass",
+      "capability": "limited",
+      "reasonCode": "COVERAGE_UNKNOWN",
+      "assertions": [
+        {
+          "expectationRef": "AQ02-M30-cancel-HTTP",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ02-M30-cancel-STATE",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ02-M30-cancel-CONTROL",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        }
+      ],
+      "evidenceRefs": [
+        "AQ02-M30-cancel-TRACE"
+      ]
+    },
+    {
+      "caseRef": "AQ02-M30-auth",
+      "executionState": "completed",
+      "assertionOutcome": "pass",
+      "capability": "limited",
+      "reasonCode": "COVERAGE_UNKNOWN",
+      "assertions": [
+        {
+          "expectationRef": "AQ02-M30-auth-HTTP",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ02-M30-auth-STATE",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ02-M30-auth-CONTROL",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        }
+      ],
+      "evidenceRefs": [
+        "AQ02-M30-auth-TRACE"
+      ]
+    },
+    {
+      "caseRef": "AQ02-M30-replay",
+      "executionState": "completed",
+      "assertionOutcome": "pass",
+      "capability": "limited",
+      "reasonCode": "COVERAGE_UNKNOWN",
+      "assertions": [
+        {
+          "expectationRef": "AQ02-M30-replay-HTTP",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ02-M30-replay-STATE",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ02-M30-replay-CONTROL",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        }
+      ],
+      "evidenceRefs": [
+        "AQ02-M30-replay-TRACE"
+      ]
+    },
+    {
+      "caseRef": "AQ02-M30-missing",
+      "executionState": "completed",
+      "assertionOutcome": "pass",
+      "capability": "limited",
+      "reasonCode": "COVERAGE_UNKNOWN",
+      "assertions": [
+        {
+          "expectationRef": "AQ02-M30-missing-HTTP",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ02-M30-missing-STATE",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ02-M30-missing-CONTROL",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        }
+      ],
+      "evidenceRefs": [
+        "AQ02-M30-missing-TRACE"
+      ]
+    },
+    {
+      "caseRef": "AQ02-M31-repeated",
+      "executionState": "completed",
+      "assertionOutcome": "pass",
+      "capability": "limited",
+      "reasonCode": "COVERAGE_UNKNOWN",
+      "assertions": [
+        {
+          "expectationRef": "AQ02-M31-repeated-HTTP",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ02-M31-repeated-STATE",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ02-M31-repeated-CONTROL",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        }
+      ],
+      "evidenceRefs": [
+        "AQ02-M31-repeated-TRACE"
+      ]
+    },
+    {
+      "caseRef": "AQ02-M31-race",
+      "executionState": "completed",
+      "assertionOutcome": "pass",
+      "capability": "limited",
+      "reasonCode": "COVERAGE_UNKNOWN",
+      "assertions": [
+        {
+          "expectationRef": "AQ02-M31-race-HTTP",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ02-M31-race-STATE",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ02-M31-race-CONTROL",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        }
+      ],
+      "evidenceRefs": [
+        "AQ02-M31-race-TRACE"
+      ]
+    },
+    {
+      "caseRef": "AQ02-M34-registered",
+      "executionState": "completed",
+      "assertionOutcome": "pass",
+      "capability": "limited",
+      "reasonCode": "COVERAGE_UNKNOWN",
+      "assertions": [
+        {
+          "expectationRef": "AQ02-M34-registered-HTTP",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ02-M34-registered-STATE",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ02-M34-registered-CONTROL",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        }
+      ],
+      "evidenceRefs": [
+        "AQ02-M34-registered-TRACE"
+      ]
+    },
+    {
+      "caseRef": "AQ02-M34-missing",
+      "executionState": "completed",
+      "assertionOutcome": "pass",
+      "capability": "limited",
+      "reasonCode": "COVERAGE_UNKNOWN",
+      "assertions": [
+        {
+          "expectationRef": "AQ02-M34-missing-HTTP",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ02-M34-missing-STATE",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ02-M34-missing-CONTROL",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        }
+      ],
+      "evidenceRefs": [
+        "AQ02-M34-missing-TRACE"
+      ]
+    },
+    {
+      "caseRef": "AQ02-M34-unknown",
+      "executionState": "completed",
+      "assertionOutcome": "pass",
+      "capability": "limited",
+      "reasonCode": "COVERAGE_UNKNOWN",
+      "assertions": [
+        {
+          "expectationRef": "AQ02-M34-unknown-HTTP",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ02-M34-unknown-STATE",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ02-M34-unknown-CONTROL",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        }
+      ],
+      "evidenceRefs": [
+        "AQ02-M34-unknown-TRACE"
+      ]
+    },
+    {
+      "caseRef": "AQ02-M35-codex",
+      "executionState": "completed",
+      "assertionOutcome": "pass",
+      "capability": "limited",
+      "reasonCode": "COVERAGE_UNKNOWN",
+      "assertions": [
+        {
+          "expectationRef": "AQ02-M35-codex-HTTP",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ02-M35-codex-STATE",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ02-M35-codex-CONTROL",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        }
+      ],
+      "evidenceRefs": [
+        "AQ02-M35-codex-TRACE"
+      ]
+    },
+    {
+      "caseRef": "AQ02-M35-unknown",
+      "executionState": "completed",
+      "assertionOutcome": "pass",
+      "capability": "limited",
+      "reasonCode": "COVERAGE_UNKNOWN",
+      "assertions": [
+        {
+          "expectationRef": "AQ02-M35-unknown-HTTP",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ02-M35-unknown-STATE",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ02-M35-unknown-CONTROL",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        }
+      ],
+      "evidenceRefs": [
+        "AQ02-M35-unknown-TRACE"
+      ]
+    },
+    {
+      "caseRef": "AQ02-M36-model-reload",
+      "executionState": "completed",
+      "assertionOutcome": "pass",
+      "capability": "limited",
+      "reasonCode": "COVERAGE_UNKNOWN",
+      "assertions": [
+        {
+          "expectationRef": "AQ02-M36-model-reload-HTTP",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ02-M36-model-reload-STATE",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        },
+        {
+          "expectationRef": "AQ02-M36-model-reload-CONTROL",
+          "outcome": "pass",
+          "observationCode": "EXPECTED_MATCH"
+        }
+      ],
+      "evidenceRefs": [
+        "AQ02-M36-model-reload-TRACE"
+      ]
+    }
+  ],
+  "evidence": [
+    {
+      "id": "AQ02-M01-bearer-TRACE",
+      "kind": "sanitized-trace",
+      "relativePath": "AQ02-M01-bearer.json",
+      "sha256": "e2e4007681602d29b60670e35f53a4f445b82356d45cf223feb01bfa8076e220"
+    },
+    {
+      "id": "AQ02-M02-header-TRACE",
+      "kind": "sanitized-trace",
+      "relativePath": "AQ02-M02-header.json",
+      "sha256": "4aee4b83d3e370e28f6067e51fea666f0db581426d8c846533743cb91abbbb5e"
+    },
+    {
+      "id": "AQ02-M02-bearer-precedence-TRACE",
+      "kind": "sanitized-trace",
+      "relativePath": "AQ02-M02-bearer-precedence.json",
+      "sha256": "4483728fa764cd43c887970835a7843e163f24c95c2873173af0231d7741dfc3"
+    },
+    {
+      "id": "AQ02-M03-missing-TRACE",
+      "kind": "sanitized-trace",
+      "relativePath": "AQ02-M03-missing.json",
+      "sha256": "937c5fb386f877ba6c60cb435ad8ed97a0d02dcca98b8c8d510858aa8456803b"
+    },
+    {
+      "id": "AQ02-M03-wrong-TRACE",
+      "kind": "sanitized-trace",
+      "relativePath": "AQ02-M03-wrong.json",
+      "sha256": "3a8347674c6bdcfd8ef0357d6934fbd64b6de8b52075916ddf8e15e0fc79e54c"
+    },
+    {
+      "id": "AQ02-M04-ban-TRACE",
+      "kind": "sanitized-trace",
+      "relativePath": "AQ02-M04-ban.json",
+      "sha256": "a8597cc0f14c95d342e41b05946b5375c223c8386f2ba4f910409359d1c0225d"
+    },
+    {
+      "id": "AQ02-M05-client-as-management-TRACE",
+      "kind": "sanitized-trace",
+      "relativePath": "AQ02-M05-client-as-management.json",
+      "sha256": "4de48ce428678ef5224ba94ceadef2add481ccc7e48c129d959e907056c7e331"
+    },
+    {
+      "id": "AQ02-M05-upstream-as-management-TRACE",
+      "kind": "sanitized-trace",
+      "relativePath": "AQ02-M05-upstream-as-management.json",
+      "sha256": "b72eed0f6989c1552915fb07bc7c1a929e2681d2edf8b71f6b484bda0327cf05"
+    },
+    {
+      "id": "AQ02-M05-management-as-client-TRACE",
+      "kind": "sanitized-trace",
+      "relativePath": "AQ02-M05-management-as-client.json",
+      "sha256": "937e03b793a55ddc6c371d0c5ad2a8d2d4f18cfb390c490c9664a110f49b62ec"
+    },
+    {
+      "id": "AQ02-M05-upstream-as-client-TRACE",
+      "kind": "sanitized-trace",
+      "relativePath": "AQ02-M05-upstream-as-client.json",
+      "sha256": "519418c433fe820587919b1eaa3b6a8c92f994237c0b7ed270a052b9b0dff037"
+    },
+    {
+      "id": "AQ02-M06-no-secret-TRACE",
+      "kind": "sanitized-trace",
+      "relativePath": "AQ02-M06-no-secret.json",
+      "sha256": "389efe5d96793ca66d0fbe395a6549c92dcb5817063eb4677a41dda942b2df6b"
+    },
+    {
+      "id": "AQ02-M06-env-secret-TRACE",
+      "kind": "sanitized-trace",
+      "relativePath": "AQ02-M06-env-secret.json",
+      "sha256": "d217a956c2f8610646f52dd9d8de5c24f3c2e6488d938cfffea5519b0f572caa"
+    },
+    {
+      "id": "AQ02-M07-client-TRACE",
+      "kind": "sanitized-trace",
+      "relativePath": "AQ02-M07-client.json",
+      "sha256": "5bfb2476dda45c5ae37ad37b276cc5daf73deb54c1ab14855eca28533e030179"
+    },
+    {
+      "id": "AQ02-M08-missing-TRACE",
+      "kind": "sanitized-trace",
+      "relativePath": "AQ02-M08-missing.json",
+      "sha256": "64299bbc22ca26988ce9c5644185fd0d5d869301720db4d0dbbbf9a4eac04344"
+    },
+    {
+      "id": "AQ02-M08-wrong-TRACE",
+      "kind": "sanitized-trace",
+      "relativePath": "AQ02-M08-wrong.json",
+      "sha256": "e4781404559654c924865f4ffab200ec6eeb04622cfa8a5a667ab0ba189e7b5e"
+    },
+    {
+      "id": "AQ02-M08-provider-error-TRACE",
+      "kind": "sanitized-trace",
+      "relativePath": "AQ02-M08-provider-error.json",
+      "sha256": "4d890e7d235fc1951d72becbaf53352e9b15ffb4a7ae74bead8fdb6fc6dc48fd"
+    },
+    {
+      "id": "AQ02-M09-empty-TRACE",
+      "kind": "sanitized-trace",
+      "relativePath": "AQ02-M09-empty.json",
+      "sha256": "648c8d0cc391461493018bf382335ba42723ae660ae0644af6cea724eeb28c2f"
+    },
+    {
+      "id": "AQ02-M09-absent-TRACE",
+      "kind": "sanitized-trace",
+      "relativePath": "AQ02-M09-absent.json",
+      "sha256": "43e22d2681b511de83cd4e225afa9a80d0ed5d0b5716698d7943178716cb3afd"
+    },
+    {
+      "id": "AQ02-M09-null-TRACE",
+      "kind": "sanitized-trace",
+      "relativePath": "AQ02-M09-null.json",
+      "sha256": "3ae14a2f8236add4b1fd7ae1744b724af6ef5a0340e4384d008fbc329462c504"
+    },
+    {
+      "id": "AQ02-M10-rotate-TRACE",
+      "kind": "sanitized-trace",
+      "relativePath": "AQ02-M10-rotate.json",
+      "sha256": "0f4deecbaadfea735ae2396cd9c644c14dcac20a3e854f11303dc06cbdc7b27e"
+    },
+    {
+      "id": "AQ02-M10-remove-TRACE",
+      "kind": "sanitized-trace",
+      "relativePath": "AQ02-M10-remove.json",
+      "sha256": "819cb4b0eae1aedad134003e99c2201d7cbd0570d9775f0f512ca199808fe434"
+    },
+    {
+      "id": "AQ02-M11-root-TRACE",
+      "kind": "sanitized-trace",
+      "relativePath": "AQ02-M11-root.json",
+      "sha256": "4ed9bb960e60c91358b0f5213c74c1633f3d3c2161e0e1b7d1f72261d0dacae8"
+    },
+    {
+      "id": "AQ02-M11-subtree-TRACE",
+      "kind": "sanitized-trace",
+      "relativePath": "AQ02-M11-subtree.json",
+      "sha256": "313ef75499fa5dd26785ac7a820460b22c6f788935dc4712458c641cbc22152d"
+    },
+    {
+      "id": "AQ02-M11-yaml-TRACE",
+      "kind": "sanitized-trace",
+      "relativePath": "AQ02-M11-yaml.json",
+      "sha256": "90e53a3683093f4867b82cb159ad6081fd2db44176b0df275ca3b0e795a4602d"
+    },
+    {
+      "id": "AQ02-M12-read-only-TRACE",
+      "kind": "sanitized-trace",
+      "relativePath": "AQ02-M12-read-only.json",
+      "sha256": "27def8b3a3d5e9abc44ec53ffbcda30251d46fe0109ae9cb5c3627c967ddfac5"
+    },
+    {
+      "id": "AQ02-M13-root-put-TRACE",
+      "kind": "sanitized-trace",
+      "relativePath": "AQ02-M13-root-put.json",
+      "sha256": "55b4fa48c424ce20c0ed5c34b52af9e380ccb3ee67b21e740c21a9647892cd1b"
+    },
+    {
+      "id": "AQ02-M14-subtree-put-TRACE",
+      "kind": "sanitized-trace",
+      "relativePath": "AQ02-M14-subtree-put.json",
+      "sha256": "a2b8d79c33d972723742216190cdcf20bc24c9bd64174dbea7df8b55ec99f17a"
+    },
+    {
+      "id": "AQ02-M14-map-patch-TRACE",
+      "kind": "sanitized-trace",
+      "relativePath": "AQ02-M14-map-patch.json",
+      "sha256": "0dbc051d52716345c522f214df78bcd17b69928afaf8b72aa5129e864f749137"
+    },
+    {
+      "id": "AQ02-M14-list-patch-TRACE",
+      "kind": "sanitized-trace",
+      "relativePath": "AQ02-M14-list-patch.json",
+      "sha256": "57a78d8b620a1e3d9879ed8e4ef62f338e29992eba360f78011520c758305545"
+    },
+    {
+      "id": "AQ02-M15-delete-TRACE",
+      "kind": "sanitized-trace",
+      "relativePath": "AQ02-M15-delete.json",
+      "sha256": "4bcc06cf6c5f31eb302e1fc4a0cf8a30232f3ccdf66137614f1b00c7b874c6e3"
+    },
+    {
+      "id": "AQ02-M15-absent-TRACE",
+      "kind": "sanitized-trace",
+      "relativePath": "AQ02-M15-absent.json",
+      "sha256": "12f3870d57e0b1a7a77a212b394b8232b3f71a45011264873b2fc8a9c90cdd72"
+    },
+    {
+      "id": "AQ02-M15-null-TRACE",
+      "kind": "sanitized-trace",
+      "relativePath": "AQ02-M15-null.json",
+      "sha256": "c65e9382f54decbbf3c424b620cfb0f7fac75cb083d27704184859f3fb906b4d"
+    },
+    {
+      "id": "AQ02-M15-empty-TRACE",
+      "kind": "sanitized-trace",
+      "relativePath": "AQ02-M15-empty.json",
+      "sha256": "0a319a107533737278ccf309f3ce1edc8472778769e7493b97d0f37679284579"
+    },
+    {
+      "id": "AQ02-M15-false-TRACE",
+      "kind": "sanitized-trace",
+      "relativePath": "AQ02-M15-false.json",
+      "sha256": "e6bb4987b2ba572f0b07c7943024f2c02d8b665b7a4348854b8f09f97ab544f5"
+    },
+    {
+      "id": "AQ02-M15-zero-TRACE",
+      "kind": "sanitized-trace",
+      "relativePath": "AQ02-M15-zero.json",
+      "sha256": "7457263f4782be5a24a4120dd1b08f5bbc8c53fe96725c984d61b894d23e0b1d"
+    },
+    {
+      "id": "AQ02-M15-invalid-type-TRACE",
+      "kind": "sanitized-trace",
+      "relativePath": "AQ02-M15-invalid-type.json",
+      "sha256": "4950190009010944cddb3a8c4d4f6bc05cf15ce4dcbba28d4c9501af1802b73f"
+    },
+    {
+      "id": "AQ02-M16-readonly-TRACE",
+      "kind": "sanitized-trace",
+      "relativePath": "AQ02-M16-readonly.json",
+      "sha256": "f51eccc6b30419306c40e8f8446b2a8bec2e6a61b44aeb221b7666a4a66821b7"
+    },
+    {
+      "id": "AQ02-M16-invalid-path-TRACE",
+      "kind": "sanitized-trace",
+      "relativePath": "AQ02-M16-invalid-path.json",
+      "sha256": "0ef9082e37244173bd2c27351ea14582698d9af570b0fffa167fff0dc311905b"
+    },
+    {
+      "id": "AQ02-M16-invalid-body-TRACE",
+      "kind": "sanitized-trace",
+      "relativePath": "AQ02-M16-invalid-body.json",
+      "sha256": "d9367beeb8ffbe7865f28f08cbbf59099ad65b8cbfa33578d4a6ca12891c1408"
+    },
+    {
+      "id": "AQ02-M17-yaml-put-TRACE",
+      "kind": "sanitized-trace",
+      "relativePath": "AQ02-M17-yaml-put.json",
+      "sha256": "2def9a9e6b24fe97dd72c9ed0444fa1434babc65316126302cd86925d9b272b6"
+    },
+    {
+      "id": "AQ02-M17-response-loss-TRACE",
+      "kind": "sanitized-trace",
+      "relativePath": "AQ02-M17-response-loss.json",
+      "sha256": "3bb5bbea189170b46a652eb5dc7664c0f0e7705b485d5560795d57802e84a702"
+    },
+    {
+      "id": "AQ02-M18-populated-TRACE",
+      "kind": "sanitized-trace",
+      "relativePath": "AQ02-M18-populated.json",
+      "sha256": "801e9492ac542aba55a11a17b415b16a579b2550669f4b5f90628835d47b0a07"
+    },
+    {
+      "id": "AQ02-M18-empty-TRACE",
+      "kind": "sanitized-trace",
+      "relativePath": "AQ02-M18-empty.json",
+      "sha256": "88dd77579c410cd727fc18479091b4f2eef894c1fe00e16abd8e96a108dfc5af"
+    },
+    {
+      "id": "AQ02-M19-put-TRACE",
+      "kind": "sanitized-trace",
+      "relativePath": "AQ02-M19-put.json",
+      "sha256": "0eb66cb1f102d93aed67f1208d281e5e94c6a85fe8b9877763c248f52497bd7f"
+    },
+    {
+      "id": "AQ02-M19-patch-TRACE",
+      "kind": "sanitized-trace",
+      "relativePath": "AQ02-M19-patch.json",
+      "sha256": "5b3f841f6674cf5267b108bddfdb7fcf70b226c5271a98fcb938d592896375ca"
+    },
+    {
+      "id": "AQ02-M19-delete-TRACE",
+      "kind": "sanitized-trace",
+      "relativePath": "AQ02-M19-delete.json",
+      "sha256": "70027c5ab96b55db22ebd712f1a0c4602302cbbbbcfaf00ea3444df819da8b52"
+    },
+    {
+      "id": "AQ02-M20-invalid-TRACE",
+      "kind": "sanitized-trace",
+      "relativePath": "AQ02-M20-invalid.json",
+      "sha256": "725525d9d3b17e1ab53d0d95bac7e261b94004171b169a1f638de8c5404eae64"
+    },
+    {
+      "id": "AQ02-M20-duplicate-TRACE",
+      "kind": "sanitized-trace",
+      "relativePath": "AQ02-M20-duplicate.json",
+      "sha256": "cd541152cc62611931bc0254f98ed137e9d0cdf185f19e636401d8897af0d2bd"
+    },
+    {
+      "id": "AQ02-M20-write-failure-TRACE",
+      "kind": "sanitized-trace",
+      "relativePath": "AQ02-M20-write-failure.json",
+      "sha256": "90ee8db383626cf57998e0ac32f7a9ebb7d4b8a719ab2c154d8751c840e095eb"
+    },
+    {
+      "id": "AQ02-M20-response-loss-TRACE",
+      "kind": "sanitized-trace",
+      "relativePath": "AQ02-M20-response-loss.json",
+      "sha256": "f228aa0d50542bc064cd9b68d828369159c3f3aa0be1da6e1cde5cd190a88da0"
+    },
+    {
+      "id": "AQ02-M21-empty-TRACE",
+      "kind": "sanitized-trace",
+      "relativePath": "AQ02-M21-empty.json",
+      "sha256": "0cd0f79bb9cadfbb9bb357895559b5e0f7860c41e87e787394e6161f96781606"
+    },
+    {
+      "id": "AQ02-M21-populated-TRACE",
+      "kind": "sanitized-trace",
+      "relativePath": "AQ02-M21-populated.json",
+      "sha256": "8e50efaaff04e9c00e5d391b935e98e532227e45182e4c203ef6344105b889fb"
+    },
+    {
+      "id": "AQ02-M22-raw-TRACE",
+      "kind": "sanitized-trace",
+      "relativePath": "AQ02-M22-raw.json",
+      "sha256": "4e0d18b6e89202401e39876287df1e5be6db197b4ebaa5e9b65774b14e9ec435"
+    },
+    {
+      "id": "AQ02-M22-multipart-TRACE",
+      "kind": "sanitized-trace",
+      "relativePath": "AQ02-M22-multipart.json",
+      "sha256": "7e7f3bf3693bd2dad1b51fafcb48e7a72a5b8a80c97e8db304263f22fdd440d5"
+    },
+    {
+      "id": "AQ02-M22-invalid-TRACE",
+      "kind": "sanitized-trace",
+      "relativePath": "AQ02-M22-invalid.json",
+      "sha256": "8ee253cde6a3a6e72dbe478dbae61be87bfbcae92ed31b2648529ca405bfcd9e"
+    },
+    {
+      "id": "AQ02-M22-duplicate-TRACE",
+      "kind": "sanitized-trace",
+      "relativePath": "AQ02-M22-duplicate.json",
+      "sha256": "11b273989b20cbd04a2156d454446018eae1c2ea5f11217455a8f4fce9b131fd"
+    },
+    {
+      "id": "AQ02-M22-partial-TRACE",
+      "kind": "sanitized-trace",
+      "relativePath": "AQ02-M22-partial.json",
+      "sha256": "e131cf51bc4b2446136e18061b2909fc84d1f3fe6bcb0e410d93e76f337f3bad"
+    },
+    {
+      "id": "AQ02-M23-delete-TRACE",
+      "kind": "sanitized-trace",
+      "relativePath": "AQ02-M23-delete.json",
+      "sha256": "0e6f9663188f88f0537061422288a5e461aee1ea0203a7fe8f1787c3b8403430"
+    },
+    {
+      "id": "AQ02-M23-missing-TRACE",
+      "kind": "sanitized-trace",
+      "relativePath": "AQ02-M23-missing.json",
+      "sha256": "7ecc01142633502060e97b38f0b1bde917a02adde294ed6c20b41bfc51baa7b7"
+    },
+    {
+      "id": "AQ02-M23-unsafe-TRACE",
+      "kind": "sanitized-trace",
+      "relativePath": "AQ02-M23-unsafe.json",
+      "sha256": "9d1ba22186e09d43060f2dc8e7f4a62d122e6000121da1e4be072b42d31435e2"
+    },
+    {
+      "id": "AQ02-M24-status-TRACE",
+      "kind": "sanitized-trace",
+      "relativePath": "AQ02-M24-status.json",
+      "sha256": "9f5b88bd214a219aac2afa6327e04d816a556b52a16f108aee986bd8d30d9193"
+    },
+    {
+      "id": "AQ02-M24-fields-TRACE",
+      "kind": "sanitized-trace",
+      "relativePath": "AQ02-M24-fields.json",
+      "sha256": "0891fee3fd7d03ce90992aaa9218d0635464e5bf6466e72ea12b5fa1e6dab61f"
+    },
+    {
+      "id": "AQ02-M24-invalid-TRACE",
+      "kind": "sanitized-trace",
+      "relativePath": "AQ02-M24-invalid.json",
+      "sha256": "70ccec79f10b5e09fca4e39093f69dcf6e2ae8bddd1f9235b4ac19430122448d"
+    },
+    {
+      "id": "AQ02-M24-readonly-TRACE",
+      "kind": "sanitized-trace",
+      "relativePath": "AQ02-M24-readonly.json",
+      "sha256": "1c26574665f7fd81e971b6069800e42d37cafd37efca519a46e53edd874d4e94"
+    },
+    {
+      "id": "AQ02-M24-conflict-TRACE",
+      "kind": "sanitized-trace",
+      "relativePath": "AQ02-M24-conflict.json",
+      "sha256": "958e34af14fb9ae3e10dec7056a688e4a68af26d32fb9132292f4a3190ed1e0c"
+    },
+    {
+      "id": "AQ02-M25-missing-TRACE",
+      "kind": "sanitized-trace",
+      "relativePath": "AQ02-M25-missing.json",
+      "sha256": "56df6990b64446e4e48072316d1c9e9e51dfd15c57f96ee95d288cc9669b2516"
+    },
+    {
+      "id": "AQ02-M25-invalid-TRACE",
+      "kind": "sanitized-trace",
+      "relativePath": "AQ02-M25-invalid.json",
+      "sha256": "e57a7bf2634c475ed1e132ce3eb1296d84d0086d2042a74f09dcfdc24a1494d6"
+    },
+    {
+      "id": "AQ02-M25-refresh-error-TRACE",
+      "kind": "sanitized-trace",
+      "relativePath": "AQ02-M25-refresh-error.json",
+      "sha256": "78e67303db86c2e8c6d8ed67abe588396d999490cc7275878f254a26ab0fa2cf"
+    },
+    {
+      "id": "AQ02-M26-start-TRACE",
+      "kind": "sanitized-trace",
+      "relativePath": "AQ02-M26-start.json",
+      "sha256": "2bfaa0fdff23a01081d9a404f153ef3c2971990989f8391a462f694a262b67cc"
+    },
+    {
+      "id": "AQ02-M26-missing-provider-TRACE",
+      "kind": "sanitized-trace",
+      "relativePath": "AQ02-M26-missing-provider.json",
+      "sha256": "b853162006922a285f9d81eae3c3d3bb0c0be195fd45d9dbb694631142aca191"
+    },
+    {
+      "id": "AQ02-M26-unknown-provider-TRACE",
+      "kind": "sanitized-trace",
+      "relativePath": "AQ02-M26-unknown-provider.json",
+      "sha256": "c5c37e6d303cf0c09d1f9342eeb0c3692f868c03eceb43e9be9b869ca85fa51e"
+    },
+    {
+      "id": "AQ02-M27-pending-TRACE",
+      "kind": "sanitized-trace",
+      "relativePath": "AQ02-M27-pending.json",
+      "sha256": "b912122a5d2dbfc419cc5bd172323a030fd6d8b8f1f6d5a323aff5488fb35ff4"
+    },
+    {
+      "id": "AQ02-M27-unknown-TRACE",
+      "kind": "sanitized-trace",
+      "relativePath": "AQ02-M27-unknown.json",
+      "sha256": "ebe90ee8c2c94c8680c9b446e3b1e2ca72faf4d621cc1734ff1702a5420547bf"
+    },
+    {
+      "id": "AQ02-M27-auth-TRACE",
+      "kind": "sanitized-trace",
+      "relativePath": "AQ02-M27-auth.json",
+      "sha256": "bded8ec0187baed690fb6b784b60579dd3f76e6f5a4490ed9ecc1bca3a27c7cc"
+    },
+    {
+      "id": "AQ02-M28-get-missing-TRACE",
+      "kind": "sanitized-trace",
+      "relativePath": "AQ02-M28-get-missing.json",
+      "sha256": "e77273ca9b91c71d2118149b9f80793c81c318a1ba689bd3d5b53061645987e0"
+    },
+    {
+      "id": "AQ02-M28-post-missing-TRACE",
+      "kind": "sanitized-trace",
+      "relativePath": "AQ02-M28-post-missing.json",
+      "sha256": "cf5be844a39b1080970cbcf9c82200e766357ae226c9d799e83498a7c16c34cc"
+    },
+    {
+      "id": "AQ02-M28-invalid-TRACE",
+      "kind": "sanitized-trace",
+      "relativePath": "AQ02-M28-invalid.json",
+      "sha256": "0abe6648c90876d09fa5079f89f642a278d8c1eb44b89894cafd1da6a0ae2a81"
+    },
+    {
+      "id": "AQ02-M28-unknown-TRACE",
+      "kind": "sanitized-trace",
+      "relativePath": "AQ02-M28-unknown.json",
+      "sha256": "56d0db8848edba489c898c9138b86492f739ff832e9bfabf6d050fc5abc832a9"
+    },
+    {
+      "id": "AQ02-M28-mismatch-TRACE",
+      "kind": "sanitized-trace",
+      "relativePath": "AQ02-M28-mismatch.json",
+      "sha256": "4d3ede6114b3f614b47ef8458cc18a012be0553fab68a55e477286d0db1a60d1"
+    },
+    {
+      "id": "AQ02-M29-error-callback-TRACE",
+      "kind": "sanitized-trace",
+      "relativePath": "AQ02-M29-error-callback.json",
+      "sha256": "9965ecdcc98eadbc5fa176d06d2c811cf3c16dc318e7407eb40503123d505e9e"
+    },
+    {
+      "id": "AQ02-M30-cancel-TRACE",
+      "kind": "sanitized-trace",
+      "relativePath": "AQ02-M30-cancel.json",
+      "sha256": "7a679da2a0659871372ddcb2f8aef4ad08c6e62966bc56e60f0a601af470d1a3"
+    },
+    {
+      "id": "AQ02-M30-auth-TRACE",
+      "kind": "sanitized-trace",
+      "relativePath": "AQ02-M30-auth.json",
+      "sha256": "1324b6b57b45f5767512f71589b887fe88937c7b07849d610b1af2248a5831a5"
+    },
+    {
+      "id": "AQ02-M30-replay-TRACE",
+      "kind": "sanitized-trace",
+      "relativePath": "AQ02-M30-replay.json",
+      "sha256": "27b91624d91e21520ccbfd4f488266aa2e962a75adcbecf0ed9ae8e017239180"
+    },
+    {
+      "id": "AQ02-M30-missing-TRACE",
+      "kind": "sanitized-trace",
+      "relativePath": "AQ02-M30-missing.json",
+      "sha256": "060bcebd5ea285b1dd3af662bb9f18b50781ebfdd46e367a2d00d00c5fc7f714"
+    },
+    {
+      "id": "AQ02-M31-repeated-TRACE",
+      "kind": "sanitized-trace",
+      "relativePath": "AQ02-M31-repeated.json",
+      "sha256": "0fcec793b67aaff093aa44e16d24971a4bee3429b4fc9066b9f8c74caa2ef381"
+    },
+    {
+      "id": "AQ02-M31-race-TRACE",
+      "kind": "sanitized-trace",
+      "relativePath": "AQ02-M31-race.json",
+      "sha256": "2122e26bc98528a2bd61fe31dc377a35389ad7153acc265dabef7f5e2e986554"
+    },
+    {
+      "id": "AQ02-M34-registered-TRACE",
+      "kind": "sanitized-trace",
+      "relativePath": "AQ02-M34-registered.json",
+      "sha256": "1898fc22cb05ca89cfef9df33b92902f9341ed64b64ca0a6da90fc16ce6819ee"
+    },
+    {
+      "id": "AQ02-M34-missing-TRACE",
+      "kind": "sanitized-trace",
+      "relativePath": "AQ02-M34-missing.json",
+      "sha256": "f0bfd88b83225de9bb5d8fb3087ee465bcc435c5d3669123499a2867eeed26d2"
+    },
+    {
+      "id": "AQ02-M34-unknown-TRACE",
+      "kind": "sanitized-trace",
+      "relativePath": "AQ02-M34-unknown.json",
+      "sha256": "bb9d51c5fb0d6c3fcff7348abf9caa5b556df19f5054c249213366ac8ebcbedd"
+    },
+    {
+      "id": "AQ02-M35-codex-TRACE",
+      "kind": "sanitized-trace",
+      "relativePath": "AQ02-M35-codex.json",
+      "sha256": "0a80710c5462c6fc77392375acbec31481aa6d1d42a8dbec49bf98981a51e0eb"
+    },
+    {
+      "id": "AQ02-M35-unknown-TRACE",
+      "kind": "sanitized-trace",
+      "relativePath": "AQ02-M35-unknown.json",
+      "sha256": "cfefbdab72c9634d636265a8121c118f25729c52142e4068157c91cd9c121fa4"
+    },
+    {
+      "id": "AQ02-M36-model-reload-TRACE",
+      "kind": "sanitized-trace",
+      "relativePath": "AQ02-M36-model-reload.json",
+      "sha256": "6b4bb70e7522456dce8daab24788541d893da3fbfe59c958c1942e37a44a5024"
+    }
+  ]
+}

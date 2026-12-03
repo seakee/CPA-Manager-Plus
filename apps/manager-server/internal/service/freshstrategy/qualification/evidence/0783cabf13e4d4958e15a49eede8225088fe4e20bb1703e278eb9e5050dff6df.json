@@ -1,0 +1,33 @@
+{
+  "schemaVersion": 1,
+  "contractId": "cpamp-cpa-v8-qualification",
+  "revision": "fresh-legacy-managed-stage-v8-r1",
+  "candidate": {
+    "id": "CPA8-8.1.12-linux-arm64-plugin",
+    "os": "linux",
+    "arch": "arm64",
+    "platform": "linux/arm64",
+    "assetName": "CLIProxyAPI_8.1.12_linux_aarch64.tar.gz",
+    "declaredSha256": "365bf58cf027b94e4d29dc478932bbd1e4ee909beba00c7c39ad04d922d534ab",
+    "artifactId": "sha256:6dbfa3b75bdbf6cb7ac082e28e6c81f6824b0a6efb708ef320fe380fe866d385"
+  },
+  "profiles": [
+    {
+      "id": "CPA8-STAGE-r1"
+    }
+  ],
+  "cases": [
+    {
+      "id": "fresh-legacy-managed-stage-v8-r1",
+      "profileRefs": [
+        "CPA8-STAGE-r1"
+      ],
+      "proofScope": "fresh-legacy-staging-transition"
+    }
+  ],
+  "legacySource": {
+    "version": "v8.1.12",
+    "archiveSha256": "365bf58cf027b94e4d29dc478932bbd1e4ee909beba00c7c39ad04d922d534ab",
+    "binarySha256": "6dbfa3b75bdbf6cb7ac082e28e6c81f6824b0a6efb708ef320fe380fe866d385"
+  }
+}

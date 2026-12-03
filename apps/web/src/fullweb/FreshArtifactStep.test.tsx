@@ -16,7 +16,7 @@ const DIGEST = 'sha256:' + 'b'.repeat(64);
 function makeStatus(overrides: Partial<ArtifactStatus> = {}): ArtifactStatus {
   return {
     schemaVersion: 1,
-    pinned: { version: '8.0.55', artifactId: DIGEST },
+    pinned: { version: '8.1.12', artifactId: DIGEST },
     active: null,
     required: true,
     operation: null,
@@ -120,7 +120,7 @@ describe('FreshArtifactStep', () => {
       renderer = create(<FreshArtifactStep transport={transport} onReady={onReady} />);
     });
 
-    expect(byID('artifact-pinned-version').props.children).toBe('8.0.55');
+    expect(byID('artifact-pinned-version').props.children).toBe('8.1.12');
     expect(byID('artifact-pinned-digest').props.children).toBe(DIGEST);
     expect(byID('artifact-probe-status').props['data-probe']).toBe('reachable');
     expect(byID('artifact-source-github').props['aria-pressed']).toBe(true);
@@ -263,7 +263,7 @@ describe('FreshArtifactStep', () => {
     await click('artifact-source-upload');
     const tooLargeFile = {
       size: ARTIFACT_MAX_UPLOAD_BYTES + 1,
-      name: 'CLIProxyAPI_8.0.55_linux_amd64.tar.gz',
+      name: 'CLIProxyAPI_8.1.12_linux_amd64.tar.gz',
     } as unknown as File;
     await act(async () => {
       await byID('artifact-upload-input').props.onChange({
@@ -847,7 +847,7 @@ describe('FreshArtifactStep', () => {
 
     expect(renderer!.root.findAllByProps({ className: 'artifact-step-header' })).toHaveLength(0);
     expect(byID('custom-leading-action')).toBeTruthy();
-    expect(JSON.stringify(renderer!.toJSON())).toContain('CLIProxyAPI_8.0.55_linux_<arch>.tar.gz');
+    expect(JSON.stringify(renderer!.toJSON())).toContain('CLIProxyAPI_8.1.12_linux_<arch>.tar.gz');
     expect(JSON.stringify(renderer!.toJSON())).not.toContain('CLIProxyAPI_<version>');
 
     await click('artifact-source-upload');

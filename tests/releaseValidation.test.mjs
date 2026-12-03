@@ -619,6 +619,32 @@ describe('v2 beta release content continuity', () => {
       },
     });
 
+    const beta3Tag = 'v2.0.0-beta.3';
+    const beta3Blob = (lang) =>
+      `https://github.com/cpamp-hq/cpamp/blob/${beta3Tag}/docs/release-notes/${beta3Tag}-${lang}.md`;
+    const makeBeta3Notes = (minimumCpaVersion) => ({
+      [`docs/release-notes/${beta3Tag}-zh.md`]: `# CPAMP ${beta3Tag}\n\n> [English ->](${beta3Blob('en')}) · [日本語 ->](${beta3Blob('ja')})\n\n<!-- cpamp-update\n${JSON.stringify({ ...trilingualMeta, compatibility: { minimum_cpa_version: minimumCpaVersion } }, null, 2)}\n-->\n\n## 反馈与交流\n- [GitHub Issues](${issuesUrl})\n- [Telegram](${tgUrl})\n- [QQ](${qqUrl})\n`,
+      [`docs/release-notes/${beta3Tag}-en.md`]: `# CPAMP ${beta3Tag}\n\n> [中文 ->](${beta3Blob('zh')}) · [日本語 ->](${beta3Blob('ja')})\n\n## Feedback\n- [GitHub Issues](${issuesUrl})\n`,
+      [`docs/release-notes/${beta3Tag}-ja.md`]: `# CPAMP ${beta3Tag}\n\n> [中文 ->](${beta3Blob('zh')}) · [English ->](${beta3Blob('en')})\n\n## フィードバック\n- [GitHub Issues](${issuesUrl})\n`,
+      [`docs/release-posts/${beta3Tag}-telegram.html`]: `<b>CPAMP ${beta3Tag}</b>\n\n• Release update`,
+    });
+    const runBeta3Content = (minimumCpaVersion) => {
+      const files = makeBeta3Notes(minimumCpaVersion);
+      const resolveKey = (filePath) =>
+        Object.keys(files).find(
+          (rel) => files[rel] !== undefined && (filePath === rel || filePath.endsWith(`/${rel}`))
+        );
+      return validateReleaseContent({
+        tag: beta3Tag,
+        dryRun: true,
+        allowV2Beta: true,
+        fileExists: (filePath) => Boolean(resolveKey(filePath)),
+        readFile: (filePath) => files[resolveKey(filePath)],
+      });
+    };
+    expect(() => runBeta3Content('v8.0.55')).toThrow(/minimum_cpa_version v8\.1\.12/);
+    expect(runBeta3Content('v8.1.12').paths.chinese).toBe(`docs/release-notes/${beta3Tag}-zh.md`);
+
     // Missing -ja.md fails v2 validation.
     expect(() => runV2Content({ [`docs/release-notes/${tag}-ja.md`]: undefined })).toThrow(
       `Missing required release files: docs/release-notes/${tag}-ja.md`
@@ -1074,13 +1100,13 @@ describe('v2 slot archive verification in verify-published-release', () => {
       source_commit: commit,
       platforms: ['linux/amd64', 'linux/arm64'],
       cpa: {
-        version: '8.0.55',
+        version: '8.1.12',
         artifacts: {
           'linux/amd64': {
-            artifact_id: 'sha256:e48c85c75a19adae186cbee590f6e6143fd8085417d8066b545e8533877175f7',
+            artifact_id: 'sha256:7ab39886b124b7841534de2473cb56d2e06f3a645d9833b4e6587beb62f89c74',
           },
           'linux/arm64': {
-            artifact_id: 'sha256:4a5b43cc3700d36c72b7c1953e9b11eca0888c13b789ea2f99471117504a7d5d',
+            artifact_id: 'sha256:6dbfa3b75bdbf6cb7ac082e28e6c81f6824b0a6efb708ef320fe380fe866d385',
           },
         },
       },
@@ -1150,7 +1176,7 @@ describe('v2 slot archive verification in verify-published-release', () => {
         minimum_direct_upgrade_version: 'v2.0.0-beta.1',
         upgrade_guide_url: 'https://cpamp-docs.seakee.dev/next/operations/update.html',
       },
-      compatibility: { minimum_cpa_version: 'v8.0.55' },
+      compatibility: { minimum_cpa_version: 'v8.1.12' },
     })}\n-->`;
     const info = generateReleaseInfo(tag, commit, notes, {
       dryRun: true,
@@ -1364,7 +1390,7 @@ describe('v2 slot archive verification in verify-published-release', () => {
           minimum_direct_upgrade_version: 'v2.0.0-beta.1',
           upgrade_guide_url: 'https://cpamp-docs.seakee.dev/next/operations/update.html',
         },
-        compatibility: { minimum_cpa_version: 'v8.0.55' },
+        compatibility: { minimum_cpa_version: 'v8.1.12' },
       })}\n-->\n`
     );
     const pairingPath = path.join(dryAssetsDir, 'embedded-release-pairing.json');

@@ -37,6 +37,7 @@ class Host:
         self.extended = self.restarted = False
         self.pending_restart = None
         self.restart_failure = None
+        self.arch = self.pin = ""
         self.result = "STOP"
 
     def record(self, case):
@@ -93,13 +94,23 @@ print(json.dumps({'code':r.status,'body':b.decode()}))
         assert self.authority("admit", expectedSHA256=self.disk_hash())[0] == 200
         self.record("Host source admitted before first CPA child; prehashed Management credential")
 
+    def resolve_pin(self):
+        if self.pin:
+            return self.pin
+        runtime_image = json.loads(original("docker", "inspect", self.runtime))[0]["Image"]
+        metadata = json.loads(original("docker", "image", "inspect", runtime_image))[0]
+        assert metadata["Os"] == "linux" and metadata["Architecture"] in s1.PINS
+        self.arch = metadata["Architecture"]
+        self.pin = s1.PINS[self.arch]
+        return self.pin
+
     def lifecycle(self, action):
         code, status = self.http(9081, "/v1/runtime/status", key=self.token)
         assert code == 200
         q = dict(operationId="b1-" + secrets.token_hex(12), expectedRuntimeIdentity=status["runtimeIdentity"],
                  expectedRuntimeGeneration=status["runtimeGeneration"])
         if action == "start":
-            q["expectedActiveArtifactId"] = "sha256:" + s1.PIN
+            q["expectedActiveArtifactId"] = "sha256:" + self.resolve_pin()
         code, v = self.http(9081, "/v1/runtime/operations/" + action, "POST", q, self.token)
         assert code == 200 and v["state"] == "succeeded", (action, code)
         if action in ("start", "restart"):
@@ -311,7 +322,7 @@ def main():
         out = pathlib.Path(sys.argv[1])
         if out.exists():
             (out / "b1.json").write_text(json.dumps(dict(result=host.result, cases=host.events,
-                runtimeTarget="v8-amd64-loopback-proof", ordinaryRuntime="UNCHANGED",
+                runtimeTarget=f"v8-{host.arch or 'amd64'}-loopback-proof", ordinaryRuntime="UNCHANGED",
                 hostBoundary="trusted Docker/root maintains exclusive resources throughout the lease; no production qualification",
                 B2="NO PUBLIC API OR UI; Host test driver only"), indent=2)+"\n")
 

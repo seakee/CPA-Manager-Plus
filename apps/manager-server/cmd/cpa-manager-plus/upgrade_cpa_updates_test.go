@@ -398,6 +398,7 @@ func TestUpgradeManagedCPAUpdateAuthorityIdentityLifecycleAndRecovery(t *testing
 		}); err != nil {
 			t.Fatalf("attachCompletedUpgradeRouting: %v", err)
 		}
+		serverApp.AppContext().CPAUpdateService.WithClock(func() time.Time { return checkedAt })
 		canonicalOwner := desiredStore.(upgradeDesiredStateStore).owner
 		adapter := upgradeRuntimeClientAdapter{owner: canonicalOwner}
 
@@ -977,6 +978,7 @@ func TestUpgradeExternalCPAUpdateReadOnlyFencedCredentialsAndEmbeddedEnvIsolatio
 	}); err != nil {
 		t.Fatalf("attachCompletedUpgradeRouting: %v", err)
 	}
+	serverApp.AppContext().CPAUpdateService.WithClock(func() time.Time { return checkedAt })
 	canonicalOwner := desiredStore.(upgradeDesiredStateStore).owner
 	if canonicalOwner.runtime != nil {
 		t.Fatal("External Upgrade retained non-nil Embedded runtime client")

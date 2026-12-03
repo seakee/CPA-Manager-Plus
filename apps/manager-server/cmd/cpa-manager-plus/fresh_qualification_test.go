@@ -16,10 +16,20 @@ import (
 	"github.com/seakee/cpa-manager-plus/apps/manager-server/internal/config"
 	"github.com/seakee/cpa-manager-plus/apps/manager-server/internal/domain/bootstrap"
 	"github.com/seakee/cpa-manager-plus/apps/manager-server/internal/repository/freshstore"
+	"github.com/seakee/cpa-manager-plus/apps/manager-server/internal/service/cpa"
 	"github.com/seakee/cpa-manager-plus/apps/manager-server/internal/service/fresh"
 	"github.com/seakee/cpa-manager-plus/apps/manager-server/internal/service/freshstrategy"
 	"github.com/seakee/cpa-manager-plus/apps/manager-server/internal/service/legacypreflight"
 )
+
+func currentProductionCPAArtifactID(t *testing.T) string {
+	t.Helper()
+	_, _, binarySHA256, ok := cpa.CurrentAcceptedLegacyManagedProfile()
+	if !ok {
+		t.Fatal("unsupported test architecture for production CPA artifact")
+	}
+	return "sha256:" + binarySHA256
+}
 
 func TestFreshProductionQualificationCannotBeExtendedByHTTPOrRestart(t *testing.T) {
 	ctx := context.Background()
@@ -78,7 +88,7 @@ func TestFreshProductionQualificationCannotBeExtendedByHTTPOrRestart(t *testing.
 				"attemptId": strings.Repeat("a", 32),
 				"baseUrl":   "http://127.0.0.1:1", "managementKey": "private-source-secret",
 				"expectedRuntimeIdentity": "claimed-runtime", "expectedRuntimeGeneration": 7,
-				"expectedArtifactId": "sha256:e48c85c75a19adae186cbee590f6e6143fd8085417d8066b545e8533877175f7",
+				"expectedArtifactId": currentProductionCPAArtifactID(t),
 			}
 			for _, injected := range []string{"", "qualification", "qualifiedArtifactId", "adoptionCiphertext", "adoptionResources"} {
 				if injected != "" {

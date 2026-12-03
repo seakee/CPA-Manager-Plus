@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io/fs"
+	"runtime"
 	"slices"
 	"strings"
 
@@ -48,14 +49,20 @@ type qualifiedConsumer struct {
 	AdoptionResources []bootstrap.AdoptionResourceDecision
 }
 
+var requiredQualificationPlatforms = []string{"linux/amd64", "linux/arm64"}
+
 type productionRecord struct {
-	SchemaVersion        int                     `json:"schemaVersion"`
-	ManagementGeneration string                  `json:"managementGeneration"`
-	ImplementationSHA256 string                  `json:"implementationSha256"`
-	ArchiveSHA256        string                  `json:"archiveSha256"`
-	BinarySHA256         string                  `json:"binarySha256"`
-	ArtifactID           model.RuntimeArtifactID `json:"artifactId"`
-	Consumers            []consumerRecord        `json:"consumers"`
+	SchemaVersion        int                                 `json:"schemaVersion"`
+	ManagementGeneration string                              `json:"managementGeneration"`
+	ImplementationSHA256 string                              `json:"implementationSha256"`
+	Platforms            map[string]platformQualificationSet `json:"platforms"`
+}
+
+type platformQualificationSet struct {
+	ArchiveSHA256 string                  `json:"archiveSha256"`
+	BinarySHA256  string                  `json:"binarySha256"`
+	ArtifactID    model.RuntimeArtifactID `json:"artifactId"`
+	Consumers     []consumerRecord        `json:"consumers"`
 }
 
 type consumerRecord struct {
@@ -92,13 +99,13 @@ const (
 
 	applicabilitySourceNone       = "none"
 	applicabilitySourceV8Read     = "bounded_v8_direct_safe_read"
-	applicabilitySourceLegacyRead = "pinned_legacy_cpa_v8_0_55_direct_safe_read"
+	applicabilitySourceLegacyRead = "pinned_legacy_cpa_v8_1_12_direct_safe_read"
 
 	applicabilityDestinationExternal  = "external_connection"
 	applicabilityDestinationRuntimeV1 = "manager_runtime_private_v1"
 
 	applicabilityConfigV8         = "cpa_v8"
-	applicabilityConfigLegacyToV8 = "cpa_v8_0_55_source_to_cpa_v8_destination"
+	applicabilityConfigLegacyToV8 = "cpa_v8_1_12_source_to_cpa_v8_destination"
 
 	applicabilityModeNewManaged   = "fresh_new_managed"
 	applicabilityModeExternal     = "fresh_connect_external"
@@ -115,7 +122,7 @@ const (
 	limitationReadOnlyBoundedRead    = "read_only_bounded_safe_read"
 	limitationDirectTransport        = "direct_transport_no_proxy_no_redirect"
 	limitationClientAPIKeysOnly      = "client_api_keys_only"
-	limitationLegacyProfile          = "legacy_source_profile_cpa_v8_0_55"
+	limitationLegacyProfile          = "legacy_source_profile_cpa_v8_1_12"
 	limitationSourcePreserved        = "source_preserved"
 	limitationGatewayPending         = "gateway_pending"
 )
@@ -226,7 +233,18 @@ func NewProduction(options Options) *Service {
 	return &Service{options: options, production: true, consumers: consumers}
 }
 
+func currentQualificationPlatform() string {
+	return "linux/" + runtime.GOARCH
+}
+
 func loadProductionQualification(files fs.FS) (map[consumerKey]qualifiedConsumer, error) {
+	return loadProductionQualificationForPlatform(files, currentQualificationPlatform())
+}
+
+func loadProductionQualificationForPlatform(files fs.FS, targetPlatform string) (map[consumerKey]qualifiedConsumer, error) {
+	if !slices.Contains(requiredQualificationPlatforms, targetPlatform) {
+		return nil, errProductionQualification
+	}
 	data, err := fs.ReadFile(files, "qualification/consumer.json")
 	if err != nil {
 		return nil, errProductionQualification
@@ -240,14 +258,42 @@ func loadProductionQualification(files fs.FS) (map[consumerKey]qualifiedConsumer
 	// This one checked-in record has canonical JSON bytes. Round-trip equality
 	// also rejects duplicate, missing, case-folded and trailing JSON fields.
 	canonical, err := json.MarshalIndent(record, "", "  ")
-	if err != nil || !bytes.Equal(data, append(canonical, '\n')) || record.SchemaVersion != 1 ||
+	if err != nil || !bytes.Equal(data, append(canonical, '\n')) || record.SchemaVersion != 2 ||
 		record.ManagementGeneration != bootstrap.CPAManagementGenerationV8 ||
-		!hexDigest(record.ArchiveSHA256, 64) || !hexDigest(record.BinarySHA256, 64) ||
-		string(record.ArtifactID) != "sha256:"+record.BinarySHA256 || len(record.Consumers) != 4 {
+		len(record.Platforms) != len(requiredQualificationPlatforms) {
 		return nil, errProductionQualification
 	}
-	consumers := make(map[consumerKey]qualifiedConsumer)
-	for _, consumer := range record.Consumers {
+	// Validate every required platform completely before returning the target
+	// platform's consumers so corruption or drift on either architecture fails
+	// closed everywhere.
+	byPlatform := make(map[string]map[consumerKey]qualifiedConsumer, len(requiredQualificationPlatforms))
+	for _, platform := range requiredQualificationPlatforms {
+		set, ok := record.Platforms[platform]
+		if !ok {
+			return nil, errProductionQualification
+		}
+		consumers, err := validatePlatformQualificationSet(files, record, platform, set)
+		if err != nil {
+			return nil, errProductionQualification
+		}
+		byPlatform[platform] = consumers
+	}
+	selected, ok := byPlatform[targetPlatform]
+	if !ok {
+		return nil, errProductionQualification
+	}
+	return selected, nil
+}
+
+func validatePlatformQualificationSet(files fs.FS, record productionRecord, platform string, set platformQualificationSet) (map[consumerKey]qualifiedConsumer, error) {
+	_, wantArchive, wantBinary, ok := cpa.AcceptedLegacyManagedProfile(platform)
+	if !ok || !hexDigest(set.ArchiveSHA256, 64) || !hexDigest(set.BinarySHA256, 64) ||
+		set.ArchiveSHA256 != wantArchive || set.BinarySHA256 != wantBinary ||
+		string(set.ArtifactID) != "sha256:"+set.BinarySHA256 || len(set.Consumers) != 4 {
+		return nil, errProductionQualification
+	}
+	consumers := make(map[consumerKey]qualifiedConsumer, len(set.Consumers))
+	for _, consumer := range set.Consumers {
 		key := consumerKey{consumer.Strategy, consumer.SourceClass}
 		profiles := requiredConsumerProfiles(key)
 		if len(profiles) == 0 || len(consumer.Evidence) != len(profiles) || consumer.Limitations == nil ||
@@ -294,8 +340,8 @@ func loadProductionQualification(files fs.FS) (map[consumerKey]qualifiedConsumer
 				return nil, errProductionQualification
 			}
 			for _, evidence := range consumer.Evidence {
-				if err := verifyProfileEvidence(files, record, evidence); err != nil {
-					return nil, err
+				if err := verifyProfileEvidence(files, platform, set, evidence); err != nil {
+					return nil, errProductionQualification
 				}
 			}
 			qualified.Qualification.ArtifactQualified = key.Strategy == bootstrap.NewManaged
@@ -303,23 +349,23 @@ func loadProductionQualification(files fs.FS) (map[consumerKey]qualifiedConsumer
 			if key.Class == bootstrap.AdoptLegacyManaged {
 				// Transition authority is independent of the source/profile
 				// evidence and must be validated explicitly.
-				if err := verifyLegacyTransition(files, record, consumer); err != nil {
-					return nil, err
+				if err := verifyLegacyTransition(files, platform, set, consumer); err != nil {
+					return nil, errProductionQualification
 				}
 				qualified.Qualification.StagingV8TransitionQualified = true
 			}
 			if qualified.Qualification.ArtifactQualified {
-				qualified.ArtifactID = record.ArtifactID
+				qualified.ArtifactID = set.ArtifactID
 			}
 			if consumer.AdoptionEvidence != nil {
 				// Resource replay authority is independent of the source
 				// profile, the retained r4 background report and the legacy
 				// transition. Only its own class-specific chain may grant it.
-				authorized, err := verifyAdoptionResourceEvidence(files, record, consumer, key.Class)
+				authorized, err := verifyAdoptionResourceEvidence(files, platform, set, consumer, key.Class)
 				if err != nil {
-					return nil, err
+					return nil, errProductionQualification
 				}
-				qualified.ArtifactID = record.ArtifactID
+				qualified.ArtifactID = set.ArtifactID
 				// One decision per authorized reference: the kinds the real-CPA run
 				// actually exercised, capped by the rules. A kind the source class
 				// cannot carry is not authorized, so it is not migrated either.
@@ -341,6 +387,64 @@ func loadProductionQualification(files fs.FS) (map[consumerKey]qualifiedConsumer
 		consumers[key] = qualified
 	}
 	return consumers, nil
+}
+
+type qualificationPlatformSpec struct {
+	candidateID         string
+	osName              string
+	goArch              string
+	assetName           string
+	aqModeProfilePrefix string
+}
+
+func expectedPlatformSpec(platform string) (qualificationPlatformSpec, bool) {
+	switch platform {
+	case "linux/amd64":
+		return qualificationPlatformSpec{
+			candidateID:         "CPA8-8.1.12-linux-amd64-plugin",
+			osName:              "linux",
+			goArch:              "amd64",
+			assetName:           "CLIProxyAPI_8.1.12_linux_amd64.tar.gz",
+			aqModeProfilePrefix: "linux-amd64-network-none-",
+		}, true
+	case "linux/arm64":
+		return qualificationPlatformSpec{
+			candidateID:         "CPA8-8.1.12-linux-arm64-plugin",
+			osName:              "linux",
+			goArch:              "arm64",
+			assetName:           "CLIProxyAPI_8.1.12_linux_aarch64.tar.gz",
+			aqModeProfilePrefix: "linux-arm64-network-none-",
+		}, true
+	default:
+		return qualificationPlatformSpec{}, false
+	}
+}
+
+func validAQCandidatePlatform(platform, id, osName, arch, assetName string) bool {
+	spec, ok := expectedPlatformSpec(platform)
+	if !ok {
+		return false
+	}
+	return id != "" && osName != "" && arch != "" && assetName != "" &&
+		id == spec.candidateID && osName == spec.osName && arch == spec.goArch && assetName == spec.assetName
+}
+
+func validGoCandidatePlatform(platform, id, osName, arch, declaredPlatform, assetName string) bool {
+	spec, ok := expectedPlatformSpec(platform)
+	if !ok {
+		return false
+	}
+	return id != "" && osName != "" && arch != "" && declaredPlatform != "" && assetName != "" &&
+		id == spec.candidateID && osName == spec.osName && arch == spec.goArch &&
+		declaredPlatform == platform && assetName == spec.assetName
+}
+
+func validReportRuntime(platform string, rt *evidenceRuntime) bool {
+	spec, ok := expectedPlatformSpec(platform)
+	if !ok || rt == nil {
+		return false
+	}
+	return rt.Platform == platform && rt.Arch == spec.goArch
 }
 
 // adoptionResourceKindScope returns the resource kind and scope of one migrated
@@ -408,7 +512,11 @@ func pinnedEvidence(files fs.FS, digest, extension string) ([]byte, error) {
 // Hashes bind the original immutable bytes, including fields outside these
 // projections. Independent acceptance still owns coverage, limitations and
 // applicability; this loader does not run or reinterpret AQ qualification.
-func verifyProfileEvidence(files fs.FS, record productionRecord, evidence profileEvidence) error {
+func verifyProfileEvidence(files fs.FS, platform string, set platformQualificationSet, evidence profileEvidence) error {
+	spec, ok := expectedPlatformSpec(platform)
+	if !ok {
+		return errProductionQualification
+	}
 	manifestBytes, err := pinnedEvidence(files, evidence.ManifestSHA256, ".json")
 	if err != nil {
 		return err
@@ -421,7 +529,7 @@ func verifyProfileEvidence(files fs.FS, record productionRecord, evidence profil
 		SchemaVersion int
 		ContractID    string
 		Revision      string
-		Candidate     struct{ ID, DeclaredSHA256 string }
+		Candidate     struct{ ID, OS, Arch, AssetName, DeclaredSHA256 string }
 		Profiles      []struct{ ID string }
 		Cases         []struct {
 			ID, ProofScope string
@@ -431,9 +539,18 @@ func verifyProfileEvidence(files fs.FS, record productionRecord, evidence profil
 	var report struct {
 		SchemaVersion                                int
 		ContractID, ManifestRevision, ManifestSHA256 string
-		Run                                          struct{ ID, RunnerCommit string }
-		ArtifactObservation                          struct{ CandidateRef, Provenance, ObservedArchiveSHA256, ObservedBinarySHA256 string }
-		Results                                      []struct {
+		Run                                          struct {
+			ID               string `json:"id"`
+			RunnerCommit     string `json:"runnerCommit"`
+			FixtureInputRefs []struct {
+				FixtureRef      string `json:"fixtureRef"`
+				Revision        string `json:"revision"`
+				ConfigProfileID string `json:"configProfileId"`
+				ModeProfileID   string `json:"modeProfileId"`
+			} `json:"fixtureInputRefs"`
+		}
+		ArtifactObservation struct{ CandidateRef, Provenance, ObservedArchiveSHA256, ObservedBinarySHA256 string }
+		Results             []struct {
 			CaseRef, ExecutionState, AssertionOutcome, Capability string
 			EvidenceRefs                                          []string
 		}
@@ -442,13 +559,21 @@ func verifyProfileEvidence(files fs.FS, record productionRecord, evidence profil
 	if json.Unmarshal(manifestBytes, &manifest) != nil || json.Unmarshal(reportBytes, &report) != nil ||
 		manifest.SchemaVersion != 1 || report.SchemaVersion != 1 || manifest.ContractID != "cpamp-cpa-v8-qualification" ||
 		report.ContractID != manifest.ContractID || report.ManifestRevision != manifest.Revision ||
-		report.ManifestSHA256 != evidence.ManifestSHA256 || report.Run.RunnerCommit != evidence.ImplementationHead ||
+		report.ManifestSHA256 != evidence.ManifestSHA256 || report.Run.ID == "" ||
+		report.Run.RunnerCommit != evidence.ImplementationHead ||
+		!validAQCandidatePlatform(platform, manifest.Candidate.ID, manifest.Candidate.OS, manifest.Candidate.Arch, manifest.Candidate.AssetName) ||
+		len(report.Run.FixtureInputRefs) == 0 ||
 		report.ArtifactObservation.CandidateRef != manifest.Candidate.ID ||
 		report.ArtifactObservation.Provenance != "locally-verified" ||
-		manifest.Candidate.DeclaredSHA256 != record.ArchiveSHA256 ||
-		report.ArtifactObservation.ObservedArchiveSHA256 != record.ArchiveSHA256 ||
-		report.ArtifactObservation.ObservedBinarySHA256 != record.BinarySHA256 || len(evidence.CaseRefs) == 0 {
+		manifest.Candidate.DeclaredSHA256 != set.ArchiveSHA256 ||
+		report.ArtifactObservation.ObservedArchiveSHA256 != set.ArchiveSHA256 ||
+		report.ArtifactObservation.ObservedBinarySHA256 != set.BinarySHA256 || len(evidence.CaseRefs) == 0 {
 		return errProductionQualification
+	}
+	for _, ref := range report.Run.FixtureInputRefs {
+		if !strings.HasPrefix(ref.ModeProfileID, spec.aqModeProfilePrefix) {
+			return errProductionQualification
+		}
 	}
 	if !slices.ContainsFunc(manifest.Profiles, func(p struct{ ID string }) bool { return p.ID == evidence.Profile }) {
 		return errProductionQualification

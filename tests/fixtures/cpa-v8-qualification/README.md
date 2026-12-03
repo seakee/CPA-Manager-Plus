@@ -267,12 +267,13 @@ regressions. `createManagementManifest()` returns the frozen r2 catalogue.
 | Planning repository commit      | `b654d625902c0e810f9bfc581aa17c35f4b0cff0`                                |
 | Gate blob                       | `d5367e63d4feda5854d0639746c18d6a78e0b274`                                |
 | Profile composition             | r1: 16 operations, seven profiles, five required selections               |
-| Tool base                       | Node 24.13.0 bookworm-slim, Linux amd64                                   |
-| Tool base manifest digest       | `sha256:46feb5752989c05b8606e6323fbbc3db667d14ade1c24f5d0d44d9ca9909d607` |
+| Tool base                       | Node 24.13.0 bookworm-slim, Linux amd64/arm64                             |
+| Tool base manifest digest       | `sha256:4660b1ca8b28d6d1906fd644abe34b2ed81d15434d26d845ef0aced307cf4b6f` |
 
-The candidate archive/version/commit/digest are unchanged from r1 below. The
-Python helper pins the archive size to 22,952,865 bytes, audits exactly five
-regular members, verifies ELF64/little-endian/x86-64 and records the binary hash.
+The candidate archive/version/commit/digest match the pinned `v8.1.12` entries in
+Frozen inputs below. The Python helper pins the archive size (28,525,224 bytes
+for amd64, 25,649,290 bytes for arm64), audits its members, verifies ELF64
+little-endian machine architecture (x86-64 or AArch64), and records the binary hash.
 It uses Python 3.11+ stdlib and never downloads or executes an archive member.
 An existing staging destination, links, unsafe ownership/modes, changed input,
 CRC/truncation, oversized metadata and input limits cause rejection and cleanup.
@@ -322,12 +323,12 @@ docker create --name "$AQ02_CONTAINER" --platform linux/amd64 \
   --user "$(id -u)" --init --read-only --network none \
   --cap-drop ALL --security-opt no-new-privileges \
   --pids-limit 128 --memory 1g --cpus 2 \
-  --mount "type=bind,src=$AQ02_ARCHIVE,dst=/input/CLIProxyAPI_8.0.55_linux_amd64.tar.gz,readonly" \
+  --mount "type=bind,src=$AQ02_ARCHIVE,dst=/input/CLIProxyAPI_8.1.12_linux_amd64.tar.gz,readonly" \
   --mount "type=bind,src=$AQ02_RUN_DIR/manifest.json,dst=/run/aq02-manifest.json,readonly" \
   --mount "type=bind,src=$AQ02_RUN_DIR/inspect.json,dst=/run/aq02-isolation.json,readonly" \
   --mount "type=bind,src=$AQ02_RUN_DIR/output,dst=/work" \
   "$AQ02_IMAGE_DIGEST" --run --manifest /run/aq02-manifest.json \
-  --archive /input/CLIProxyAPI_8.0.55_linux_amd64.tar.gz \
+  --archive /input/CLIProxyAPI_8.1.12_linux_amd64.tar.gz \
   --output-parent /work --case-set management-r2
 docker inspect "$AQ02_CONTAINER" --format '{{json .}}' > "$AQ02_RUN_DIR/inspect.json"
 docker start --attach "$AQ02_CONTAINER"
@@ -423,9 +424,11 @@ mandatory selections and two disabled optional selections.
 | Planning repository commit                       | 85d4f9942049fb3fdbf8358a5d8a9d7624f110bd                          |
 | CPA v8 Gate blob                                 | 779860b2126a95b1878af6645497e95419ce1775                          |
 | Explicitly selected local v2 implementation base | f5d12c6ca4af1f36f087e8acd28e565c5a0ae655                          |
-| Source-observed CPA candidate                    | v8.0.55 at e6e5708e677adb2463d45accdd24bc9fd028ddd8               |
-| Candidate artifact                               | Linux amd64 plugin variant, CLIProxyAPI_8.0.55_linux_amd64.tar.gz |
-| Declared archive SHA256                          | 4cd593251db85e50c820f42e6ea5cecdd05f902201d3dbdb025671d4f306a123  |
+| Source-observed CPA candidate                    | v8.1.12 at 1c0d1cd5fea1cb2aeda5a06358bf74ae9277a3cd                                                              |
+| Candidate artifact (amd64)                       | Linux amd64 plugin variant, CLIProxyAPI_8.1.12_linux_amd64.tar.gz                                                |
+| Declared archive SHA256 (amd64)                  | 0632a5ddb077b2ed2e8be4545a555407d2117da2e976dd80ec200116817e42ec                                                 |
+| Candidate artifact (arm64)                       | Linux arm64 plugin variant, CLIProxyAPI_8.1.12_linux_aarch64.tar.gz                                              |
+| Declared archive SHA256 (arm64)                  | 365bf58cf027b94e4d29dc478932bbd1e4ee909beba00c7c39ad04d922d534ab                                                 |
 
 The draft was shaped against v2 at 58076c6e26c372f179695d6754e3dc306190191f.
 The selected local base predates PR #888; those five identity-consumer files do

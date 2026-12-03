@@ -53,10 +53,10 @@ test -s "${scratch_root}/data/usage.sqlite"
 test -s "${scratch_root}/data/data.key"
 
 # Runtime12/14/17/18/19 exercise the Manager-owned Runtime reconciler contract
-# on the default CPA v8.0.55 full bundle rather than the interactive Fresh setup
+# on the default CPA v8.1.12 full bundle rather than the interactive Fresh setup
 # wizard. Seed only the Manager compatibility bootstrap witness in this
 # disposable CI volume; /data/runtime remains absent so cpamp-launcher performs
-# genuine CPA v8.0.55 runtime initialization on startup.
+# genuine CPA v8.1.12 runtime initialization on startup.
 python3 - "${scratch_root}/data/usage.sqlite" <<'PY'
 import json
 import sqlite3

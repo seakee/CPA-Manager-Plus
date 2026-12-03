@@ -1060,10 +1060,8 @@ func TestOperatorOperationRespectsCancellationAndPreservesMutationBudgetWhileWai
 }
 
 func TestReconcilerAutoStartAndOperatorStopObservableInvariants(t *testing.T) {
-	const (
-		productionArtifactID = "sha256:e48c85c75a19adae186cbee590f6e6143fd8085417d8066b545e8533877175f7"
-		management           = externalAuthorityManagement
-	)
+	const management = externalAuthorityManagement
+	productionArtifactID := currentProductionCPAArtifactID(t)
 
 	t.Run("completed_managed_desired_running_auto_start_fences_external_across_restart_until_supervisor_generation_changes", func(t *testing.T) {
 		externalServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

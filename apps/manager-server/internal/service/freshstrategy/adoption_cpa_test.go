@@ -34,9 +34,8 @@ import (
 )
 
 const (
-	realCPA8BinarySHA256      = "e48c85c75a19adae186cbee590f6e6143fd8085417d8066b545e8533877175f7"
-	realCPA8ArchiveSHA256     = "4cd593251db85e50c820f42e6ea5cecdd05f902201d3dbdb025671d4f306a123"
-	realCPA8Version           = "v8.0.55"
+	realCPA8Version           = cpa.AcceptedLegacyManagedVersion
+	realCPA8HeaderVersion     = "8.1.12"
 	legacyTransitionOutputKey = "CPAMP_TEST_FRESH_TRANSITION_OUT"
 	legacyTransitionHeadKey   = "CPAMP_TEST_FRESH_TRANSITION_HEAD"
 	legacyTransitionTreeKey   = "CPAMP_TEST_FRESH_TRANSITION_TREE"
@@ -53,12 +52,32 @@ const (
 	destinationCpaGID  = "10001"
 )
 
+func realCPA8PlatformProfile(t *testing.T, platform string) (version, archiveSHA256, binarySHA256, candidateID string) {
+	t.Helper()
+	version, archiveSHA256, binarySHA256, ok := cpa.AcceptedLegacyManagedProfile(platform)
+	if !ok {
+		t.Fatalf("unsupported CPA qualification platform %q", platform)
+	}
+	arch := strings.TrimPrefix(platform, "linux/")
+	candidateID = "CPA8-" + strings.TrimPrefix(version, "v") + "-linux-" + arch + "-plugin"
+	return version, archiveSHA256, binarySHA256, candidateID
+}
+
+func currentRealCPA8Platform(t *testing.T) string {
+	t.Helper()
+	platform := "linux/" + runtime.GOARCH
+	if _, _, _, ok := cpa.AcceptedLegacyManagedProfile(platform); !ok {
+		t.Fatalf("unsupported CPA qualification platform %q", platform)
+	}
+	return platform
+}
+
 // These controlled-source runs are implementation evidence, not an independent
 // acceptance. Only the test constructor injects resource/profile qualification.
 //
-// The legacy_managed case points Fresh at a real pinned CPA v8.0.55 process
+// The legacy_managed case points Fresh at a real pinned CPA v8.1.12 process
 // started with a legacy-layout configuration document. The legacy v0 safe read
-// observes that process (`X-CPA-VERSION: 8.0.55`); the existing Supervisor
+// observes that process (`X-CPA-VERSION: 8.1.12`); the existing Supervisor
 // StageDestination child operation then creates the Manager-owned exact v8
 // destination, proving the staging-v8 transition without running any < v8
 // executable.
@@ -71,15 +90,17 @@ func TestAdoptionExactCPAV8WithSupervisor(t *testing.T) {
 	if legacyCPAPath == "" {
 		legacyCPAPath = cpaPath
 	}
-	if runtime.GOOS != "linux" || runtime.GOARCH != "amd64" {
-		t.Fatal("exact evidence requires linux/amd64")
+	if runtime.GOOS != "linux" || (runtime.GOARCH != "amd64" && runtime.GOARCH != "arm64") {
+		t.Fatal("exact evidence requires linux/amd64 or linux/arm64")
 	}
+	platform := currentRealCPA8Platform(t)
+	targetVersion, targetArchiveSHA256, targetBinarySHA256, _ := realCPA8PlatformProfile(t, platform)
 	data, err := os.ReadFile(cpaPath)
 	if err != nil {
 		t.Fatal(err)
 	}
 	digest := sha256.Sum256(data)
-	if hex.EncodeToString(digest[:]) != realCPA8BinarySHA256 {
+	if hex.EncodeToString(digest[:]) != targetBinarySHA256 {
 		t.Fatal("candidate executable digest mismatch")
 	}
 	for _, class := range []bootstrap.AdoptSourceClass{bootstrap.AdoptNetworkExisting, bootstrap.AdoptLegacyManaged} {
@@ -141,18 +162,18 @@ func TestAdoptionExactCPAV8WithSupervisor(t *testing.T) {
 			var source *exec.Cmd
 			if class == bootstrap.AdoptLegacyManaged {
 				if legacyCPAPath == "" {
-					t.Fatal("legacy_managed evidence requires pinned CPA v8.0.55 executable")
+					t.Fatalf("legacy_managed evidence requires pinned CPA %s executable", targetVersion)
 				}
 				legacyBytes, err := os.ReadFile(legacyCPAPath)
 				if err != nil {
 					t.Fatal(err)
 				}
 				legacyDigest := sha256.Sum256(legacyBytes)
-				if hex.EncodeToString(legacyDigest[:]) != cpa.AcceptedLegacyManagedBinarySHA256 {
-					t.Fatal("legacy_managed CPA executable does not match the accepted v8.0.55 source profile")
+				if hex.EncodeToString(legacyDigest[:]) != targetBinarySHA256 {
+					t.Fatalf("legacy_managed CPA executable does not match the accepted %s source profile for %s", targetVersion, platform)
 				}
-				if archive := os.Getenv("CPAMP_TEST_CPA_LEGACY_ARCHIVE_SHA256"); archive != "" && archive != cpa.AcceptedLegacyManagedArchiveSHA256 {
-					t.Fatal("legacy_managed CPA archive does not match the accepted v8.0.55 source profile")
+				if archive := os.Getenv("CPAMP_TEST_CPA_LEGACY_ARCHIVE_SHA256"); archive != "" && archive != targetArchiveSHA256 {
+					t.Fatalf("legacy_managed CPA archive does not match the accepted %s source profile for %s", targetVersion, platform)
 				}
 				_, sourcePort, _ := net.SplitHostPort(sourceAddr)
 				legacyConfig := map[string]any{
@@ -263,7 +284,7 @@ func TestAdoptionExactCPAV8WithSupervisor(t *testing.T) {
 			}
 			before := directoryDigest(t, sourceRoot)
 			manifest := filepath.Join(targetRoot, "artifact.json")
-			writeTestJSON(t, manifest, map[string]any{"schemaVersion": 1, "engine": "cpa", "version": realCPA8Version, "artifactId": "sha256:" + realCPA8BinarySHA256})
+			writeTestJSON(t, manifest, map[string]any{"schemaVersion": 1, "engine": "cpa", "version": targetVersion, "artifactId": "sha256:" + targetBinarySHA256})
 			token := "isolated-runtime-transport-token"
 			supervisor := exec.Command(supervisorPath)
 			supervisor.Dir = targetRoot
@@ -325,7 +346,7 @@ func TestAdoptionExactCPAV8WithSupervisor(t *testing.T) {
 			protector, _ := security.NewProtector([]byte("isolated-exact-cpa-data-key"))
 			q := qualified()
 			q.StagingV8TransitionQualified = class == bootstrap.AdoptLegacyManaged
-			expectedArtifact := model.RuntimeArtifactID("sha256:" + realCPA8BinarySHA256)
+			expectedArtifact := model.RuntimeArtifactID("sha256:" + targetBinarySHA256)
 			options := Options{Runtime: client, Protector: protector, Qualification: q, QualifiedArtifactID: expectedArtifact, AdoptionResources: acceptedKeys(), DestinationBaseURL: "http://" + targetAddr}
 			request := Request{Strategy: bootstrap.AdoptExisting, BaseURL: sourceURL, ManagementKey: sourceKey, AdoptSourceClass: class, ExpectedRuntimeIdentity: status.Identity, ExpectedRuntimeGeneration: status.Generation, ExpectedArtifactID: options.QualifiedArtifactID}
 			dbPath := filepath.Join(root, "manager.sqlite")
@@ -442,18 +463,18 @@ func TestAdoptionExactCPAV8WithSupervisor(t *testing.T) {
 			}
 			finalStatus, err := direct.Status(t.Context())
 			if err != nil || finalStatus.ActiveGatewayArtifact == nil || finalStatus.ActiveGatewayArtifact.ArtifactID != expectedArtifact ||
-				finalStatus.CPAObservedVersion != realCPA8Version || finalStatus.Identity != status.Identity || finalStatus.Generation != status.Generation {
+				string(finalStatus.CPAObservedVersion) != targetVersion || finalStatus.Identity != status.Identity || finalStatus.Generation != status.Generation {
 				t.Fatalf("destination is not the accepted exact v8 target: %+v %v", finalStatus, err)
 			}
 			// The exact v8 destination serves the v0 compatibility endpoint with
-			// X-CPA-VERSION: 8.0.55. Self-adoption against the destination URL is
+			// X-CPA-VERSION: 8.1.12. Self-adoption against the destination URL is
 			// refused by identity conflict, while any below-v8 v0 surface is
 			// refused fail-closed by version metadata.
 			directHTTP := &http.Client{Transport: &http.Transport{Proxy: nil}, Timeout: 5 * time.Second}
 			v0Request, _ := http.NewRequest(http.MethodGet, "http://"+targetAddr+"/v0/management/config", nil)
 			v0Request.Header.Set("Authorization", "Bearer "+snapshot.Destination.ManagementKey)
 			v0Response, err := directHTTP.Do(v0Request)
-			if err != nil || v0Response.StatusCode != http.StatusOK || v0Response.Header.Get("X-CPA-VERSION") != "8.0.55" {
+			if err != nil || v0Response.StatusCode != http.StatusOK || v0Response.Header.Get("X-CPA-VERSION") != realCPA8HeaderVersion {
 				t.Fatalf("exact v8 destination v0 compatibility endpoint mismatch: err=%v", err)
 			}
 			_, _ = io.Copy(io.Discard, io.LimitReader(v0Response.Body, 1<<20))
@@ -519,7 +540,7 @@ func TestAdoptionExactCPAV8WithSupervisor(t *testing.T) {
 			writeAdoptionResourceEvidence(t, class, record, finalStatus, expectedArtifact, sourceURL, sourceKey, clientKeys, kindCounts, snapshot, legacyCPAPath)
 
 			if class == bootstrap.AdoptLegacyManaged {
-				// The legacy-managed v8.0.55 process remains live, byte-preserved,
+				// The legacy-managed v8.1.12 process remains live, byte-preserved,
 				// and authenticated solely with its own source management secret.
 				waitClientModels(t, sourceAddr, clientKeys[0])
 				legacy, err := cpa.ReadLegacyManagedAdoptionSnapshot(t.Context(), sourceURL, sourceKey)
@@ -595,24 +616,27 @@ func writeLegacyTransitionEvidence(t *testing.T, record freshstore.Record, statu
 	if !validEvidenceDigest(head, 40) || !validEvidenceDigest(tree, 40) {
 		t.Fatal("transition evidence requires exact tested commit and tree")
 	}
+	platform := currentRealCPA8Platform(t)
+	legacyVersion, legacyArchiveSHA256, legacyBinarySHA256, _ := realCPA8PlatformProfile(t, platform)
 	legacyDigest := sha256.Sum256(legacyBinary)
-	if hex.EncodeToString(legacyDigest[:]) != cpa.AcceptedLegacyManagedBinarySHA256 {
-		t.Fatal("legacy_managed CPA executable does not match the accepted v8.0.55 source profile")
+	if hex.EncodeToString(legacyDigest[:]) != legacyBinarySHA256 {
+		t.Fatalf("legacy_managed CPA executable does not match the accepted %s source profile for %s", legacyVersion, platform)
 	}
-	manifestName, manifestData, manifest := producerLegacyTransitionManifest(t)
+	manifestName, manifestData, manifest := producerLegacyTransitionManifestForPlatform(t, platform)
 	if manifest.SchemaVersion != 1 || manifest.ContractID != "cpamp-cpa-v8-qualification" ||
-		manifest.Candidate.DeclaredSHA256 != realCPA8ArchiveSHA256 || manifest.Candidate.ArtifactID != string(artifact) ||
-		manifest.LegacySource.Version != cpa.AcceptedLegacyManagedVersion ||
-		manifest.LegacySource.ArchiveSHA256 != cpa.AcceptedLegacyManagedArchiveSHA256 ||
-		manifest.LegacySource.BinarySHA256 != cpa.AcceptedLegacyManagedBinarySHA256 ||
+		!validGoCandidatePlatform(platform, manifest.Candidate.ID, manifest.Candidate.OS, manifest.Candidate.Arch, manifest.Candidate.Platform, manifest.Candidate.AssetName) ||
+		manifest.Candidate.DeclaredSHA256 != legacyArchiveSHA256 || manifest.Candidate.ArtifactID != string(artifact) ||
+		manifest.LegacySource.Version != legacyVersion ||
+		manifest.LegacySource.ArchiveSHA256 != legacyArchiveSHA256 ||
+		manifest.LegacySource.BinarySHA256 != legacyBinarySHA256 ||
 		len(manifest.Cases) != 1 || manifest.Cases[0].ID != acceptedLegacyTransitionCaseRef {
 		t.Fatalf("checked-in transition manifest does not bind this run: %s", manifestName)
 	}
-	stagingV8Verified := status.CPAObservedVersion == realCPA8Version && status.ActiveGatewayArtifact != nil && status.ActiveGatewayArtifact.ArtifactID == artifact
+	stagingV8Verified := string(status.CPAObservedVersion) == legacyVersion && status.ActiveGatewayArtifact != nil && status.ActiveGatewayArtifact.ArtifactID == artifact
 	if !stagingV8Verified || !record.Operation.GatewayPending {
 		t.Fatal("transition evidence requires a verified exact v8 destination and pending Gateway")
 	}
-	observationData, reportData, authorityData := legacyTransitionEvidencePayload(t, manifestData, manifest, artifact,
+	observationData, reportData, authorityData := legacyTransitionEvidencePayloadForPlatform(t, platform, manifestData, manifest, artifact,
 		stagingV8Verified, record.Operation.GatewayPending, head, tree, os.Getenv(evidenceSourceHeadKey))
 	directory := filepath.Dir(name)
 	if err := os.WriteFile(name, observationData, 0o600); err != nil {
@@ -632,18 +656,24 @@ func writeLegacyTransitionEvidence(t *testing.T, record freshstore.Record, statu
 // legacyTransitionEvidencePayload builds the exact sanitized CI bytes without
 // touching the filesystem, so regression tests can feed the same generator
 // output back into the production loader.
-func legacyTransitionEvidencePayload(t *testing.T, manifestData []byte, manifest legacyTransitionManifest, artifact model.RuntimeArtifactID, stagingV8Verified, gatewayPending bool, head, tree, sourceHead string) ([]byte, []byte, []byte) {
+func legacyTransitionEvidencePayloadForPlatform(t *testing.T, platform string, manifestData []byte, manifest legacyTransitionManifest, artifact model.RuntimeArtifactID, stagingV8Verified, gatewayPending bool, head, tree, sourceHead string) ([]byte, []byte, []byte) {
 	t.Helper()
+	spec, ok := expectedPlatformSpec(platform)
+	if !ok {
+		t.Fatalf("unsupported CPA qualification platform %q", platform)
+	}
+	version, archiveSHA256, binarySHA256, _ := realCPA8PlatformProfile(t, platform)
 	observation := map[string]any{
 		"schemaVersion":                1,
 		"caseRef":                      acceptedLegacyTransitionCaseRef,
+		"platform":                     platform,
 		"sourceClass":                  string(bootstrap.AdoptLegacyManaged),
-		"legacyVersion":                cpa.AcceptedLegacyManagedVersion,
-		"legacyArchiveSha256":          cpa.AcceptedLegacyManagedArchiveSHA256,
-		"legacyBinarySha256":           cpa.AcceptedLegacyManagedBinarySHA256,
-		"targetVersion":                realCPA8Version,
-		"targetArchiveSha256":          realCPA8ArchiveSHA256,
-		"targetBinarySha256":           realCPA8BinarySHA256,
+		"legacyVersion":                version,
+		"legacyArchiveSha256":          archiveSHA256,
+		"legacyBinarySha256":           binarySHA256,
+		"targetVersion":                version,
+		"targetArchiveSha256":          archiveSHA256,
+		"targetBinarySha256":           binarySHA256,
 		"targetArtifactId":             string(artifact),
 		"consumerImplementationSha256": consumerImplementationSHA256(),
 		"sourcePreserved":              true,
@@ -662,12 +692,13 @@ func legacyTransitionEvidencePayload(t *testing.T, manifestData []byte, manifest
 		"contractId":       manifest.ContractID,
 		"manifestRevision": manifest.Revision,
 		"manifestSha256":   sha256Hex(manifestData),
-		"run":              map[string]any{"id": "cpamp-fresh-legacy-transition-" + head[:12], "runnerCommit": head, "testedTree": tree},
+		"runtime":          map[string]any{"platform": platform, "arch": spec.goArch},
+		"run":              map[string]any{"id": "cpamp-fresh-legacy-transition-" + spec.goArch + "-" + head[:12], "runnerCommit": head, "testedTree": tree},
 		"artifactObservation": map[string]any{
 			"candidateRef":          manifest.Candidate.ID,
 			"provenance":            "locally-verified",
-			"observedArchiveSha256": realCPA8ArchiveSHA256,
-			"observedBinarySha256":  realCPA8BinarySHA256,
+			"observedArchiveSha256": archiveSHA256,
+			"observedBinarySha256":  binarySHA256,
 		},
 		"results": []any{map[string]any{
 			"caseRef": acceptedLegacyTransitionCaseRef, "executionState": "completed",
@@ -685,8 +716,8 @@ func legacyTransitionEvidencePayload(t *testing.T, manifestData []byte, manifest
 		"manifest":      map[string]any{"file": "fresh-legacy-transition-manifest.json", "sha256": sha256Hex(manifestData)},
 		"report":        map[string]any{"file": "fresh-legacy-transition-report.json", "sha256": reportSHA},
 		"observation":   map[string]any{"file": "fresh-legacy-transition.json", "sha256": observationSHA},
-		"legacyVersion": cpa.AcceptedLegacyManagedVersion, "legacyArchiveSha256": cpa.AcceptedLegacyManagedArchiveSHA256,
-		"legacyBinarySha256":   cpa.AcceptedLegacyManagedBinarySHA256,
+		"legacyVersion": version, "legacyArchiveSha256": archiveSHA256,
+		"legacyBinarySha256":   binarySHA256,
 		"targetArtifactId":     string(artifact),
 		"productionAcceptance": "pending",
 	}
@@ -934,8 +965,11 @@ func writeAdoptionResourceEvidence(t *testing.T, class bootstrap.AdoptSourceClas
 	if !validEvidenceDigest(head, 40) || !validEvidenceDigest(tree, 40) {
 		t.Fatal("resource evidence requires exact tested commit and tree")
 	}
-	manifestName, manifestData, manifest := producerAdoptionResourceManifest(t, class)
-	if manifest.Candidate.ArtifactID != string(artifact) || manifest.Candidate.DeclaredSHA256 != realCPA8ArchiveSHA256 ||
+	platform := currentRealCPA8Platform(t)
+	version, archiveSHA256, binarySHA256, _ := realCPA8PlatformProfile(t, platform)
+	manifestName, manifestData, manifest := producerAdoptionResourceManifestForPlatform(t, platform, class)
+	if !validGoCandidatePlatform(platform, manifest.Candidate.ID, manifest.Candidate.OS, manifest.Candidate.Arch, manifest.Candidate.Platform, manifest.Candidate.AssetName) ||
+		manifest.Candidate.ArtifactID != string(artifact) || manifest.Candidate.DeclaredSHA256 != archiveSHA256 ||
 		manifest.SourceClass != class || manifest.SchemaVersion != 1 || manifest.ContractID != adoptionResourceContract {
 		t.Fatalf("checked-in resource manifest does not bind this run: %s", manifestName)
 	}
@@ -950,10 +984,10 @@ func writeAdoptionResourceEvidence(t *testing.T, class bootstrap.AdoptSourceClas
 			t.Fatal(err)
 		}
 		legacyDigest := sha256.Sum256(legacyBytes)
-		if hex.EncodeToString(legacyDigest[:]) != cpa.AcceptedLegacyManagedBinarySHA256 ||
-			manifest.LegacySource == nil || manifest.LegacySource.Version != cpa.AcceptedLegacyManagedVersion ||
-			manifest.LegacySource.ArchiveSHA256 != cpa.AcceptedLegacyManagedArchiveSHA256 ||
-			manifest.LegacySource.BinarySHA256 != cpa.AcceptedLegacyManagedBinarySHA256 {
+		if hex.EncodeToString(legacyDigest[:]) != binarySHA256 ||
+			manifest.LegacySource == nil || manifest.LegacySource.Version != version ||
+			manifest.LegacySource.ArchiveSHA256 != archiveSHA256 ||
+			manifest.LegacySource.BinarySHA256 != binarySHA256 {
 			t.Fatal("legacy resource manifest does not bind the pinned source profile")
 		}
 	}
@@ -979,17 +1013,17 @@ func writeAdoptionResourceEvidence(t *testing.T, class bootstrap.AdoptSourceClas
 	if class == bootstrap.AdoptNetworkExisting {
 		read.ManagementGeneration = "v8"
 	} else {
-		read.LegacyVersion = cpa.AcceptedLegacyManagedVersion
-		read.LegacyArchiveSHA256 = cpa.AcceptedLegacyManagedArchiveSHA256
-		read.LegacyBinarySHA256 = cpa.AcceptedLegacyManagedBinarySHA256
+		read.LegacyVersion = version
+		read.LegacyArchiveSHA256 = archiveSHA256
+		read.LegacyBinarySHA256 = binarySHA256
 	}
 	if !slices.Equal(snapshot.Destination.APIKeys, clientKeys) || snapshot.Destination.ExpectedActiveArtifactID != artifact ||
 		snapshot.Destination.SourceClass != string(class) {
 		t.Fatal("resource replay evidence does not match the staged destination")
 	}
 	replay := adoptionResourceReplayTrace{
-		ReplayVerified: true, TargetArtifactID: string(artifact), TargetArchiveSHA256: realCPA8ArchiveSHA256,
-		TargetBinarySHA256: realCPA8BinarySHA256, SourcePreserved: true, GatewayPending: record.Operation.GatewayPending,
+		ReplayVerified: true, TargetArtifactID: string(artifact), TargetArchiveSHA256: archiveSHA256,
+		TargetBinarySHA256: binarySHA256, SourcePreserved: true, GatewayPending: record.Operation.GatewayPending,
 		CopiedResources: kindCounts,
 	}
 	destinationKeys, err := cpa.ReadV8AdoptionKeys(t.Context(), snapshot.DestinationURL, snapshot.Destination.ManagementKey)
@@ -1004,11 +1038,11 @@ func writeAdoptionResourceEvidence(t *testing.T, class bootstrap.AdoptSourceClas
 	}
 	verify := adoptionResourceVerifyTrace{
 		ReadbackVerified: true, EffectiveAuthVerified: true, DestinationVerified: true,
-		TargetArtifactID: string(artifact), TargetArchiveSHA256: realCPA8ArchiveSHA256,
-		TargetBinarySHA256: realCPA8BinarySHA256, GatewayPending: record.Operation.GatewayPending,
+		TargetArtifactID: string(artifact), TargetArchiveSHA256: archiveSHA256,
+		TargetBinarySHA256: binarySHA256, GatewayPending: record.Operation.GatewayPending,
 		VerifiedResources: kindCounts,
 	}
-	readData, replayData, verifyData, reportData, authorityData := adoptionResourceEvidencePayload(t, manifestData, manifest, class, artifact, read, replay, verify, head, tree)
+	readData, replayData, verifyData, reportData, authorityData := adoptionResourceEvidencePayloadForPlatform(t, platform, manifestData, manifest, class, artifact, read, replay, verify, head, tree)
 	short := "network"
 	if class == bootstrap.AdoptLegacyManaged {
 		short = "legacy"
@@ -1029,27 +1063,33 @@ func writeAdoptionResourceEvidence(t *testing.T, class bootstrap.AdoptSourceClas
 // adoptionResourceEvidencePayload builds the exact sanitized resource evidence
 // bytes without filesystem access, so tests can feed the generator output back
 // into the production loader.
-func adoptionResourceEvidencePayload(t *testing.T, manifestData []byte, manifest adoptionResourceManifest, class bootstrap.AdoptSourceClass, artifact model.RuntimeArtifactID, read adoptionResourceReadTrace, replay adoptionResourceReplayTrace, verify adoptionResourceVerifyTrace, head, tree string) ([]byte, []byte, []byte, []byte, []byte) {
+func adoptionResourceEvidencePayloadForPlatform(t *testing.T, platform string, manifestData []byte, manifest adoptionResourceManifest, class bootstrap.AdoptSourceClass, artifact model.RuntimeArtifactID, read adoptionResourceReadTrace, replay adoptionResourceReplayTrace, verify adoptionResourceVerifyTrace, head, tree string) ([]byte, []byte, []byte, []byte, []byte) {
 	t.Helper()
+	spec, ok := expectedPlatformSpec(platform)
+	if !ok {
+		t.Fatalf("unsupported CPA qualification platform %q", platform)
+	}
+	version, archiveSHA256, binarySHA256, _ := realCPA8PlatformProfile(t, platform)
 	short := "network"
 	if class == bootstrap.AdoptLegacyManaged {
 		short = "legacy"
 	}
-	runID := "cpamp-fresh-adoption-resource-" + short + "-" + head[:12]
+	runID := "cpamp-fresh-adoption-resource-" + short + "-" + spec.goArch + "-" + head[:12]
 	implementation := consumerImplementationSHA256()
-	read.SchemaVersion, read.RunID, read.CaseRef, read.SourceClass, read.ConsumerImplementationSHA256 = 1, runID, manifest.Cases[0].ID, string(class), implementation
-	replay.SchemaVersion, replay.RunID, replay.CaseRef, replay.SourceClass, replay.ConsumerImplementationSHA256 = 1, runID, manifest.Cases[1].ID, string(class), implementation
-	verify.SchemaVersion, verify.RunID, verify.CaseRef, verify.SourceClass, verify.ConsumerImplementationSHA256 = 1, runID, manifest.Cases[2].ID, string(class), implementation
+	read.SchemaVersion, read.RunID, read.CaseRef, read.Platform, read.SourceClass, read.ConsumerImplementationSHA256 = 1, runID, manifest.Cases[0].ID, platform, string(class), implementation
+	replay.SchemaVersion, replay.RunID, replay.CaseRef, replay.Platform, replay.SourceClass, replay.ConsumerImplementationSHA256 = 1, runID, manifest.Cases[1].ID, platform, string(class), implementation
+	verify.SchemaVersion, verify.RunID, verify.CaseRef, verify.Platform, verify.SourceClass, verify.ConsumerImplementationSHA256 = 1, runID, manifest.Cases[2].ID, platform, string(class), implementation
 	readData := encodeJSON(t, read)
 	replayData := encodeJSON(t, replay)
 	verifyData := encodeJSON(t, verify)
 	report := evidenceReport{
 		SchemaVersion: 1, ContractID: manifest.ContractID, ManifestRevision: manifest.Revision,
 		ManifestSHA256: sha256Hex(manifestData),
+		Runtime:        &evidenceRuntime{Platform: platform, Arch: spec.goArch},
 		Run:            evidenceRun{ID: runID, RunnerCommit: head, TestedTree: tree},
 		ArtifactObservation: evidenceArtifactObservation{
 			CandidateRef: manifest.Candidate.ID, Provenance: "locally-verified",
-			ObservedArchiveSHA256: realCPA8ArchiveSHA256, ObservedBinarySHA256: realCPA8BinarySHA256,
+			ObservedArchiveSHA256: archiveSHA256, ObservedBinarySHA256: binarySHA256,
 		},
 		Results: []evidenceResult{
 			{CaseRef: read.CaseRef, ExecutionState: "completed", AssertionOutcome: "pass", Capability: "supported", EvidenceRefs: []string{read.CaseRef}},
@@ -1074,9 +1114,9 @@ func adoptionResourceEvidencePayload(t *testing.T, manifestData []byte, manifest
 			"replay": map[string]any{"file": "fresh-adoption-resource-" + short + "-replay.json", "sha256": sha256Hex(replayData)},
 			"verify": map[string]any{"file": "fresh-adoption-resource-" + short + "-verify.json", "sha256": sha256Hex(verifyData)},
 		},
-		"targetArtifactId": string(artifact), "legacyVersion": cpa.AcceptedLegacyManagedVersion,
-		"legacyArchiveSha256":  cpa.AcceptedLegacyManagedArchiveSHA256,
-		"legacyBinarySha256":   cpa.AcceptedLegacyManagedBinarySHA256,
+		"targetArtifactId": string(artifact), "legacyVersion": version,
+		"legacyArchiveSha256":  archiveSHA256,
+		"legacyBinarySha256":   binarySHA256,
 		"productionAcceptance": "pending",
 	}
 	return readData, replayData, verifyData, reportData, encodeJSON(t, authority)

@@ -136,7 +136,7 @@ function modes(directory, writable) {
     );
 }
 
-export function legacyConfig(v8, secret) {
+export function legacyConfig(v8, secret, serverId) {
   const providers = structuredClone(v8['api-keys']['openai-compatibility']);
   for (const provider of providers) {
     provider['api-key-entries'] = provider.keys;
@@ -145,6 +145,7 @@ export function legacyConfig(v8, secret) {
   return {
     host: '127.0.0.1',
     port: v8.server.port,
+    ...(serverId ? { server: { 'server-id': serverId } } : {}),
     'trusted-proxies': [],
     discovery: { enabled: false },
     'remote-management': { ...v8.management, 'secret-key': secret },
@@ -287,16 +288,23 @@ export function createStage(f, document, seedCredential = false) {
 export async function dispatchUsageStage(spec, f) {
   const number = Number(spec.id.match(/^AQ04-S(\d{2})-/)?.[1]);
   need(number >= 1 && number <= 16);
-  // An explicitly separate preparation process supplies a hash. It is not the
-  // synthetic source; that source is frozen below and is never started.
+  // An explicitly separate preparation process supplies the settled bcrypt hash
+  // and CPA v8.1+ server.server-id. It is not the synthetic source; that source
+  // is frozen below and is never started.
   const prepared = readOwnedFile(f.filename).toString();
   const secret = prepared.match(/\$2[aby]\$\d{2}\$[./A-Za-z0-9]{53}/)?.[0];
-  need(secret);
+  const serverId = prepared.match(
+    /server-id["']?\s*:\s*["']?([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})["']?/i
+  )?.[1];
+  need(secret && serverId);
   await f.stop();
   const document = [4, 5].includes(number)
     ? structuredClone(f.config)
-    : legacyConfig(f.config, secret);
-  if ([4, 5].includes(number)) document.management['secret-key'] = secret;
+    : legacyConfig(f.config, secret, serverId);
+  if ([4, 5].includes(number)) {
+    document.management['secret-key'] = secret;
+    document.server['server-id'] = serverId;
+  }
   if (number === 3 || number === 8) document['remote-management']['secret-key'] = f.managementKey;
   if (number === 4) {
     document.port = 1;

@@ -55,7 +55,8 @@ export const nativeAssets = (tag) =>
 export const v2EmbeddedComposeFilename = 'docker-compose.v2-embedded.yml';
 export const v2PairingFilename = 'embedded-release-pairing.json';
 export const v2MinimumDirectUpgradeVersion = 'v1.14.10';
-export const v2MinimumCPAVersion = 'v8.0.55';
+export const v2MinimumCPAVersion = 'v8.1.12';
+export const v2LegacyMinimumCPAVersions = Object.freeze(['v8.0.55']);
 export const v2LegacyPlatforms = ['linux/amd64'];
 export const v2Platforms = ['linux/amd64', 'linux/arm64'];
 export const v2SupportedModes = ['docker', 'native', 'panel-only'];
@@ -527,8 +528,6 @@ export function validateV2Info(info, tag, options = {}) {
     parseVersion(info.update.minimum_direct_upgrade_version);
   }
   assertV2UpgradeGuideUrl(info.update.upgrade_guide_url);
-  if (info.compatibility?.minimum_cpa_version !== v2MinimumCPAVersion)
-    throw new Error(`v2 release must require CPA ${v2MinimumCPAVersion}`);
   if (JSON.stringify(info.supported_modes) !== JSON.stringify(v2SupportedModes))
     throw new Error('Unsupported v2 mode set');
   const dockerPlatforms = info.supported_platforms?.docker;
@@ -584,6 +583,13 @@ export function validateV2Info(info, tag, options = {}) {
     JSON.stringify(v2NativeArchiveNames(tag, declaredPlatforms))
   )
     throw new Error('Invalid v2 native distribution');
+  const isLegacySingleArch =
+    !requireDualArch && JSON.stringify(declaredPlatforms) === JSON.stringify(v2LegacyPlatforms);
+  const actualMinimumCPAVersion = info.compatibility?.minimum_cpa_version;
+  const validLegacyCPAVersion =
+    isLegacySingleArch && v2LegacyMinimumCPAVersions.includes(actualMinimumCPAVersion);
+  if (actualMinimumCPAVersion !== v2MinimumCPAVersion && !validLegacyCPAVersion)
+    throw new Error(`v2 release must require CPA ${v2MinimumCPAVersion}`);
   if (info.distribution?.compose?.filename !== v2EmbeddedComposeFilename)
     throw new Error('Invalid v2 compose distribution');
   assertSha256(info.distribution.compose?.sha256, 'v2 compose digest');

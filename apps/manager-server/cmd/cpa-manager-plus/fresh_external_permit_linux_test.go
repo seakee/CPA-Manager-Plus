@@ -53,3 +53,16 @@ func TestA3PrivatePermitReaderFailsClosed(t *testing.T) {
 		t.Fatal("unknown permit fields admitted")
 	}
 }
+
+func TestA3PrivatePermitArchSupportsDualArchAndFailsClosed(t *testing.T) {
+	for _, arch := range []string{"amd64", "arm64"} {
+		if !isSupportedPrivateFreshExternalArch(arch) {
+			t.Fatalf("expected arch %q to be supported", arch)
+		}
+	}
+	for _, arch := range []string{"", "386", "arm", "riscv64"} {
+		if isSupportedPrivateFreshExternalArch(arch) {
+			t.Fatalf("expected unsupported arch %q to be rejected", arch)
+		}
+	}
+}

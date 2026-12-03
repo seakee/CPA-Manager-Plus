@@ -8,6 +8,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -41,7 +42,7 @@ func TestLegacyManagedSafeReadHasOneBoundedReadOnlyRequest(t *testing.T) {
 			t.Errorf("unexpected legacy safe-read request: %s %s", r.Method, r.URL.RequestURI())
 		}
 		w.Header().Set("Content-Type", "application/json")
-		w.Header().Set("X-CPA-VERSION", "8.0.55")
+		w.Header().Set("X-CPA-VERSION", "8.1.12")
 		_, _ = w.Write([]byte(safeLegacyConfig))
 	}))
 	defer server.Close()
@@ -129,7 +130,7 @@ func TestLegacyManagedRejectsV8ConfigAndInvalidBodies(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 				w.Header().Set("Content-Type", item.contentType)
-				w.Header().Set("X-CPA-VERSION", "8.0.55")
+				w.Header().Set("X-CPA-VERSION", "8.1.12")
 				_, _ = w.Write(item.body)
 			}))
 			defer server.Close()
@@ -145,7 +146,7 @@ func TestLegacyManagedRejectsV8ConfigAndInvalidBodies(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		w.Header().Set("Content-Encoding", "gzip")
-		w.Header().Set("X-CPA-VERSION", "8.0.55")
+		w.Header().Set("X-CPA-VERSION", "8.1.12")
 		_, _ = w.Write(compressed.Bytes())
 	}))
 	defer server.Close()
@@ -158,7 +159,7 @@ func TestLegacyManagedUnknownSectionsUseOnlyTheFixedSentinel(t *testing.T) {
 	body := `{"api-keys":["private-client"],"unrecognized-upstream-section":{"secret":"do-not-store"},"tls":{"enable":false}}`
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		w.Header().Set("X-CPA-VERSION", "8.0.55")
+		w.Header().Set("X-CPA-VERSION", "8.1.12")
 		_, _ = w.Write([]byte(body))
 	}))
 	defer server.Close()
@@ -177,7 +178,7 @@ func TestLegacyManagedUnknownSectionsUseOnlyTheFixedSentinel(t *testing.T) {
 }
 
 func TestLegacyManagedRequiresExactAcceptedSourceProfile(t *testing.T) {
-	for _, version := range []string{"", "6.9.15", "7.0.11", "7.0.12", "7.0.13", "7.3.3", "v7.0.12", "8.0.0", "8.0.13", "8.0.54", "8.0.56", "v8.0.55", "8.0.55-rc.1", "dev"} {
+	for _, version := range []string{"", "6.9.15", "7.0.11", "7.0.12", "7.0.13", "7.3.3", "v7.0.12", "8.0.0", "8.0.13", "8.0.54", "8.0.55", "8.0.56", "8.1.11", "8.1.13", "v8.1.12", "8.1.12-rc.1", "dev"} {
 		t.Run("header="+version, func(t *testing.T) {
 			var calls atomic.Int32
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -197,7 +198,7 @@ func TestLegacyManagedRequiresExactAcceptedSourceProfile(t *testing.T) {
 	// Pre-v8 and unpinned v8 v0 responses share the same legacy-shaped JSON body
 	// (client API keys and no v8 nested sections); version metadata refuses both
 	// fail-closed without leaking upstream version text.
-	for _, rejected := range []string{"7.0.12", "7.3.3", "8.0.13"} {
+	for _, rejected := range []string{"7.0.12", "7.3.3", "8.0.13", "8.0.55"} {
 		var calls atomic.Int32
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			calls.Add(1)
@@ -210,5 +211,29 @@ func TestLegacyManagedRequiresExactAcceptedSourceProfile(t *testing.T) {
 		if !errors.Is(err, LegacySourceProfileUnsupported) || calls.Load() != 1 || strings.Contains(err.Error(), rejected) {
 			t.Fatalf("unaccepted v0 source %q accepted as legacy_managed: %v", rejected, err)
 		}
+	}
+}
+
+func TestAcceptedLegacyManagedProfileSupportsDualArchAndFailsClosed(t *testing.T) {
+	version, archive, binary, ok := AcceptedLegacyManagedProfile("linux/amd64")
+	if !ok || version != AcceptedLegacyManagedVersion || archive != AcceptedLegacyManagedArchiveSHA256 || binary != AcceptedLegacyManagedBinarySHA256 {
+		t.Fatalf("unexpected linux/amd64 profile: %q %q %q ok=%v", version, archive, binary, ok)
+	}
+	version, archive, binary, ok = AcceptedLegacyManagedProfile("linux/arm64")
+	if !ok || version != AcceptedLegacyManagedVersion || archive != AcceptedLegacyManagedARM64ArchiveSHA256 || binary != AcceptedLegacyManagedARM64BinarySHA256 {
+		t.Fatalf("unexpected linux/arm64 profile: %q %q %q ok=%v", version, archive, binary, ok)
+	}
+	if AcceptedLegacyManagedArchiveSHA256 == AcceptedLegacyManagedARM64ArchiveSHA256 || AcceptedLegacyManagedBinarySHA256 == AcceptedLegacyManagedARM64BinarySHA256 {
+		t.Fatal("amd64 and arm64 pinned hashes must be distinct")
+	}
+	for _, unsupported := range []string{"", "linux/386", "linux/riscv64", "darwin/amd64", "darwin/arm64", "windows/amd64", "amd64", "arm64"} {
+		if v, a, b, ok := AcceptedLegacyManagedProfile(unsupported); ok || v != "" || a != "" || b != "" {
+			t.Fatalf("unsupported platform %q admitted: %q %q %q ok=%v", unsupported, v, a, b, ok)
+		}
+	}
+	wantV, wantA, wantB, wantOK := AcceptedLegacyManagedProfile("linux/" + runtime.GOARCH)
+	gotV, gotA, gotB, gotOK := CurrentAcceptedLegacyManagedProfile()
+	if gotOK != wantOK || gotV != wantV || gotA != wantA || gotB != wantB {
+		t.Fatalf("current profile mismatch for linux/%s: got=(%q,%q,%q,%v) want=(%q,%q,%q,%v)", runtime.GOARCH, gotV, gotA, gotB, gotOK, wantV, wantA, wantB, wantOK)
 	}
 }

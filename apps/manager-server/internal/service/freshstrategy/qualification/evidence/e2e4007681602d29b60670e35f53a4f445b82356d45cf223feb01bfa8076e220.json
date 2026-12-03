@@ -1,0 +1,34 @@
+{
+  "schemaVersion": 1,
+  "runId": "AQ02-33d62f88ee469e08845938c078642a0a4a3357cacbda271c",
+  "caseRef": "AQ02-M01-bearer",
+  "records": [
+    {
+      "expectationRef": "AQ02-M01-bearer-HTTP",
+      "outcome": "pass",
+      "observationCode": "EXPECTED_MATCH",
+      "httpStatus": 200,
+      "elapsedMs": 1577,
+      "requestBytes": 0,
+      "responseBytes": 1116
+    },
+    {
+      "expectationRef": "AQ02-M01-bearer-STATE",
+      "outcome": "pass",
+      "observationCode": "EXPECTED_MATCH",
+      "httpStatus": 200,
+      "elapsedMs": 1577,
+      "requestBytes": 0,
+      "responseBytes": 1116
+    },
+    {
+      "expectationRef": "AQ02-M01-bearer-CONTROL",
+      "outcome": "pass",
+      "observationCode": "EXPECTED_MATCH",
+      "httpStatus": 200,
+      "elapsedMs": 1577,
+      "requestBytes": 0,
+      "responseBytes": 1116
+    }
+  ]
+}

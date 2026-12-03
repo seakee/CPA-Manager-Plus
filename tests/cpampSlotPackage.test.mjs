@@ -191,7 +191,7 @@ function stageSlotRoot({ layout = 'docker', version = 'v2.0.0-beta.2', platform 
   );
   writeMember(
     'share/cpamp/runtime/cpa-artifact.json',
-    '{"schemaVersion":1,"engine":"cpa","version":"8.0.55"}\n',
+    '{"schemaVersion":1,"engine":"cpa","version":"8.1.12"}\n',
     0o444
   );
   writeMember('share/cpamp/runtime/config.seed.yaml', 'port: 8317\n', 0o644);
@@ -593,7 +593,7 @@ describe('cpamp-slot-sign and package-cpamp-slot', () => {
       source_commit: SOURCE_COMMIT,
       platforms: ['linux/amd64', 'linux/arm64'],
       cpa: {
-        version: '8.0.55',
+        version: '8.1.12',
         artifacts: {
           'linux/amd64': { artifact_id: v2Sha('cpa-amd64') },
           'linux/arm64': { artifact_id: v2Sha('cpa-arm64') },
@@ -649,7 +649,7 @@ describe('cpamp-slot-sign and package-cpamp-slot', () => {
         minimum_direct_upgrade_version: 'v2.0.0-beta.1',
         upgrade_guide_url: 'https://cpamp-docs.seakee.dev/next/operations/update.html',
       },
-      compatibility: { minimum_cpa_version: 'v8.0.55' },
+      compatibility: { minimum_cpa_version: 'v8.1.12' },
     })}\n-->`;
     const info = generateReleaseInfo('v2.0.0-beta.2', SOURCE_COMMIT, notes, {
       allowV2Beta: true,
@@ -1397,7 +1397,7 @@ describe('cpamp-slot-sign and package-cpamp-slot', () => {
       'chmod 0444 "${package_dir}/share/cpamp/release/public-api-transport-contract.json"'
     );
 
-    // Verify parse_dockerfile_cpa_v8_pin resolves both amd64 and arm64 CPA 8.0.55 pins
+    // Verify parse_dockerfile_cpa_v8_pin resolves both amd64 and arm64 CPA 8.1.12 pins
     const repoRootPath = fileURLToPath(new URL('..', import.meta.url));
     const runPinHelper = (args) =>
       execFileSync(
@@ -1410,21 +1410,21 @@ describe('cpamp-slot-sign and package-cpamp-slot', () => {
         ],
         { encoding: 'utf8' }
       ).trim();
-    expect(runPinHelper('version amd64')).toBe('8.0.55');
-    expect(runPinHelper('version arm64')).toBe('8.0.55');
+    expect(runPinHelper('version amd64')).toBe('8.1.12');
+    expect(runPinHelper('version arm64')).toBe('8.1.12');
     expect(runPinHelper('asset_arch amd64')).toBe('amd64');
     expect(runPinHelper('asset_arch arm64')).toBe('aarch64');
     expect(runPinHelper('archive_sha256 amd64')).toBe(
-      '4cd593251db85e50c820f42e6ea5cecdd05f902201d3dbdb025671d4f306a123'
+      '0632a5ddb077b2ed2e8be4545a555407d2117da2e976dd80ec200116817e42ec'
     );
     expect(runPinHelper('executable_sha256 amd64')).toBe(
-      'e48c85c75a19adae186cbee590f6e6143fd8085417d8066b545e8533877175f7'
+      '7ab39886b124b7841534de2473cb56d2e06f3a645d9833b4e6587beb62f89c74'
     );
     expect(runPinHelper('archive_sha256 arm64')).toBe(
-      '62c136d7c6ee03cedebaad4be3e7fb9bcf14d095c96597fd92e68554c2a785c5'
+      '365bf58cf027b94e4d29dc478932bbd1e4ee909beba00c7c39ad04d922d534ab'
     );
     expect(runPinHelper('executable_sha256 arm64')).toBe(
-      '4a5b43cc3700d36c72b7c1953e9b11eca0888c13b789ea2f99471117504a7d5d'
+      '6dbfa3b75bdbf6cb7ac082e28e6c81f6824b0a6efb708ef320fe380fe866d385'
     );
     expect(() => runPinHelper('executable_sha256 riscv64')).toThrow();
     expect(nativeScript).toContain('V2_NATIVE_ARCHES:-amd64 arm64');
@@ -1471,7 +1471,7 @@ describe('cpamp-slot-sign and package-cpamp-slot', () => {
         );
         writeFile(
           'share/cpamp/runtime/cpa-artifact.json',
-          Buffer.from('{"schemaVersion":1,"engine":"cpa","version":"8.0.55"}\n'),
+          Buffer.from('{"schemaVersion":1,"engine":"cpa","version":"8.1.12"}\n'),
           0o444
         );
         writeFile('share/cpamp/runtime/config.seed.yaml', Buffer.from('port: 8317\n'), 0o644);

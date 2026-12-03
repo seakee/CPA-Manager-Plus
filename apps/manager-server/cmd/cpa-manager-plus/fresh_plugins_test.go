@@ -1172,7 +1172,7 @@ func TestOpenedCloseDrainsUpdateChecksAndLegacyImportSessions(t *testing.T) {
 
 func TestFreshShutdownPreservesDBAcrossLongRuntimeMutationAndEarlyServerExit(t *testing.T) {
 	t.Run("runtime_mutation_exceeding_short_http_shutdown_completes_before_db_close", func(t *testing.T) {
-		const artifactID = "sha256:e48c85c75a19adae186cbee590f6e6143fd8085417d8066b545e8533877175f7"
+		artifactID := currentProductionCPAArtifactID(t)
 		startEntered := make(chan struct{})
 		releaseStart := make(chan struct{})
 		var startOnce sync.Once
@@ -1512,7 +1512,7 @@ func TestOpenedClosePreventsLateDatabaseMaintenanceStartFromLeakingDB(t *testing
 
 func TestFreshShutdownUnblocksStalledRequestsWhilePreservingRuntimeMutation(t *testing.T) {
 	t.Run("stalled_ordinary_post_gateway_config_and_chunk_upload_abort_while_runtime_mutation_completes", func(t *testing.T) {
-		const artifactID = "sha256:e48c85c75a19adae186cbee590f6e6143fd8085417d8066b545e8533877175f7"
+		artifactID := currentProductionCPAArtifactID(t)
 		startEntered := make(chan struct{})
 		releaseStart := make(chan struct{})
 		var startOnce, releaseOnce sync.Once
@@ -1793,7 +1793,7 @@ func TestFreshShutdownUnblocksStalledRequestsWhilePreservingRuntimeMutation(t *t
 			}
 		})
 
-		const artifactID = "sha256:e48c85c75a19adae186cbee590f6e6143fd8085417d8066b545e8533877175f7"
+		artifactID := currentProductionCPAArtifactID(t)
 		app := newFreshApplication(opened, config.Config{DBPath: paths.Database, CPAUpstreamURL: "http://127.0.0.1:8317"}, nil)
 		protected, err := opened.Protector.ProtectString(strings.Repeat("f", 64))
 		if err != nil {
@@ -1901,7 +1901,7 @@ func TestFreshShutdownInterruptsEarlyBodyCloseOnProxyLimit(t *testing.T) {
 
 	runCase := func(t *testing.T, drainTimeout time.Duration, viaReadOnlyStartup bool) {
 		t.Helper()
-		const artifactID = "sha256:e48c85c75a19adae186cbee590f6e6143fd8085417d8066b545e8533877175f7"
+		artifactID := currentProductionCPAArtifactID(t)
 		upstreamCPA := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(http.StatusOK)
 		}))

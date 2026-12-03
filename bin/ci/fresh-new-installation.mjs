@@ -21,7 +21,11 @@ mkdirSync(out, { recursive: false, mode: 0o700 });
 const project = 'cpamp-fresh-new-' + randomBytes(6).toString('hex');
 const bootstrap = '/.well-known/cpamp-bootstrap';
 const api = bootstrap + '/api/v2/';
-const pin = 'e48c85c75a19adae186cbee590f6e6143fd8085417d8066b545e8533877175f7';
+const CPA_VERSION = '8.1.12';
+const PINS = {
+  amd64: '7ab39886b124b7841534de2473cb56d2e06f3a645d9833b4e6587beb62f89c74',
+  arm64: '6dbfa3b75bdbf6cb7ac082e28e6c81f6824b0a6efb708ef320fe380fe866d385',
+};
 const report = {
   result: 'FAIL',
   project,
@@ -30,7 +34,7 @@ const report = {
   pageErrors: [],
   notRun: [
     'Real Provider model success (no Provider fixture or credential exists in this disposable installation; the model-request check proves Client Key authentication only)',
-    'Real Provider/model traffic, other four journeys, arm64, power-loss and production rollback',
+    'Real Provider/model traffic, other four journeys, power-loss and production rollback',
     'Natural ten-minute claim expiry (expired server timestamp is injected offline only in this disposable fixture)',
     'Non-Chinese locale layouts, other browser engines',
   ],
@@ -88,17 +92,23 @@ function run(args, input, check = true) {
   return result;
 }
 const docker = (...args) => run(['docker', ...args]).stdout.trim();
-const images = Object.fromEntries(
-  [
-    ['cpamp-runtime', runtimeImage],
-    ['cpamp-manager', managerImage],
-    ['cpamp-ingress', ingressImage],
-  ].map(([service, image]) => {
-    const meta = JSON.parse(docker('image', 'inspect', image))[0];
-    assert(meta.Os === 'linux' && meta.Architecture === 'amd64', 'Linux/amd64 image required');
-    return [service, meta.Id];
-  })
-);
+const imageMetas = [
+  ['cpamp-runtime', runtimeImage],
+  ['cpamp-manager', managerImage],
+  ['cpamp-ingress', ingressImage],
+].map(([service, image]) => {
+  const meta = JSON.parse(docker('image', 'inspect', image))[0];
+  assert(meta.Os === 'linux' && Object.hasOwn(PINS, meta.Architecture), 'Linux/amd64 or Linux/arm64 image required');
+  return [service, meta];
+});
+const arch = imageMetas[0][1].Architecture;
+for (const [service, meta] of imageMetas) {
+  assert.equal(meta.Architecture, arch, `all images must share architecture (${service} is ${meta.Architecture}, want ${arch})`);
+}
+const pin = PINS[arch];
+const platform = `linux/${arch}`;
+const images = Object.fromEntries(imageMetas.map(([service, meta]) => [service, meta.Id]));
+report.architecture = arch;
 report.images = images;
 report.imageSourceRevisions = Object.fromEntries(
   Object.entries(images).map(([service, image]) => [
@@ -145,7 +155,7 @@ writeFileSync(
           service,
           {
             image,
-            platform: 'linux/amd64',
+            platform,
             ...(service === 'cpamp-manager'
               ? { environment: { CPAMP_PUBLIC_ORIGIN: 'http://cpamp-ingress:18317' } }
               : {}),
@@ -634,7 +644,7 @@ with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(r) as v:p
   status.runtimeGeneration = statusJSON.match(/"runtimeGeneration"\s*:\s*([0-9]+)/)[1];
   report.runtimeGeneration = status.runtimeGeneration;
   assert.equal(status.activeGatewayArtifact.artifactId, 'sha256:' + pin);
-  assert.equal(status.activeGatewayArtifact.version, '8.0.55');
+  assert.equal(status.activeGatewayArtifact.version, CPA_VERSION);
   assert.equal(
     dc('exec', '-T', 'cpamp-runtime', 'sha256sum', '/usr/local/bin/cli-proxy-api').split(/\s/)[0],
     pin

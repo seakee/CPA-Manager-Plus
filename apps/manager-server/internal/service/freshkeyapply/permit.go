@@ -42,8 +42,12 @@ func loadPermit() (Permit, error) {
 	return p, nil
 }
 
+func isSupportedHostPermitPlatform(goos, goarch string) bool {
+	return goos == "linux" && (goarch == "amd64" || goarch == "arm64")
+}
+
 func readHostPermit(path string, destination any) error {
-	if runtime.GOOS != "linux" || runtime.GOARCH != "amd64" {
+	if !isSupportedHostPermitPlatform(runtime.GOOS, runtime.GOARCH) {
 		return ErrUnavailable
 	}
 	f, err := os.Open(path)

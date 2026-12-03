@@ -2,7 +2,7 @@
 
 package main
 
-// Non-Linux private profiles cannot inherit Linux/amd64 Host authority.
+// Non-Linux private profiles cannot inherit Linux Host authority.
 func loadPrivateFreshExternalPermit(string) (freshExternalPermit, bool) {
 	return freshExternalPermit{}, false
 }

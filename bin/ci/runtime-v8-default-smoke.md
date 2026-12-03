@@ -7,16 +7,16 @@ It changes the normal final Docker target, not a release channel or Gateway admi
 ## Build and isolation contract
 
 A build without --target (or with --target runtime) selects the official
-router-for-me/CLIProxyAPI v8.0.55 pin, tag commit
-e6e5708e677adb2463d45accdd24bc9fd028ddd8. Both archive and extracted executable
+router-for-me/CLIProxyAPI v8.1.12 pin, tag commit
+1c0d1cd5fea1cb2aeda5a06358bf74ae9277a3cd. Both archive and extracted executable
 SHA256 are mandatory. There are no version/hash override arguments or v7 fallback.
 
 | Platform | Official archive SHA256 | Executable / manifest artifactId suffix |
 | --- | --- | --- |
-| linux/amd64 | 4cd593251db85e50c820f42e6ea5cecdd05f902201d3dbdb025671d4f306a123 | e48c85c75a19adae186cbee590f6e6143fd8085417d8066b545e8533877175f7 |
-| linux/arm64 | 62c136d7c6ee03cedebaad4be3e7fb9bcf14d095c96597fd92e68554c2a785c5 | 4a5b43cc3700d36c72b7c1953e9b11eca0888c13b789ea2f99471117504a7d5d |
+| linux/amd64 | 0632a5ddb077b2ed2e8be4545a555407d2117da2e976dd80ec200116817e42ec | 7ab39886b124b7841534de2473cb56d2e06f3a645d9833b4e6587beb62f89c74 |
+| linux/arm64 | 365bf58cf027b94e4d29dc478932bbd1e4ee909beba00c7c39ad04d922d534ab | 6dbfa3b75bdbf6cb7ac082e28e6c81f6824b0a6efb708ef320fe380fe866d385 |
 
-The official Release API asset digests were checked live on 2026-11-05.
+The official Release API asset digests were checked live on 2026-12-03.
 The arm64 archive was independently downloaded and hashed before pinning its
 extracted executable. The existing v8 download stage is reused for both platforms.
 Other architectures fail with an explicit no-v7-fallback error.
@@ -96,7 +96,7 @@ explicit historical suites. Scope selection includes the new test files.
 ## Observed results — 2026-10-20
 
 These observations were recorded against the previous v8.0.13 pin; the rerun on
-the v8.0.55 pin has not been performed. Local Docker Desktop Engine 27.3.1 on
+the v8.1.12 pin has not been performed. Local Docker Desktop Engine 27.3.1 on
 Linux/amd64 6.10.14-linuxkit.
 
 | Check | Result |

@@ -30,7 +30,7 @@ const DIGEST = 'sha256:' + 'a'.repeat(64);
 function validStatus(overrides: Record<string, unknown> = {}) {
   return {
     schemaVersion: 1,
-    pinned: { version: '8.0.55', artifactId: DIGEST },
+    pinned: { version: '8.1.12', artifactId: DIGEST },
     active: null,
     required: true,
     operation: null,
@@ -120,7 +120,7 @@ describe('freshArtifact parsers, error mapping and transport helpers', () => {
     expect(isArtifactPinnedMismatch(mismatched)).toBe(true);
     expect(isArtifactReady(mismatched)).toBe(false);
     expect(isArtifactPinnedMismatch(active)).toBe(false);
-    expect(formatArtifactPinnedMismatch('8.0.55', 'en').code).toBe('pinned_mismatch');
+    expect(formatArtifactPinnedMismatch('8.1.12', 'en').code).toBe('pinned_mismatch');
   });
 
   it('validates operation and probe wire contracts strictly', () => {
@@ -213,7 +213,7 @@ describe('freshArtifact parsers, error mapping and transport helpers', () => {
     ];
     for (const [serverCode, expectedRemedyKey] of serverArtifactCodes) {
       expect(ARTIFACT_ERROR_MAP[serverCode].remedyKey).toBe(expectedRemedyKey);
-      const mapped = mapArtifactErrorCode(serverCode, '8.0.55', 'en');
+      const mapped = mapArtifactErrorCode(serverCode, '8.1.12', 'en');
       expect(mapped.code).toBe(serverCode);
       expect(mapped.code).not.toBe('unknown');
       expect(mapped.remedyKey).toBe(expectedRemedyKey);
@@ -221,19 +221,19 @@ describe('freshArtifact parsers, error mapping and transport helpers', () => {
 
     for (const locale of ['en', 'zh-CN', 'zh-TW', 'ru']) {
       for (const code of codes) {
-        const mapped = mapArtifactErrorCode(code, '8.0.55', locale);
+        const mapped = mapArtifactErrorCode(code, '8.1.12', locale);
         expect(mapped.code).toBe(code);
         expect(mapped.message.length).toBeGreaterThan(0);
         expect(mapped.remedy.length).toBeGreaterThan(0);
       }
-      const archiveError = mapArtifactErrorCode('artifact_mismatch', '8.0.55', locale);
-      expect(archiveError.remedy).toContain('CLIProxyAPI_8.0.55_linux_<arch>.tar.gz');
+      const archiveError = mapArtifactErrorCode('artifact_mismatch', '8.1.12', locale);
+      expect(archiveError.remedy).toContain('CLIProxyAPI_8.1.12_linux_<arch>.tar.gz');
     }
 
     for (const locale of ['en', 'ru']) {
       expect(artifactText('title', undefined, locale)).not.toMatch(/[\u4e00-\u9fff]/);
       for (const code of codes) {
-        const mapped = mapArtifactErrorCode(code, '8.0.55', locale);
+        const mapped = mapArtifactErrorCode(code, '8.1.12', locale);
         expect(mapped.text).not.toMatch(/[\u4e00-\u9fff]/);
       }
     }
@@ -370,12 +370,12 @@ describe('freshArtifact parsers, error mapping and transport helpers', () => {
       expect(extractArtifactErrorCode(item.envelope)).toBe(item.expectedCode);
       expect(isNonTransientArtifactReadError(item.envelope)).toBe(item.nonTransient);
       for (const locale of ['en', 'zh-CN', 'zh-TW', 'ru']) {
-        const formatted = formatArtifactError(item.envelope, '8.0.55', locale);
+        const formatted = formatArtifactError(item.envelope, '8.1.12', locale);
         expect(formatted.code).toBe(item.expectedCode);
         expect(formatted.messageKey).toBe(item.messageKey);
         expect(formatted.remedyKey).toBe(item.remedyKey);
-        expect(formatted.message).toBe(artifactText(item.messageKey, { version: '8.0.55' }, locale));
-        expect(formatted.remedy).toBe(artifactText(item.remedyKey, { version: '8.0.55' }, locale));
+        expect(formatted.message).toBe(artifactText(item.messageKey, { version: '8.1.12' }, locale));
+        expect(formatted.remedy).toBe(artifactText(item.remedyKey, { version: '8.1.12' }, locale));
       }
     }
 
@@ -423,7 +423,7 @@ describe('freshArtifact parsers, error mapping and transport helpers', () => {
     for (const tc of nestedCases) {
       expect(extractArtifactErrorCode(tc.input)).toBe(tc.expectedCode);
       expect(isNonTransientArtifactReadError(tc.input)).toBe(tc.nonTransient);
-      const formatted = formatArtifactError(tc.input, '8.0.55', 'en');
+      const formatted = formatArtifactError(tc.input, '8.1.12', 'en');
       expect(formatted.code).toBe(tc.expectedCode);
       expect(formatted.code).not.toBe('unknown');
     }
@@ -440,8 +440,8 @@ describe('freshArtifact parsers, error mapping and transport helpers', () => {
     expect(isNonTransientArtifactReadError(lockEnvelope)).toBe(false);
 
     for (const locale of ['en', 'zh-CN', 'zh-TW', 'ru']) {
-      const formatted = formatArtifactError(lockEnvelope, '8.0.55', locale);
-      const ownership = formatArtifactError(ownershipEnvelope, '8.0.55', locale);
+      const formatted = formatArtifactError(lockEnvelope, '8.1.12', locale);
+      const ownership = formatArtifactError(ownershipEnvelope, '8.1.12', locale);
       expect(formatted.code).toBe('upgrade_source_lock_unavailable');
       expect(formatted.code).not.toBe('upgrade_artifact_unavailable');
       expect(formatted.code).not.toBe('unknown');

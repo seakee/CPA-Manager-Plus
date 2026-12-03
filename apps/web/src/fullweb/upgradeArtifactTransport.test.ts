@@ -25,7 +25,7 @@ describe('upgradeArtifactTransport', () => {
         if (url.endsWith('/runtime/artifact')) {
           return Response.json({
             schemaVersion: 1,
-            pinned: { version: '8.0.55', artifactId: digest },
+            pinned: { version: '8.1.12', artifactId: digest },
             active: null,
             required: true,
             operation: null,
@@ -211,7 +211,7 @@ describe('upgradeArtifactTransport', () => {
       } catch (err) {
         unavailableErr = err;
       }
-      expect(formatArtifactError(unavailableErr, '8.0.55', 'en').code).toBe(
+      expect(formatArtifactError(unavailableErr, '8.1.12', 'en').code).toBe(
         'upgrade_artifact_unavailable'
       );
 
@@ -230,7 +230,7 @@ describe('upgradeArtifactTransport', () => {
       } catch (err) {
         timeoutErr = err;
       }
-      const mappedTimeout = formatArtifactError(timeoutErr, '8.0.55', 'en');
+      const mappedTimeout = formatArtifactError(timeoutErr, '8.1.12', 'en');
       expect(mappedTimeout.code).toBe('upgrade_credential_timeout');
       expect(mappedTimeout.text).toContain('taking longer');
       expect(mappedTimeout.text).toContain('Retry shortly');
@@ -261,7 +261,7 @@ describe('upgradeArtifactTransport', () => {
         } catch (err) {
           thrown = err;
         }
-        const mapped = formatArtifactError(thrown, '8.0.55', 'en');
+        const mapped = formatArtifactError(thrown, '8.1.12', 'en');
         expect(mapped.code).toBe(serverCode);
         expect(mapped.code).not.toBe('unknown');
       }
@@ -317,7 +317,7 @@ describe('upgradeArtifactTransport', () => {
         code: 'upgrade_bootstrap_retired',
       });
       expect(isNonTransientArtifactReadError(caught)).toBe(true);
-      expect(formatArtifactError(caught, '8.0.55', 'en').code).toBe('upgrade_bootstrap_retired');
+      expect(formatArtifactError(caught, '8.1.12', 'en').code).toBe('upgrade_bootstrap_retired');
     }
   });
 

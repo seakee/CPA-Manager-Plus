@@ -4,10 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"runtime"
 	"slices"
 )
 
-const PrivateKeyArtifact = privateCPAArtifact
+var PrivateKeyArtifact = privateCPAArtifactForArch(runtime.GOARCH)
 const PrivateKeyRuntime = privateRuntimeIdentity
 const privateSyntheticProvider = `{"openai-compatibility":[{"name":"s1-synthetic","base-url":"http://127.0.0.1:18321/v1","keys":[{"api-key":"s1-synthetic-upstream-only","auth_index":"557ea5257c0a559d"}],"models":[{"name":"s1-proof-model","alias":"s1-proof-model"}]}]}`
 

@@ -190,7 +190,7 @@ func (s *Service) Targets(op bootstrap.FreshOperation, surface Surface) bool {
 	case ProfilePrivate:
 		// The private H1/direct profile names one attested runtime and artifact;
 		// the Host permit remains the write authority for whatever it names.
-		if op.Strategy.TargetIdentity != cpa.PrivateKeyRuntime || op.Strategy.TargetArtifactID != cpa.PrivateKeyArtifact {
+		if cpa.PrivateKeyArtifact == "" || op.Strategy.TargetIdentity != cpa.PrivateKeyRuntime || op.Strategy.TargetArtifactID != cpa.PrivateKeyArtifact {
 			return false
 		}
 		if surface == SurfaceGatewayConfig {
