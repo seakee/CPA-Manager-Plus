@@ -30,7 +30,10 @@ vi.mock('react-i18next', async (importOriginal) => {
   };
 });
 
-const makeDetailView = (availableCount: number | null): AccountDetailViewModel =>
+const makeDetailView = (
+  availableCount: number | null,
+  resetCreditExpiries: AccountDetailViewModel['quota']['resetCreditExpiries'] = []
+): AccountDetailViewModel =>
   ({
     identity: {
       rowKey: 'codex.json\u0000auth-1',
@@ -43,7 +46,7 @@ const makeDetailView = (availableCount: number | null): AccountDetailViewModel =
     quota: {
       windows: [],
       resetCreditsAvailableCount: availableCount,
-      resetCreditExpiries: [],
+      resetCreditExpiries,
       cooldown: null,
     },
     history: null,
@@ -81,6 +84,80 @@ describe('AccountQuotaTab initial state', () => {
     expect(
       renderer.root.findAllByProps({ 'data-quota-reset-credit-expiry': 'credit-1' })
     ).toHaveLength(0);
+    act(() => renderer.unmount());
+  });
+
+  it('shows FEFO badge on item 0 when multiple credits exist and invokes onResetQuota(credit.id) on row click', () => {
+    const onResetQuota = vi.fn();
+    const detailView = makeDetailView(2, [
+      { id: 'cr_early', expiresAtMs: 1_000_000 + 86_400_000, title: 'Early Bonus' },
+      { id: 'cr_late', expiresAtMs: 1_000_000 + 5 * 86_400_000, title: 'Late Bonus' },
+    ]);
+
+    let renderer!: ReactTestRenderer;
+    act(() => {
+      renderer = create(
+        <AccountQuotaTab
+          detailView={detailView}
+          windowUsageError=""
+          historyAvailable={false}
+          historyRefreshing={false}
+          onRefreshHistory={vi.fn()}
+          onResetQuota={onResetQuota}
+          resetQuotaDisabled={false}
+        />
+      );
+    });
+
+    const fefoTags = renderer.root.findAllByProps({ 'data-quota-reset-fefo-tag': 'true' });
+    expect(fefoTags).toHaveLength(1);
+
+    const lateButton = renderer.root.findByProps({ 'data-quota-reset-credit-id': 'cr_late' });
+    expect(lateButton.type).toBe('button');
+    act(() => {
+      lateButton.props.onClick();
+    });
+    expect(onResetQuota).toHaveBeenCalledWith('cr_late');
+
+    const mainButton = renderer.root.findByProps({ 'data-quota-reset-action': 'true' });
+    act(() => {
+      mainButton.props.onClick();
+    });
+    expect(onResetQuota).toHaveBeenLastCalledWith();
+
+    act(() => renderer.unmount());
+  });
+
+  it('omits FEFO badge for single credit and renders a disabled button row when resetQuotaDisabled is true', () => {
+    const onResetQuota = vi.fn();
+    const detailView = makeDetailView(1, [
+      { id: 'cr_only', expiresAtMs: 1_000_000 + 86_400_000 },
+    ]);
+
+    let renderer!: ReactTestRenderer;
+    act(() => {
+      renderer = create(
+        <AccountQuotaTab
+          detailView={detailView}
+          windowUsageError=""
+          historyAvailable={false}
+          historyRefreshing={false}
+          onRefreshHistory={vi.fn()}
+          onResetQuota={onResetQuota}
+          resetQuotaDisabled
+        />
+      );
+    });
+
+    expect(renderer.root.findAllByProps({ 'data-quota-reset-fefo-tag': 'true' })).toHaveLength(0);
+    const row = renderer.root.findByProps({ 'data-quota-reset-credit-id': 'cr_only' });
+    expect(row.type).toBe('button');
+    expect(row.props.disabled).toBe(true);
+    act(() => {
+      row.props.onClick();
+    });
+    expect(onResetQuota).not.toHaveBeenCalled();
+
     act(() => renderer.unmount());
   });
 });

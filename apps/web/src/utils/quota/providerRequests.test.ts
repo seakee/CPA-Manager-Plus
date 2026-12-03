@@ -371,6 +371,74 @@ describe('fetchCodexResetCredits', () => {
     );
     expect(resolvedCount).toBe(0);
   });
+
+  it('returns isRealtime, payloadAccountId, and rawCredits including non-available observations', async () => {
+    mocks.request.mockResolvedValueOnce({
+      statusCode: 200,
+      hasStatusCode: true,
+      header: {},
+      bodyText: '',
+      body: {
+        account_id: 'acct-live-1',
+        available_count: 1,
+        credits: [
+          {
+            id: 'cr_live_1',
+            reset_type: 'codex_rate_limits',
+            status: 'available',
+            granted_at: '2026-06-01T00:00:00Z',
+            expires_at: '2026-06-30T00:00:00Z',
+            title: 'Live Bonus',
+          },
+          {
+            id: 'cr_used_1',
+            reset_type: 'codex_rate_limits',
+            status: 'redeemed',
+            granted_at: '2026-05-01T00:00:00Z',
+            expires_at: '2026-06-01T00:00:00Z',
+            redeemed_at: '2026-05-10T00:00:00Z',
+          },
+        ],
+      },
+    });
+
+    const result = await fetchCodexResetCredits(
+      {
+        name: 'codex.json',
+        type: 'codex',
+        authIndex: 'auth-1',
+      },
+      t
+    );
+
+    expect(result.error).toBeNull();
+    expect(result.isRealtime).toBe(true);
+    expect(result.payloadAccountId).toBe('acct-live-1');
+    expect(result.credits).toHaveLength(1);
+    expect(result.credits[0]?.id).toBe('cr_live_1');
+    expect(result.rawCredits).toHaveLength(2);
+    expect(result.rawCredits?.[1]?.status).toBe('redeemed');
+  });
+
+  it('fails closed before HTTP call when ChatGPT account ID is conflicting or invalid', async () => {
+    const result = await fetchCodexResetCredits(
+      {
+        name: 'codex.json',
+        type: 'codex',
+        authIndex: 'auth-1',
+        account_id: 'acct-a',
+        metadata: {
+          chatgpt_account_id: 'acct-b',
+        },
+      },
+      t
+    );
+
+    expect(mocks.request).not.toHaveBeenCalled();
+    expect(result.isRealtime).toBe(false);
+    expect(result.creditsObserved).toBe(false);
+    expect(result.error).toBeTruthy();
+  });
 });
 
 describe('fetchCodexQuota', () => {

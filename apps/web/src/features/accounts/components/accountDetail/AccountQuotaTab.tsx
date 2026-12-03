@@ -107,7 +107,7 @@ interface AccountQuotaTabProps {
   historyAvailable: boolean;
   historyRefreshing: boolean;
   onRefreshHistory: () => void;
-  onResetQuota: () => void;
+  onResetQuota: (preferredCreditId?: string) => void;
   resetQuotaDisabled: boolean;
 }
 
@@ -322,7 +322,7 @@ export function AccountQuotaTab({
                 size="xs"
                 className={styles.quotaResetAction}
                 data-quota-reset-action="true"
-                onClick={onResetQuota}
+                onClick={() => onResetQuota()}
                 disabled={resetQuotaDisabled}
               >
                 <IconRefreshCw size={13} />
@@ -348,20 +348,59 @@ export function AccountQuotaTab({
                   {t('codex_quota.reset_credits_expected_expiry_label')}
                 </span>
                 <div className={styles.quotaResetExpiryList}>
-                  {detailView.quota.resetCreditExpiries.map((item, index) => (
-                    <div
-                      key={`${item.id}:${item.expiresAtMs}`}
-                      className={styles.quotaResetExpiryItem}
-                    >
-                      <span>{t('codex_quota.reset_credit_expiry_item', { index: index + 1 })}</span>
-                      <strong data-quota-reset-credit-expiry={item.id}>
-                        {t('codex_quota.reset_credit_expiry_remaining_days', {
-                          days: getQuotaResetRemainingDays(item.expiresAtMs, nowMs) ?? 0,
-                        })}{' '}
-                        · {formatQuotaResetTimestamp(item.expiresAtMs, i18n.language)}
-                      </strong>
-                    </div>
-                  ))}
+                  {detailView.quota.resetCreditExpiries.map((item, index) => {
+                    const itemLabel =
+                      item.title?.trim() ||
+                      t('codex_quota.reset_credit_expiry_item', { index: index + 1 });
+                    const remainingText = t('codex_quota.reset_credit_expiry_remaining_days', {
+                      days: getQuotaResetRemainingDays(item.expiresAtMs, nowMs) ?? 0,
+                    });
+                    const formattedTimestamp = formatQuotaResetTimestamp(
+                      item.expiresAtMs,
+                      i18n.language
+                    );
+                    const expiryLabel = `${remainingText} · ${formattedTimestamp}`;
+                    const showFefoBadge =
+                      index === 0 && detailView.quota.resetCreditExpiries.length > 1;
+
+                    const rowContent = (
+                      <>
+                        <span className={styles.quotaResetExpiryLabelGroup}>
+                          <span className={styles.quotaResetExpiryItemName}>{itemLabel}</span>
+                          {showFefoBadge ? (
+                            <span
+                              className={styles.quotaResetFefoTag}
+                              data-quota-reset-fefo-tag="true"
+                            >
+                              {t('codex_quota.reset_credit_fefo_soonest')}
+                            </span>
+                          ) : null}
+                        </span>
+                        <strong data-quota-reset-credit-expiry={item.id}>{expiryLabel}</strong>
+                      </>
+                    );
+
+                    return (
+                      <button
+                        key={`${item.id}:${item.expiresAtMs}`}
+                        type="button"
+                        disabled={resetQuotaDisabled}
+                        className={`${styles.quotaResetExpiryItem} ${styles.quotaResetExpiryItemInteractive}`}
+                        data-quota-reset-credit-id={item.id}
+                        aria-label={t('codex_quota.reset_credit_click_aria', {
+                          label: itemLabel,
+                          expiry: expiryLabel,
+                        })}
+                        onClick={() => {
+                          if (!resetQuotaDisabled) {
+                            onResetQuota(item.id);
+                          }
+                        }}
+                      >
+                        {rowContent}
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
             ) : null}

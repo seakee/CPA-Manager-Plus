@@ -7,6 +7,11 @@ export type { AccountHealthSeverity } from './AccountHealthBadge';
 
 export { RelativeTime } from './RelativeTime';
 export type { RelativeTimeMode } from './RelativeTime';
+export {
+  CodexResetCreditModal,
+  type CodexResetCreditModalNotice,
+  type CodexResetCreditModalProps,
+} from './accountDetail';
 
 export { QuotaWindowCard } from './QuotaWindowCard';
 
