@@ -555,14 +555,50 @@ describe('cpamp-slot-sign and package-cpamp-slot', () => {
       }
     }
 
-    // Feed generated slot archive into generateReleaseInfo
+    // Also package a linux/arm64 slot archive and feed BOTH into generateReleaseInfo with Schema v2 pairing
+    const { root: arm64Root } = stageSlotRoot({
+      layout: 'flat',
+      version: 'v2.0.0-beta.2',
+      platform: 'linux/arm64',
+    });
+    const arm64Out = makeTempDir('cpamp-slot-arm64-');
+    const arm64Result = packageCpampSlot({
+      root: arm64Root,
+      version: 'v2.0.0-beta.2',
+      sourceCommit: SOURCE_COMMIT,
+      platform: 'linux/arm64',
+      keyId: 'cpamp-root-test',
+      privateKey: pair.privateKeyPem,
+      publicKeyHex: pair.publicKeyHex,
+      out: arm64Out,
+    });
+    expect(path.basename(arm64Result.archivePath)).toBe('cpamp-slot_v2.0.0-beta.2_linux_arm64.tar.gz');
+    expect(() =>
+      packageCpampSlot({
+        root,
+        version: 'v2.0.0-beta.2',
+        sourceCommit: SOURCE_COMMIT,
+        platform: 'linux/arm64',
+        keyId: 'cpamp-root-test',
+        privateKey: pair.privateKeyPem,
+        publicKeyHex: pair.publicKeyHex,
+        out: makeTempDir('cpamp-slot-arm64-mismatch-'),
+      })
+    ).toThrow(/Invalid base-abi\.json in slot root.*platform=linux\/arm64/);
+
     const v2Sha = (v) => `sha256:${createHash('sha256').update(v).digest('hex')}`;
     const pairing = {
-      schema_version: 1,
+      schema_version: 2,
       version: 'v2.0.0-beta.2',
       source_commit: SOURCE_COMMIT,
-      platform: 'linux/amd64',
-      cpa: { version: '8.0.55', artifact_id: v2Sha('cpa') },
+      platforms: ['linux/amd64', 'linux/arm64'],
+      cpa: {
+        version: '8.0.55',
+        artifacts: {
+          'linux/amd64': { artifact_id: v2Sha('cpa-amd64') },
+          'linux/arm64': { artifact_id: v2Sha('cpa-arm64') },
+        },
+      },
       fullweb: { manifest_sha256: v2Sha('web') },
       api_contract: { sha256: v2Sha('api') },
       compose: { filename: 'docker-compose.v2-embedded.yml', sha256: v2Sha('compose'), size: 120 },
@@ -570,18 +606,38 @@ describe('cpamp-slot-sign and package-cpamp-slot', () => {
         slim: {
           repository: 'seakee/cpamp',
           tag: '2.0.0-beta.2',
-          manifest_digest: v2Sha('slim'),
-          image_ref: `seakee/cpamp:2.0.0-beta.2@${v2Sha('slim')}`,
-          image_config_digest: v2Sha('slim-cfg'),
-          release_provenance_sha256: v2Sha('slim-prov'),
+          manifest_digest: v2Sha('slim-index'),
+          image_ref: `seakee/cpamp:2.0.0-beta.2@${v2Sha('slim-index')}`,
+          platforms: {
+            'linux/amd64': {
+              manifest_digest: v2Sha('slim-amd64'),
+              image_config_digest: v2Sha('slim-amd64-cfg'),
+              release_provenance_sha256: v2Sha('slim-amd64-prov'),
+            },
+            'linux/arm64': {
+              manifest_digest: v2Sha('slim-arm64'),
+              image_config_digest: v2Sha('slim-arm64-cfg'),
+              release_provenance_sha256: v2Sha('slim-arm64-prov'),
+            },
+          },
         },
         full: {
           repository: 'seakee/cpamp',
           tag: '2.0.0-beta.2-full',
-          manifest_digest: v2Sha('full'),
-          image_ref: `seakee/cpamp:2.0.0-beta.2-full@${v2Sha('full')}`,
-          image_config_digest: v2Sha('full-cfg'),
-          release_provenance_sha256: v2Sha('full-prov'),
+          manifest_digest: v2Sha('full-index'),
+          image_ref: `seakee/cpamp:2.0.0-beta.2-full@${v2Sha('full-index')}`,
+          platforms: {
+            'linux/amd64': {
+              manifest_digest: v2Sha('full-amd64'),
+              image_config_digest: v2Sha('full-amd64-cfg'),
+              release_provenance_sha256: v2Sha('full-amd64-prov'),
+            },
+            'linux/arm64': {
+              manifest_digest: v2Sha('full-arm64'),
+              image_config_digest: v2Sha('full-arm64-cfg'),
+              release_provenance_sha256: v2Sha('full-arm64-prov'),
+            },
+          },
         },
       },
     };
@@ -598,8 +654,12 @@ describe('cpamp-slot-sign and package-cpamp-slot', () => {
     const info = generateReleaseInfo('v2.0.0-beta.2', SOURCE_COMMIT, notes, {
       allowV2Beta: true,
       pairing,
-      slotArchive: summary.archive_path,
+      slotArchives: [summary.archive_path, arm64Result.archivePath],
       slotPublicKeyHex: pair.publicKeyHex,
+    });
+    expect(info.supported_platforms).toEqual({
+      docker: ['linux/amd64', 'linux/arm64'],
+      native: ['linux/amd64', 'linux/arm64'],
     });
     expect(info.distribution.slot).toEqual({
       assets: [
@@ -608,6 +668,14 @@ describe('cpamp-slot-sign and package-cpamp-slot', () => {
           platform: 'linux/amd64',
           sha256: summary.sha256,
           size: summary.size,
+          min_base_epoch: 1,
+          schema_generation: 1,
+        },
+        {
+          name: 'cpamp-slot_v2.0.0-beta.2_linux_arm64.tar.gz',
+          platform: 'linux/arm64',
+          sha256: arm64Result.sha256,
+          size: arm64Result.size,
           min_base_epoch: 1,
           schema_generation: 1,
         },
@@ -1329,76 +1397,113 @@ describe('cpamp-slot-sign and package-cpamp-slot', () => {
       'chmod 0444 "${package_dir}/share/cpamp/release/public-api-transport-contract.json"'
     );
 
-    // Simulate the exact layout emitted by package_v2_linux_amd64 (using the real repo fixture bytes)
+    // Verify parse_dockerfile_cpa_v8_pin resolves both amd64 and arm64 CPA 8.0.55 pins
+    const repoRootPath = fileURLToPath(new URL('..', import.meta.url));
+    const runPinHelper = (args) =>
+      execFileSync(
+        'bash',
+        [
+          '-c',
+          `runtime_dockerfile="${path.join(repoRootPath, 'Dockerfile')}"; ` +
+            `eval "$(sed -n '/^parse_dockerfile_cpa_v8_pin()/,/^}/p' "${nativeScriptPath}")"; ` +
+            `parse_dockerfile_cpa_v8_pin ${args}`,
+        ],
+        { encoding: 'utf8' }
+      ).trim();
+    expect(runPinHelper('version amd64')).toBe('8.0.55');
+    expect(runPinHelper('version arm64')).toBe('8.0.55');
+    expect(runPinHelper('asset_arch amd64')).toBe('amd64');
+    expect(runPinHelper('asset_arch arm64')).toBe('aarch64');
+    expect(runPinHelper('archive_sha256 amd64')).toBe(
+      '4cd593251db85e50c820f42e6ea5cecdd05f902201d3dbdb025671d4f306a123'
+    );
+    expect(runPinHelper('executable_sha256 amd64')).toBe(
+      'e48c85c75a19adae186cbee590f6e6143fd8085417d8066b545e8533877175f7'
+    );
+    expect(runPinHelper('archive_sha256 arm64')).toBe(
+      '62c136d7c6ee03cedebaad4be3e7fb9bcf14d095c96597fd92e68554c2a785c5'
+    );
+    expect(runPinHelper('executable_sha256 arm64')).toBe(
+      '4a5b43cc3700d36c72b7c1953e9b11eca0888c13b789ea2f99471117504a7d5d'
+    );
+    expect(() => runPinHelper('executable_sha256 riscv64')).toThrow();
+    expect(nativeScript).toContain('V2_NATIVE_ARCHES:-amd64 arm64');
+    expect(nativeScript).toContain('package_v2_linux_arch');
+
+    // Simulate the exact layout emitted by package_v2_linux_arch for BOTH amd64 and arm64
     // and confirm packageSlotArchive succeeds end-to-end with zero hand-injected contract files.
     const workdir = mkdtempSync(path.join(tmpdir(), 'cpamp-native-to-slot-'));
     try {
-      const nativeRoot = path.join(workdir, 'extracted-native');
-      for (const dir of [
-        'bin',
-        'share/cpamp/release',
-        'share/cpamp/runtime',
-        'share/licenses/cpamp',
-        'share/licenses/cli-proxy-api',
-      ]) {
-        mkdirSync(path.join(nativeRoot, dir), { recursive: true });
-      }
-      const writeFile = (rel, content, mode = 0o644) => {
-        const full = path.join(nativeRoot, rel);
-        writeFileSync(full, content);
-        chmodSync(full, mode);
-      };
-      writeFile('bin/cpamp', Buffer.from('manager-bin'), 0o755);
-      writeFile('bin/cpamp-ingress', Buffer.from('ingress-bin'), 0o755);
-      writeFile('bin/cpamp-runtime-supervisor', Buffer.from('supervisor-bin'), 0o755);
-      writeFile('bin/cpamp-launcher', Buffer.from('launcher-bin'), 0o755);
-      writeFile('bin/cpamp-native-launcher', Buffer.from('#!/bin/sh\n'), 0o755);
-      writeFile('cpamp-native-launcher', Buffer.from('#!/bin/sh\n'), 0o755);
-      writeFile('cpampctl', Buffer.from('#!/bin/sh\n'), 0o755);
-      writeFile('cpamp.service', Buffer.from('[Unit]\n'), 0o644);
-      writeFile('share/cpamp/release/fullweb-manifest.json', Buffer.from('{"assets":{}}\n'), 0o444);
-      const contractBytes = readFileSync(
-        new URL('./fixtures/r1-embedded-api-transport.json', import.meta.url)
-      );
-      writeFile('share/cpamp/release/public-api-transport-contract.json', contractBytes, 0o444);
-      writeFile(
-        'share/cpamp/release/base-abi.json',
-        Buffer.from('{"schema_version":1,"base_epoch":1,"platform":"linux/amd64"}\n'),
-        0o444
-      );
-      writeFile(
-        'share/cpamp/runtime/cpa-artifact.json',
-        Buffer.from('{"schemaVersion":1,"engine":"cpa","version":"8.0.55"}\n'),
-        0o444
-      );
-      writeFile('share/cpamp/runtime/config.seed.yaml', Buffer.from('port: 8317\n'), 0o644);
-      writeFile('share/cpamp/runtime/seed-lineage.json', Buffer.from('{"schema_version":1}\n'), 0o644);
-      writeFile('share/licenses/cpamp/LICENSE', Buffer.from('MIT\n'), 0o444);
-      writeFile('share/licenses/cli-proxy-api/LICENSE', Buffer.from('MIT\n'), 0o444);
+      for (const arch of ['amd64', 'arm64']) {
+        const platform = `linux/${arch}`;
+        const nativeRoot = path.join(workdir, `extracted-native-${arch}`);
+        for (const dir of [
+          'bin',
+          'share/cpamp/release',
+          'share/cpamp/runtime',
+          'share/licenses/cpamp',
+          'share/licenses/cli-proxy-api',
+        ]) {
+          mkdirSync(path.join(nativeRoot, dir), { recursive: true });
+        }
+        const writeFile = (rel, content, mode = 0o644) => {
+          const full = path.join(nativeRoot, rel);
+          writeFileSync(full, content);
+          chmodSync(full, mode);
+        };
+        writeFile('bin/cpamp', Buffer.from(`manager-bin-${arch}`), 0o755);
+        writeFile('bin/cpamp-ingress', Buffer.from(`ingress-bin-${arch}`), 0o755);
+        writeFile('bin/cpamp-runtime-supervisor', Buffer.from(`supervisor-bin-${arch}`), 0o755);
+        writeFile('bin/cpamp-launcher', Buffer.from(`launcher-bin-${arch}`), 0o755);
+        writeFile('bin/cpamp-native-launcher', Buffer.from('#!/bin/sh\n'), 0o755);
+        writeFile('cpamp-native-launcher', Buffer.from('#!/bin/sh\n'), 0o755);
+        writeFile('cpampctl', Buffer.from('#!/bin/sh\n'), 0o755);
+        writeFile('cpamp.service', Buffer.from('[Unit]\n'), 0o644);
+        writeFile('share/cpamp/release/fullweb-manifest.json', Buffer.from('{"assets":{}}\n'), 0o444);
+        const contractBytes = readFileSync(
+          new URL('./fixtures/r1-embedded-api-transport.json', import.meta.url)
+        );
+        writeFile('share/cpamp/release/public-api-transport-contract.json', contractBytes, 0o444);
+        writeFile(
+          'share/cpamp/release/base-abi.json',
+          Buffer.from(`{"schema_version":1,"base_epoch":1,"platform":"${platform}"}\n`),
+          0o444
+        );
+        writeFile(
+          'share/cpamp/runtime/cpa-artifact.json',
+          Buffer.from('{"schemaVersion":1,"engine":"cpa","version":"8.0.55"}\n'),
+          0o444
+        );
+        writeFile('share/cpamp/runtime/config.seed.yaml', Buffer.from('port: 8317\n'), 0o644);
+        writeFile('share/cpamp/runtime/seed-lineage.json', Buffer.from('{"schema_version":1}\n'), 0o644);
+        writeFile('share/licenses/cpamp/LICENSE', Buffer.from('MIT\n'), 0o444);
+        writeFile('share/licenses/cli-proxy-api/LICENSE', Buffer.from('MIT\n'), 0o444);
 
-      const keypair = generateSlotKeypair('cpamp-dry-run-2026');
-      const outArchive = path.join(workdir, 'cpamp-slot_v2.0.0-beta.1_linux_amd64.tar.gz');
-      const packaged = packageSlotArchive({
-        root: nativeRoot,
-        version: 'v2.0.0-beta.1',
-        sourceCommit: 'a'.repeat(40),
-        platform: 'linux/amd64',
-        minBaseEpoch: 1,
-        schemaGeneration: 1,
-        privateKey: keypair.privateKeyPem,
-        publicKeyHex: keypair.publicKeyHex,
-        keyId: 'cpamp-dry-run-2026',
-        allowEphemeralSlotKey: true,
-        out: outArchive,
-      });
-      expect(existsSync(outArchive)).toBe(true);
-      expect(packaged.manifest.version).toBe('v2.0.0-beta.1');
-      const meta = extractSlotMetadataFromArchive(outArchive, 'v2.0.0-beta.1', {
-        dryRun: true,
-        allowEphemeralSlotKey: true,
-        publicKeyHex: keypair.publicKeyHex,
-      });
-      expect(meta.name).toBe('cpamp-slot_v2.0.0-beta.1_linux_amd64.tar.gz');
+        const keypair = generateSlotKeypair('cpamp-dry-run-2026');
+        const outArchive = path.join(workdir, `cpamp-slot_v2.0.0-beta.2_linux_${arch}.tar.gz`);
+        const packaged = packageSlotArchive({
+          root: nativeRoot,
+          version: 'v2.0.0-beta.2',
+          sourceCommit: 'a'.repeat(40),
+          platform,
+          minBaseEpoch: 1,
+          schemaGeneration: 1,
+          privateKey: keypair.privateKeyPem,
+          publicKeyHex: keypair.publicKeyHex,
+          keyId: 'cpamp-dry-run-2026',
+          allowEphemeralSlotKey: true,
+          out: outArchive,
+        });
+        expect(existsSync(outArchive)).toBe(true);
+        expect(packaged.manifest.version).toBe('v2.0.0-beta.2');
+        const meta = extractSlotMetadataFromArchive(outArchive, 'v2.0.0-beta.2', {
+          dryRun: true,
+          allowEphemeralSlotKey: true,
+          publicKeyHex: keypair.publicKeyHex,
+        });
+        expect(meta.name).toBe(`cpamp-slot_v2.0.0-beta.2_linux_${arch}.tar.gz`);
+        expect(meta.platform).toBe(platform);
+      }
     } finally {
       rmSync(workdir, { recursive: true, force: true });
     }

@@ -88,11 +88,20 @@ tar_create_archive() {
 
 parse_dockerfile_cpa_v8_pin() {
   local field="$1"
-  awk -v field="${field}" '
-    /^FROM .* AS cpa-v8-download/ { in_stage = 1; next }
-    in_stage && /^FROM / { in_stage = 0 }
-    in_stage && /amd64\)/ { in_amd64 = 1 }
-    in_stage && /arm64\)/ { in_amd64 = 0 }
+  local arch="${2:-amd64}"
+  case "${arch}" in
+    amd64|arm64) ;;
+    *)
+      echo "Unsupported CPA v8 target architecture: ${arch} (expected amd64 or arm64)" >&2
+      return 1
+      ;;
+  esac
+  awk -v field="${field}" -v arch="${arch}" '
+    /^FROM .* AS cpa-v8-download/ { in_stage = 1; current_arch = ""; next }
+    in_stage && /^FROM / { in_stage = 0; current_arch = "" }
+    in_stage && /amd64\)/ { current_arch = "amd64" }
+    in_stage && /arm64\)/ { current_arch = "arm64" }
+    in_stage && /\*\)/ { current_arch = "" }
     in_stage && field == "version" && /asset_name="CLIProxyAPI_[^_]+_linux_/ {
       line = $0
       sub(/.*asset_name="CLIProxyAPI_/, "", line)
@@ -100,14 +109,21 @@ parse_dockerfile_cpa_v8_pin() {
       print line
       exit
     }
-    in_stage && in_amd64 && field == "archive_sha256" && /archive_sha256="/ {
+    in_stage && current_arch == arch && field == "asset_arch" && /asset_arch="/ {
+      line = $0
+      sub(/.*asset_arch="/, "", line)
+      sub(/".*/, "", line)
+      print line
+      exit
+    }
+    in_stage && current_arch == arch && field == "archive_sha256" && /archive_sha256="/ {
       line = $0
       sub(/.*archive_sha256="/, "", line)
       sub(/".*/, "", line)
       print line
       exit
     }
-    in_stage && in_amd64 && field == "executable_sha256" && /executable_sha256="/ {
+    in_stage && current_arch == arch && field == "executable_sha256" && /executable_sha256="/ {
       line = $0
       sub(/.*executable_sha256="/, "", line)
       sub(/".*/, "", line)
@@ -223,6 +239,8 @@ verify_native_binary_toolchain() {
 write_native_provenance() {
   local package_dir="$1"
   local source_commit="$2"
+  local platform="$3"
+  local cpa_official="$4"
 
   if ! command -v python3 >/dev/null 2>&1; then
     echo "python3 is required to write Native provenance" >&2
@@ -230,7 +248,7 @@ write_native_provenance() {
   fi
 
   local unpinned_flag=""
-  if [ "${native_cpa_official}" != "1" ]; then
+  if [ "${cpa_official}" != "1" ]; then
     unpinned_flag="--cpa-unpinned"
   fi
   python3 "${repo_root}/bin/release/image-evidence.py" \
@@ -238,7 +256,7 @@ write_native_provenance() {
     --role native \
     --version "${version}" \
     --source-commit "${source_commit}" \
-    --platform linux/amd64 \
+    --platform "${platform}" \
     --source-inventory "${native_source_inventory}" \
     ${unpinned_flag}
 }
@@ -249,16 +267,84 @@ trap 'rm -rf "${work_dir}"' EXIT
 native_source_inventory=""
 native_go_root=""
 native_go_version=""
-native_cpa_official=1
+v2_manager_prepared=0
+v2_licenses_prepared=0
+v2_api_transport_contract="${repo_root}/tests/fixtures/r1-embedded-api-transport.json"
 
+prepare_v2_manager_source() {
+  if [ "${v2_manager_prepared}" = "1" ]; then
+    return 0
+  fi
+  # Build the Go binaries (Manager, Ingress, Runtime Supervisor, Launcher) from source.
+  if [ ! -f "${web_html}" ]; then
+    echo "missing ${web_html}; run npm run build first" >&2
+    exit 1
+  fi
+  # The v2 Native package embeds Full Web; its license inventory must cover
+  # the exact production dependency closure those bytes came from.
+  if [ ! -d "${full_web_dist}" ]; then
+    echo "missing ${full_web_dist}; the v2 Native package embeds Full Web, run npm run build first" >&2
+    exit 1
+  fi
+  if [ ! -f "${repo_root}/bin/release/hash-fullweb.mjs" ] || ! command -v node >/dev/null 2>&1; then
+    echo "node and bin/release/hash-fullweb.mjs are required to bind the embedded Full Web build" >&2
+    exit 1
+  fi
+  if [ ! -f "${v2_api_transport_contract}" ]; then
+    echo "Missing required v2 public API transport contract: ${v2_api_transport_contract}" >&2
+    exit 1
+  fi
+
+  cp -R "${server_src}" "${work_dir}/manager-server"
+  cp "${web_html}" "${work_dir}/manager-server/internal/httpapi/web/management.html"
+  cp "${v2_api_transport_contract}" \
+    "${work_dir}/manager-server/internal/domain/routing/release-embedded-api-transport.json"
+  # The embed tree must contain exactly the Full Web dist. The repository keeps
+  # a .gitkeep placeholder there, which would otherwise ship as an extra file
+  # that the manifest does not list (Docker avoids it via .dockerignore).
+  rm -rf "${work_dir}/manager-server/internal/httpapi/web/fullweb"
+  mkdir -p "${work_dir}/manager-server/internal/httpapi/web/fullweb"
+  cp -R "${full_web_dist}/." "${work_dir}/manager-server/internal/httpapi/web/fullweb/"
+  node "${repo_root}/bin/release/hash-fullweb.mjs" \
+    "${full_web_dist}" \
+    "${work_dir}/manager-server/internal/httpapi/release-fullweb-manifest.json"
+
+  # Same guarantee the image build enforces: the staged embed must match the
+  # manifest exactly before the binary is compiled.
+  (
+    cd "${work_dir}/manager-server"
+    CPAMP_FULLWEB_PACKAGED_TEST=1 go test -run '^TestPackagedFullWeb(Dist|Manifest)$' ./internal/httpapi
+  )
+  v2_manager_prepared=1
+}
+
+ensure_v2_shared_licenses() {
+  if [ "${v2_licenses_prepared}" = "1" ]; then
+    return 0
+  fi
+  mkdir -p "${work_dir}/shared-licenses/share/licenses"
+  collect_native_licenses "${work_dir}/shared-licenses"
+  v2_licenses_prepared=1
+}
 rm -rf "${out_dir}"
 mkdir -p "${out_dir}"
 
-package_v2_linux_amd64() {
+package_v2_linux_arch() {
+  local arch="$1"
+  case "${arch}" in
+    amd64|arm64) ;;
+    *)
+      echo "Unsupported v2 Native architecture: ${arch} (expected amd64 or arm64)" >&2
+      exit 1
+      ;;
+  esac
+  local platform="linux/${arch}"
   local package_prefix="${CPAMP_NATIVE_V2_PREFIX:-cpamp-native-v2}"
-  local package_name="${package_prefix}_${version}_linux_amd64"
+  local package_name="${package_prefix}_${version}_linux_${arch}"
   local archive_name="${package_name}.tar.gz"
-  local package_dir="${work_dir}/${package_name}"
+  local arch_work_dir="${work_dir}/arch-${arch}"
+  local package_dir="${arch_work_dir}/${package_name}"
+  local cpa_official=1
 
   case "${archive_name}" in
     cpa-manager-plus_v*_* | release-info.json)
@@ -267,21 +353,23 @@ package_v2_linux_amd64() {
       ;;
   esac
 
-  local default_cpa_version default_archive_sha default_exec_sha
-  default_cpa_version="$(parse_dockerfile_cpa_v8_pin version)"
-  default_archive_sha="$(parse_dockerfile_cpa_v8_pin archive_sha256)"
-  default_exec_sha="$(parse_dockerfile_cpa_v8_pin executable_sha256)"
+  local default_cpa_version default_cpa_asset_arch default_archive_sha default_exec_sha
+  default_cpa_version="$(parse_dockerfile_cpa_v8_pin version "${arch}")"
+  default_cpa_asset_arch="$(parse_dockerfile_cpa_v8_pin asset_arch "${arch}")"
+  default_archive_sha="$(parse_dockerfile_cpa_v8_pin archive_sha256 "${arch}")"
+  default_exec_sha="$(parse_dockerfile_cpa_v8_pin executable_sha256 "${arch}")"
 
   local cpa_version="${CPAMP_CPA_VERSION:-${default_cpa_version}}"
   local cpa_archive_sha256="${CPAMP_CPA_ARCHIVE_SHA256:-${default_archive_sha}}"
   local cpa_executable_sha256="${CPAMP_CPA_EXECUTABLE_SHA256:-${default_exec_sha}}"
-  local cpa_asset_name="${CPAMP_CPA_ASSET_NAME:-CLIProxyAPI_${cpa_version}_linux_amd64.tar.gz}"
+  local default_cpa_asset_name="CLIProxyAPI_${default_cpa_version}_linux_${default_cpa_asset_arch}.tar.gz"
+  local cpa_asset_name="${CPAMP_CPA_ASSET_NAME:-CLIProxyAPI_${cpa_version}_linux_${default_cpa_asset_arch}.tar.gz}"
   local source_commit="${SOURCE_COMMIT:-$(git -C "${repo_root}" rev-parse HEAD)}"
   local build_date
   build_date="$(resolve_build_date)"
 
-  if [ -z "${cpa_version}" ] || [ -z "${cpa_executable_sha256}" ]; then
-    echo "Failed to resolve pinned CPA v8 version/hash for linux/amd64" >&2
+  if [ -z "${cpa_version}" ] || [ -z "${default_cpa_asset_arch}" ] || [ -z "${cpa_executable_sha256}" ]; then
+    echo "Failed to resolve pinned CPA v8 version/hash for ${platform}" >&2
     exit 1
   fi
 
@@ -309,25 +397,27 @@ package_v2_linux_amd64() {
     echo "go is required to build the v2 Native package" >&2
     exit 1
   fi
-  resolve_native_go_root
+  if [ -z "${native_go_root}" ]; then
+    resolve_native_go_root
+  fi
 
-  # The sha pin parsed from Dockerfile.runtime is the architecture and
-  # plugin-build guarantee. An environment override is a different artifact, so
-  # it needs an explicit, reviewable opt-in instead of silently shipping it. A
-  # directly supplied binary skips the pinned archive and its upstream LICENSE,
-  # so it is never official either, even when its digest matches the pin.
+  # The sha pin parsed from Dockerfile is the architecture and plugin-build
+  # guarantee. An environment override is a different artifact, so it needs an
+  # explicit, reviewable opt-in instead of silently shipping it. A directly
+  # supplied binary skips the pinned archive and its upstream LICENSE, so it is
+  # never official either, even when its digest matches the pin.
   if [ "${cpa_version}" != "${default_cpa_version}" ] ||
     [ "${cpa_archive_sha256}" != "${default_archive_sha}" ] ||
     [ "${cpa_executable_sha256}" != "${default_exec_sha}" ] ||
-    [ "${cpa_asset_name}" != "CLIProxyAPI_${default_cpa_version}_linux_amd64.tar.gz" ] ||
+    [ "${cpa_asset_name}" != "${default_cpa_asset_name}" ] ||
     [ -n "${CPA_BINARY_PATH:-}" ]; then
     if [ "${CPAMP_ALLOW_UNPINNED_CPA:-0}" != "1" ]; then
-      echo "CPA input differs from the Dockerfile.runtime linux/amd64 pinned archive; set CPAMP_ALLOW_UNPINNED_CPA=1 only for an explicitly reviewed artifact" >&2
+      echo "CPA input differs from the Dockerfile.runtime ${platform} pinned archive; set CPAMP_ALLOW_UNPINNED_CPA=1 only for an explicitly reviewed artifact" >&2
       exit 1
     fi
     # Any deviation from the pin is local evidence only: it must never claim
     # the official CPA release or a verified status.
-    native_cpa_official=0
+    cpa_official=0
     echo "WARNING: packaging a non-official CPA artifact; provenance will be labelled UNPINNED_LOCAL_CPA and is not release evidence" >&2
   fi
 
@@ -339,6 +429,7 @@ package_v2_linux_amd64() {
   esac
 
   mkdir -p \
+    "${arch_work_dir}" \
     "${package_dir}/bin" \
     "${package_dir}/data" \
     "${package_dir}/run" \
@@ -349,7 +440,7 @@ package_v2_linux_amd64() {
     "${package_dir}/share/licenses/cpamp"
   chmod 0700 "${package_dir}/data" "${package_dir}/run" "${package_dir}/logs"
 
-  # Stage and verify pinned CPA v8 linux/amd64 binary
+  # Stage and verify pinned CPA v8 binary for this architecture
   if [ -n "${CPA_BINARY_PATH:-}" ]; then
     if [ ! -f "${CPA_BINARY_PATH}" ]; then
       echo "Missing CPA_BINARY_PATH: ${CPA_BINARY_PATH}" >&2
@@ -370,7 +461,7 @@ package_v2_linux_amd64() {
     cp "${CPA_LICENSE_PATH}" "${package_dir}/share/licenses/cli-proxy-api/LICENSE"
     chmod 0444 "${package_dir}/share/licenses/cli-proxy-api/LICENSE"
   else
-    local cpa_archive="${CPA_ARCHIVE_PATH:-${work_dir}/${cpa_asset_name}}"
+    local cpa_archive="${CPA_ARCHIVE_PATH:-${arch_work_dir}/${cpa_asset_name}}"
     if [ -z "${CPA_ARCHIVE_PATH:-}" ]; then
       local cpa_url="https://github.com/router-for-me/CLIProxyAPI/releases/download/v${cpa_version}/${cpa_asset_name}"
       if command -v curl >/dev/null 2>&1; then
@@ -416,72 +507,32 @@ package_v2_linux_amd64() {
   cp "${repo_root}/docker/runtime/seed-lineage.json" "${package_dir}/share/cpamp/runtime/seed-lineage.json"
   chmod 0644 "${package_dir}/share/cpamp/runtime/seed-lineage.json"
 
-  # Build the 3 Go binaries (Manager, Ingress, Runtime Supervisor) from source.
-  if [ ! -f "${web_html}" ]; then
-    echo "missing ${web_html}; run npm run build first" >&2
-    exit 1
-  fi
-  # The v2 Native package embeds Full Web; its license inventory must cover
-  # the exact production dependency closure those bytes came from.
-  if [ ! -d "${full_web_dist}" ]; then
-    echo "missing ${full_web_dist}; the v2 Native package embeds Full Web, run npm run build first" >&2
-    exit 1
-  fi
-  if [ ! -f "${repo_root}/bin/release/hash-fullweb.mjs" ] || ! command -v node >/dev/null 2>&1; then
-    echo "node and bin/release/hash-fullweb.mjs are required to bind the embedded Full Web build" >&2
-    exit 1
-  fi
-
-  cp -R "${server_src}" "${work_dir}/manager-server"
-  cp "${web_html}" "${work_dir}/manager-server/internal/httpapi/web/management.html"
-  local api_transport_contract="${repo_root}/tests/fixtures/r1-embedded-api-transport.json"
-  if [ ! -f "${api_transport_contract}" ]; then
-    echo "Missing required v2 public API transport contract: ${api_transport_contract}" >&2
-    exit 1
-  fi
-  cp "${api_transport_contract}" \
-    "${work_dir}/manager-server/internal/domain/routing/release-embedded-api-transport.json"
-  cp "${api_transport_contract}" \
+  prepare_v2_manager_source
+  cp "${v2_api_transport_contract}" \
     "${package_dir}/share/cpamp/release/public-api-transport-contract.json"
   chmod 0444 "${package_dir}/share/cpamp/release/public-api-transport-contract.json"
-  # The embed tree must contain exactly the Full Web dist. The repository keeps
-  # a .gitkeep placeholder there, which would otherwise ship as an extra file
-  # that the manifest does not list (Docker avoids it via .dockerignore).
-  rm -rf "${work_dir}/manager-server/internal/httpapi/web/fullweb"
-  mkdir -p "${work_dir}/manager-server/internal/httpapi/web/fullweb"
-  cp -R "${full_web_dist}/." "${work_dir}/manager-server/internal/httpapi/web/fullweb/"
-  node "${repo_root}/bin/release/hash-fullweb.mjs" \
-    "${full_web_dist}" \
-    "${work_dir}/manager-server/internal/httpapi/release-fullweb-manifest.json"
   cp "${work_dir}/manager-server/internal/httpapi/release-fullweb-manifest.json" \
     "${package_dir}/share/cpamp/release/fullweb-manifest.json"
 
-  # Same guarantee the image build enforces: the staged embed must match the
-  # manifest exactly before the binary is compiled.
   (
     cd "${work_dir}/manager-server"
-    CPAMP_FULLWEB_PACKAGED_TEST=1 go test -run '^TestPackagedFullWeb(Dist|Manifest)$' ./internal/httpapi
-  )
-
-  (
-    cd "${work_dir}/manager-server"
-    CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath \
+    CGO_ENABLED=0 GOOS=linux GOARCH="${arch}" go build -trimpath \
       -ldflags "-s -w -X github.com/seakee/cpa-manager-plus/apps/manager-server/internal/buildinfo.Version=${version} -X github.com/seakee/cpa-manager-plus/apps/manager-server/internal/buildinfo.SourceCommit=${source_commit} -X github.com/seakee/cpa-manager-plus/apps/manager-server/internal/buildinfo.BuildDate=${build_date}" \
       -o "${package_dir}/bin/cpamp" ./cmd/cpa-manager-plus
   )
   (
     cd "${ingress_src}"
-    CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags "-s -w" \
+    CGO_ENABLED=0 GOOS=linux GOARCH="${arch}" go build -trimpath -ldflags "-s -w" \
       -o "${package_dir}/bin/cpamp-ingress" ./cmd/cpamp-ingress
   )
   (
     cd "${supervisor_src}"
-    CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags "-s -w" \
+    CGO_ENABLED=0 GOOS=linux GOARCH="${arch}" go build -trimpath -ldflags "-s -w" \
       -o "${package_dir}/bin/cpamp-runtime-supervisor" ./cmd/cpamp-runtime-supervisor
   )
   (
     cd "${supervisor_src}"
-    CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath \
+    CGO_ENABLED=0 GOOS=linux GOARCH="${arch}" go build -trimpath \
       -ldflags "-s -w -X main.Version=${version} -X main.SourceCommit=${source_commit}" \
       -o "${package_dir}/bin/cpamp-launcher" ./cmd/cpamp-launcher
   )
@@ -500,8 +551,9 @@ package_v2_linux_amd64() {
     exit 1
   fi
   verify_native_binary_toolchain "${package_dir}"
-  collect_native_licenses "${package_dir}"
-  write_native_provenance "${package_dir}" "${source_commit}"
+  ensure_v2_shared_licenses
+  cp -R "${work_dir}/shared-licenses/share/licenses/." "${package_dir}/share/licenses/"
+  write_native_provenance "${package_dir}" "${source_commit}" "${platform}" "${cpa_official}"
   test -s "${package_dir}/share/cpamp/release/base-abi.json"
   chmod 0444 "${package_dir}/share/cpamp/release/base-abi.json"
 
@@ -527,9 +579,46 @@ package_v2_linux_amd64() {
   cp "${repo_root}/LICENSE" "${package_dir}/LICENSE"
 
   (
-    cd "${work_dir}"
+    cd "${arch_work_dir}"
     tar_create_archive "${out_dir}/${archive_name}" "${package_name}"
   )
+}
+
+package_v2_native_all() {
+  local raw_arches="${V2_NATIVE_ARCHES:-amd64 arm64}"
+  local normalized_arches
+  normalized_arches="$(printf '%s' "${raw_arches}" | tr ',' ' ')"
+  local -a arches=()
+  local seen="" arch had_noglob=0
+  case "$-" in *f*) had_noglob=1 ;; esac
+  set -f
+  for arch in ${normalized_arches}; do
+    case "${arch}" in
+      amd64|arm64) ;;
+      *)
+        echo "Unsupported arch in V2_NATIVE_ARCHES: ${arch} (expected amd64 or arm64)" >&2
+        exit 1
+        ;;
+    esac
+    case " ${seen} " in
+      *" ${arch} "*)
+        echo "Duplicate arch in V2_NATIVE_ARCHES: ${arch}" >&2
+        exit 1
+        ;;
+    esac
+    seen="${seen} ${arch}"
+    arches+=("${arch}")
+  done
+  if [ "${had_noglob}" -eq 0 ]; then
+    set +f
+  fi
+  if [ "${#arches[@]}" -eq 0 ]; then
+    echo "V2_NATIVE_ARCHES must specify at least one architecture (amd64 or arm64)" >&2
+    exit 1
+  fi
+  for arch in "${arches[@]}"; do
+    package_v2_linux_arch "${arch}"
+  done
 }
 
 package_v1_matrix() {
@@ -600,7 +689,7 @@ package_v1_matrix() {
 
 case "${package_mode}" in
   v2)
-    package_v2_linux_amd64
+    package_v2_native_all
     ;;
   v1)
     package_v1_matrix
@@ -614,8 +703,8 @@ esac
 (
   cd "${out_dir}"
   if command -v sha256sum >/dev/null 2>&1; then
-    sha256sum ./* > checksums.txt
+    LC_ALL=C sha256sum ./* > checksums.txt
   else
-    shasum -a 256 ./* > checksums.txt
+    LC_ALL=C shasum -a 256 ./* > checksums.txt
   fi
 )

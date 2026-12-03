@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync, renameSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync, renameSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -11,11 +11,14 @@ import * as productionRendererModule from '../bin/release/render-embedded-compos
 import {
   assertCanonicalCpaArtifact,
   COMPOSE_FILENAME,
+  EXPECTED_CPA_ARM64_ARTIFACT_ID,
+  EXPECTED_CPA_ARM64_SHA256,
   EXPECTED_CPA_ARTIFACT_ID,
   composeYamlToRuntime12ConfigJson,
   EXPECTED_CPA_SHA256,
   PACKAGED_PATHS,
   PAIRING_FILENAME,
+  PLATFORMS,
   renderEmbeddedReleaseArtifacts as publicRender,
   verifyEmbeddedReleaseArtifacts as publicVerify,
   resolveFullWebAndApiMetadata,
@@ -91,22 +94,19 @@ describe('R1-1 candidate local load contracts', () => {
     'utf8'
   );
 
-  it('names every role and exports the engine-loadable transport in the same build invocation', () => {
+  it('names every role and builds multi-arch OCI archives without the docker exporter', () => {
+    expect(builder).toContain('--platform linux/amd64,linux/arm64');
     expect(builder).toContain(
       '--output "type=oci,name=cpamp-r1-$role:candidate,dest=$output/$role.oci.tar"'
     );
-    expect(builder).toContain('--output "type=docker,dest=$output/$role.docker.tar"');
     expect(builder).toContain('--tag "cpamp-r1-$role:candidate"');
-    // One role block holds both outputs, so the transport cannot be a rebuild.
     const argsBlock = builder.slice(
       builder.indexOf('  args=('),
       builder.indexOf('  if [[ -n "$target" ]]')
     );
+    expect(argsBlock).toContain('--platform linux/amd64,linux/arm64');
     expect(argsBlock).toContain('type=oci,name=cpamp-r1-$role:candidate');
-    expect(argsBlock).toContain('type=docker,dest=$output/$role.docker.tar');
-    expect(builder.indexOf('type=docker,dest')).toBeLessThan(
-      builder.indexOf('docker buildx build ${builder_args[@]+')
-    );
+    expect(argsBlock).not.toContain('type=docker');
   });
 
   it('refuses the docker driver and forwards the explicitly selected container builder', () => {
@@ -121,7 +121,7 @@ describe('R1-1 candidate local load contracts', () => {
     );
   });
 
-  it('keeps the load opt-in and verifies the loaded id against the verified evidence', () => {
+  it('keeps the load opt-in, synthesizes host-arch docker tar from verified OCI blobs, and verifies loaded id', () => {
     expect(builder).toContain('if [[ "${CPAMP_CANDIDATE_LOAD:-0}" == "1" ]]; then');
     expect(builder).toContain('docker load --input "$output/$role.docker.tar"');
     // The OCI archive is evidence only: the engine never loads it directly.
@@ -131,7 +131,7 @@ describe('R1-1 candidate local load contracts', () => {
     );
     expect(builder).toContain('the build transport did not carry the reference');
     expect(builder).toContain('"$actual_id" != "$expected_id"');
-    expect(builder).toContain('"images"][sys.argv[2]]["imageConfigDigest"]');
+    expect(builder).toContain('"images"][sys.argv[2]]["platforms"][sys.argv[3]]["imageConfigDigest"]');
     expect(builder).toContain('load-evidence.json');
   });
 
@@ -294,9 +294,9 @@ describe('Immutable v2 Embedded compose and pairing contracts', () => {
   });
 
   it.each([
-    ['v2.0.0-beta.1', '2.0.0-beta.1'],
+    ['v2.0.0-beta.3', '2.0.0-beta.3'],
     ['2.0.0-r1candidate', '2.0.0-r1candidate'],
-  ])('renders digest-pinned single-image compose and pairing for %s', (version, baseTag) => {
+  ])('renders multi-arch digest-pinned compose and Schema v2 pairing for %s', (version, baseTag) => {
     const evidence = makeCandidateEvidence();
     const { composeYaml, composeJson, pairing } = renderEmbeddedReleaseArtifacts(evidence, {
       version,
@@ -306,17 +306,20 @@ describe('Immutable v2 Embedded compose and pairing contracts', () => {
     expect(composeYaml).not.toMatch(/^\s*build\s*:/m);
     expect(composeYaml).not.toContain('CPAMP_RUNTIME_CPA_LISTEN_LOOPBACK');
     expect(composeJson.services['cpamp'].image).toBe(
-      `seakee/cpamp:${baseTag}-full@${evidence.images.full.platformManifestDigest}`
+      `seakee/cpamp:${baseTag}-full@${evidence.images.full.manifestDigest}`
     );
 
     expect(pairing).toMatchObject({
-      schema_version: 1,
+      schema_version: 2,
       version,
       source_commit: sourceCommit,
-      platform: 'linux/amd64',
+      platforms: ['linux/amd64', 'linux/arm64'],
       cpa: {
         version: '8.0.55',
-        artifact_id: `sha256:${fixture.sha}`,
+        artifacts: {
+          'linux/amd64': { artifact_id: `sha256:${fixture.sha}` },
+          'linux/arm64': { artifact_id: `sha256:${fixture.arm64Sha}` },
+        },
       },
       fullweb: {
         manifest_sha256: evidence.images.full.fullWebSummary.manifestSHA256,
@@ -336,20 +339,32 @@ describe('Immutable v2 Embedded compose and pairing contracts', () => {
       images: {
         slim: {
           tag: baseTag,
-          image_ref: `seakee/cpamp:${baseTag}@${evidence.images.slim.platformManifestDigest}`,
+          manifest_digest: evidence.images.slim.manifestDigest,
+          image_ref: `seakee/cpamp:${baseTag}@${evidence.images.slim.manifestDigest}`,
         },
         full: {
           tag: `${baseTag}-full`,
+          manifest_digest: evidence.images.full.manifestDigest,
           image_ref: composeJson.services['cpamp'].image,
         },
       },
     });
-    expect(pairing.images.slim.image_config_digest).toBe(
-      evidence.images.slim.imageConfigDigest
-    );
-    expect(pairing.images.full.image_config_digest).toBe(
-      evidence.images.full.imageConfigDigest
-    );
+    expect(pairing.platform).toBeUndefined();
+    for (const role of ['slim', 'full']) {
+      expect(pairing.images[role].image_config_digest).toBeUndefined();
+      expect(pairing.images[role].binary_sha256).toBeUndefined();
+      expect(pairing.images[role].release_provenance_sha256).toBeUndefined();
+      for (const plat of PLATFORMS) {
+        expect(pairing.images[role].platforms[plat]).toEqual({
+          manifest_digest: evidence.images[role].platforms[plat].manifestDigest,
+          image_config_digest: evidence.images[role].platforms[plat].imageConfigDigest,
+          binary_sha256:
+            evidence.images[role].platforms[plat].packagedFiles[PACKAGED_PATHS.binaries.manager],
+          release_provenance_sha256:
+            evidence.images[role].platforms[plat].packagedFiles[PACKAGED_PATHS.provenance],
+        });
+      }
+    }
   });
 
   it('fails closed on :latest, tag-only references, digest mismatches, source commit drift, and tampered Web/API or compose invariants', () => {
@@ -404,13 +419,15 @@ describe('Immutable v2 Embedded compose and pairing contracts', () => {
       })
     ).toThrow(/manifest digest mismatch for full/);
 
-    // 4. Mismatched source_commit across variants / Manager binary
-    const driftedSourceEvidence = structuredClone(evidence);
-    driftedSourceEvidence.images.full.goBinaryIdentity.managerCompiledSourceClaim =
-      '0'.repeat(40);
-    expect(() => renderEmbeddedReleaseArtifacts(driftedSourceEvidence)).toThrow(
-      /Manager compiled source commit/
-    );
+    // 4. Mismatched source_commit across variants / Manager binary (both amd64 and arm64)
+    for (const plat of PLATFORMS) {
+      const driftedSourceEvidence = structuredClone(evidence);
+      driftedSourceEvidence.images.full.platforms[plat].goBinaryIdentity.managerCompiledSourceClaim =
+        '0'.repeat(40);
+      expect(() => renderEmbeddedReleaseArtifacts(driftedSourceEvidence)).toThrow(
+        /Manager compiled source commit/
+      );
+    }
 
     for (const role of ['slim', 'full']) {
       const driftedRoleEvidence = structuredClone(evidence);
@@ -419,6 +436,33 @@ describe('Immutable v2 Embedded compose and pairing contracts', () => {
         new RegExp(`${role} sourceCommitClaim differs`)
       );
     }
+
+    // 4b. Multi-arch Schema v2 pairing tamper checks (missing arm64, swapped CPA pins, top-level single-arch keys)
+    const missingArm64Pairing = structuredClone(pairing);
+    delete missingArm64Pairing.images.full.platforms['linux/arm64'];
+    expect(() =>
+      verifyEmbeddedReleaseArtifacts({ evidence, composeText: composeYaml, pairing: missingArm64Pairing })
+    ).toThrow(/pairing images\.full\.platforms must contain exact linux\/amd64, linux\/arm64/);
+
+    const swappedCpaPairing = structuredClone(pairing);
+    swappedCpaPairing.cpa.artifacts['linux/amd64'].artifact_id = `sha256:${fixture.arm64Sha}`;
+    swappedCpaPairing.cpa.artifacts['linux/arm64'].artifact_id = `sha256:${fixture.sha}`;
+    expect(() =>
+      verifyEmbeddedReleaseArtifacts({ evidence, composeText: composeYaml, pairing: swappedCpaPairing })
+    ).toThrow(/pairing CPA pin mismatch for linux\/amd64/);
+
+    const topLevelConfigPairing = structuredClone(pairing);
+    topLevelConfigPairing.images.full.image_config_digest =
+      pairing.images.full.platforms['linux/amd64'].image_config_digest;
+    expect(() =>
+      verifyEmbeddedReleaseArtifacts({ evidence, composeText: composeYaml, pairing: topLevelConfigPairing })
+    ).toThrow(/must not contain top-level image_config_digest/);
+
+    const singularPlatformPairing = structuredClone(pairing);
+    singularPlatformPairing.platform = 'linux/amd64';
+    expect(() =>
+      verifyEmbeddedReleaseArtifacts({ evidence, composeText: composeYaml, pairing: singularPlatformPairing })
+    ).toThrow(/must not contain singular platform field/);
     // 5. Tampered Full Web manifest or API contract digest in pairing
     const badWebPairing = structuredClone(pairing);
     badWebPairing.fullweb.manifest_sha256 = 'sha256:' + '0'.repeat(64);
@@ -682,19 +726,26 @@ describe('Immutable v2 Embedded compose and pairing contracts', () => {
         pairing: missingImageRefPairing,
       })
     ).toThrow(/image_ref missing or mismatched for full/);
-  });
+  }, 30_000);
 
   function officialEvidence() {
     const evidence = makeCandidateEvidence();
-    evidence.officialCPA.verifiedFinalImageExecutableSHA256 = EXPECTED_CPA_SHA256;
-    evidence.images.full.packagedFiles[PACKAGED_PATHS.cpaBinary] = EXPECTED_CPA_ARTIFACT_ID;
+    evidence.officialCPA.platforms['linux/amd64'].verifiedFinalImageExecutableSHA256 =
+      EXPECTED_CPA_SHA256;
+    evidence.officialCPA.platforms['linux/arm64'].verifiedFinalImageExecutableSHA256 =
+      EXPECTED_CPA_ARM64_SHA256;
+    evidence.images.full.platforms['linux/amd64'].packagedFiles[PACKAGED_PATHS.cpaBinary] =
+      EXPECTED_CPA_ARTIFACT_ID;
+    evidence.images.full.platforms['linux/arm64'].packagedFiles[PACKAGED_PATHS.cpaBinary] =
+      EXPECTED_CPA_ARM64_ARTIFACT_ID;
     return evidence;
   }
 
   it('requires both variant archives on every public release API regardless of caller options', () => {
     const evidence = officialEvidence();
     const { composeYaml, pairing } = renderEmbeddedReleaseArtifacts(makeCandidateEvidence());
-    pairing.cpa.artifact_id = EXPECTED_CPA_ARTIFACT_ID;
+    pairing.cpa.artifacts['linux/amd64'].artifact_id = EXPECTED_CPA_ARTIFACT_ID;
+    pairing.cpa.artifacts['linux/arm64'].artifact_id = EXPECTED_CPA_ARM64_ARTIFACT_ID;
     for (const options of [{}, { requireOciArchives: false }]) {
       expect(() => publicRender(evidence, options)).toThrow(/missing required OCI archive for slim/);
       expect(() => resolveFullWebAndApiMetadata(evidence, options)).toThrow(/missing required OCI archive for slim/);
@@ -726,11 +777,17 @@ describe('Immutable v2 Embedded compose and pairing contracts', () => {
       'EXPECTED_API_CONTRACT_QUALIFICATION',
       'EXPECTED_API_PATH',
       'EXPECTED_API_SUFFIX',
+      'EXPECTED_CPA_ARM64_ARTIFACT_ID',
+      'EXPECTED_CPA_ARM64_SHA256',
       'EXPECTED_CPA_ARTIFACT_ID',
+      'EXPECTED_CPA_ARTIFACT_IDS',
       'EXPECTED_CPA_SHA256',
+      'EXPECTED_CPA_SHA256S',
       'EXPECTED_CPA_VERSION',
       'PACKAGED_PATHS',
       'PAIRING_FILENAME',
+      'PLATFORMS',
+      'PLATFORM_ARCH',
       'ROLES',
       'assertCanonicalCpaArtifact',
       'composeYamlToRuntime12ConfigJson',
@@ -761,12 +818,21 @@ describe('Immutable v2 Embedded compose and pairing contracts', () => {
     expect(EXPECTED_CPA_ARTIFACT_ID).toBe(
       'sha256:e48c85c75a19adae186cbee590f6e6143fd8085417d8066b545e8533877175f7'
     );
+    expect(EXPECTED_CPA_ARM64_SHA256).toBe(
+      '4a5b43cc3700d36c72b7c1953e9b11eca0888c13b789ea2f99471117504a7d5d'
+    );
+    expect(EXPECTED_CPA_ARM64_ARTIFACT_ID).toBe(
+      'sha256:4a5b43cc3700d36c72b7c1953e9b11eca0888c13b789ea2f99471117504a7d5d'
+    );
 
     // (b) After synthetic fixture rendering, every public production check still uses the constant official pin
     const syntheticEvidence = makeCandidateEvidence();
     const { composeYaml, pairing } = renderEmbeddedReleaseArtifacts(syntheticEvidence);
     const syntheticPairing = structuredClone(pairing);
-    expect(syntheticPairing.cpa.artifact_id).toBe(`sha256:${fixture.sha}`);
+    expect(syntheticPairing.cpa.artifacts['linux/amd64'].artifact_id).toBe(`sha256:${fixture.sha}`);
+    expect(syntheticPairing.cpa.artifacts['linux/arm64'].artifact_id).toBe(
+      `sha256:${fixture.arm64Sha}`
+    );
     const fullTar = join(fixtureDir, 'full.oci.tar');
     const syntheticEvidencePath = join(fixtureDir, 'candidate-evidence.json');
     const syntheticPairingPath = join(fixtureDir, 'synthetic-pairing.json');
@@ -776,11 +842,11 @@ describe('Immutable v2 Embedded compose and pairing contracts', () => {
     writeFileSync(syntheticPairingPath, JSON.stringify(syntheticPairing));
 
     const evidence = officialEvidence();
-    pairing.cpa.artifact_id = EXPECTED_CPA_ARTIFACT_ID;
+    pairing.cpa.artifacts['linux/amd64'].artifact_id = EXPECTED_CPA_ARTIFACT_ID;
+    pairing.cpa.artifacts['linux/arm64'].artifact_id = EXPECTED_CPA_ARM64_ARTIFACT_ID;
     writeFileSync(evidencePath, JSON.stringify(evidence));
     writeFileSync(composePath, composeYaml);
     writeFileSync(pairingPath, JSON.stringify(pairing));
-
     const assertPublicEntriesRejectNonOfficialCpa = (mod) => {
       expect(() => mod.validateCandidateEvidence(syntheticEvidence)).toThrow(
         /officialCPA pin mismatch/
@@ -826,10 +892,10 @@ describe('Immutable v2 Embedded compose and pairing contracts', () => {
       ).toThrow(/official CPA v8\.0\.55 executable hash mismatch/);
       expect(() =>
         mod.resolveFullWebAndApiMetadata(evidence, { evidenceDir: fixtureDir })
-      ).toThrow(/official CPA v8\.0\.55 executable hash mismatch/);
+      ).toThrow(/OCI archive CPA artifact manifest mismatch/);
       expect(() =>
         mod.renderEmbeddedReleaseArtifacts(evidence, { evidenceDir: fixtureDir })
-      ).toThrow(/official CPA v8\.0\.55 executable hash mismatch/);
+      ).toThrow(/OCI archive CPA artifact manifest mismatch/);
       expect(() =>
         mod.verifyEmbeddedReleaseArtifacts({
           evidence,
@@ -837,7 +903,7 @@ describe('Immutable v2 Embedded compose and pairing contracts', () => {
           pairing,
           evidenceDir: fixtureDir,
         })
-      ).toThrow(/official CPA v8\.0\.55 executable hash mismatch/);
+      ).toThrow(/OCI archive CPA artifact manifest mismatch/);
       expect(() =>
         mod.runCli([
           '--evidence',
@@ -847,7 +913,7 @@ describe('Immutable v2 Embedded compose and pairing contracts', () => {
           '--pairing-out',
           pairingPath,
         ])
-      ).toThrow(/official CPA v8\.0\.55 executable hash mismatch/);
+      ).toThrow(/OCI archive CPA artifact manifest mismatch/);
       expect(() =>
         mod.runCli([
           '--verify',
@@ -858,9 +924,8 @@ describe('Immutable v2 Embedded compose and pairing contracts', () => {
           '--pairing',
           pairingPath,
         ])
-      ).toThrow(/official CPA v8\.0\.55 executable hash mismatch/);
+      ).toThrow(/OCI archive CPA artifact manifest mismatch/);
     };
-
     assertPublicEntriesRejectNonOfficialCpa({
       validateCandidateEvidence: publicValidateCandidateEvidence,
       resolveFullWebAndApiMetadata,
@@ -943,7 +1008,7 @@ describe('Immutable v2 Embedded compose and pairing contracts', () => {
         '--pairing-out',
         pairingPath,
       ])
-    ).toThrow(/official CPA v8\.0\.55 executable hash mismatch/);
+    ).toThrow(/OCI archive CPA artifact manifest mismatch/);
     expect(() =>
       run(process.execPath, [
         entry,
@@ -955,7 +1020,7 @@ describe('Immutable v2 Embedded compose and pairing contracts', () => {
         '--pairing',
         pairingPath,
       ])
-    ).toThrow(/official CPA v8\.0\.55 executable hash mismatch/);
+    ).toThrow(/OCI archive CPA artifact manifest mismatch/);
     expect(() =>
       run('python3', [
         'bin/release/verify-embedded-candidate.py',
@@ -966,7 +1031,7 @@ describe('Immutable v2 Embedded compose and pairing contracts', () => {
         '--verify-pairing',
         pairingPath,
       ])
-    ).toThrow(/official CPA v8\.0\.55 executable hash mismatch/);
+    ).toThrow(/OCI archive CPA artifact manifest mismatch/);
   });
 
   it('rejects missing archives and malformed receipts in the isolated fixture', () => {
@@ -986,7 +1051,8 @@ describe('Immutable v2 Embedded compose and pairing contracts', () => {
       bad.images.full.archive = archive;
       expect(() => renderEmbeddedReleaseArtifacts(bad)).toThrow(/invalid or missing archive filename for full/);
     }
-    evidence.images.full.packagedFiles[PACKAGED_PATHS.cpaArtifact] = 'sha256:' + '7'.repeat(64);
+    evidence.images.full.platforms['linux/arm64'].packagedFiles[PACKAGED_PATHS.cpaArtifact] =
+      'sha256:' + '7'.repeat(64);
     expect(() => renderEmbeddedReleaseArtifacts(evidence)).toThrow(/CPA artifact manifest digest mismatch/);
     expect(() => verifyEmbeddedReleaseArtifacts({ evidence, composeText: composeYaml, pairing })).toThrow(/CPA artifact manifest digest mismatch/);
   });
@@ -1003,7 +1069,7 @@ describe('Immutable v2 Embedded compose and pairing contracts', () => {
 
   it('keeps template verification independent of deployment host binding', () => {
     const refs = Object.fromEntries(['slim', 'full'].map(role => [role,
-      `seakee/cpamp:2.0.0-beta.1${role === 'full' ? '-full' : ''}@${makeCandidateEvidence().images[role].platformManifestDigest}`]));
+      `seakee/cpamp:2.0.0-beta.1${role === 'full' ? '-full' : ''}@${makeCandidateEvidence().images[role].manifestDigest}`]));
     const compose = renderEmbeddedComposeYaml(refs);
     const path = join(fixtureDir, 'port-template.yml');
     writeFileSync(path, compose);
@@ -1046,4 +1112,169 @@ describe('Immutable v2 Embedded compose and pairing contracts', () => {
       })
     ).toThrow(/pairing version \(2\.0\.0-beta\.1\) differs from expected version \(2\.0\.0-beta\.2\)/);
   });
+
+  it('publishes multi-arch OCI indices via skopeo copy --all and rejects non-v2 or single-arch pairings', () => {
+    const evidence = makeCandidateEvidence();
+    const { pairing } = renderEmbeddedReleaseArtifacts(evidence, { version: '2.0.0-beta.3' });
+    const workDir = mkdtempSync(join(tmpdir(), 'cpamp-oci-publish-test-'));
+    try {
+      const candDir = join(workDir, 'v2-embedded-candidate');
+      const fakeBin = join(workDir, 'fakebin');
+      const logFile = join(workDir, 'skopeo.log');
+      const stateDir = join(workDir, 'state');
+      mkdirSync(candDir, { recursive: true });
+      mkdirSync(fakeBin, { recursive: true });
+      mkdirSync(stateDir, { recursive: true });
+      writeFileSync(join(candDir, 'slim.oci.tar'), 'slim-archive');
+      writeFileSync(join(candDir, 'full.oci.tar'), 'full-archive');
+
+      const slimIndexBytes = JSON.stringify({ role: 'slim', multiarch: true });
+      const fullIndexBytes = JSON.stringify({ role: 'full', multiarch: true });
+      const slimDigest = 'sha256:' + createHash('sha256').update(slimIndexBytes).digest('hex');
+      const fullDigest = 'sha256:' + createHash('sha256').update(fullIndexBytes).digest('hex');
+      const testPairing = structuredClone(pairing);
+      testPairing.images.slim.manifest_digest = slimDigest;
+      testPairing.images.slim.image_ref = `seakee/cpamp:2.0.0-beta.3@${slimDigest}`;
+      testPairing.images.full.manifest_digest = fullDigest;
+      testPairing.images.full.image_ref = `seakee/cpamp:2.0.0-beta.3-full@${fullDigest}`;
+      const pairingRaw = JSON.stringify(testPairing);
+      const pairingDigest = 'sha256:' + createHash('sha256').update(pairingRaw).digest('hex');
+      writeFileSync(join(candDir, 'embedded-release-pairing.json'), pairingRaw);
+      writeFileSync(join(workDir, 'published-pairing.json'), pairingRaw);
+
+      const skopeoScript = `#!/usr/bin/env python3
+import hashlib, json, os, pathlib, sys
+args = sys.argv[1:]
+if args == ["--version"]:
+    print("skopeo version 1.15.0")
+    sys.exit(0)
+assert "--override-os" not in args and "--override-arch" not in args, f"unexpected arch override: {args}"
+with open(os.environ["FAKE_SKOPEO_LOG"], "a", encoding="utf-8") as log:
+    log.write(json.dumps(args) + "\\n")
+state = pathlib.Path(os.environ["FAKE_SKOPEO_STATE"])
+if args[0] == "inspect":
+    ref = args[-1]
+    if ref == "docker://docker.io/seakee/cpa-manager-plus:latest":
+        sys.stdout.write('{"legacy":"latest"}')
+        sys.exit(0)
+    key = hashlib.sha256(ref.encode()).hexdigest()
+    path = state / key
+    if not path.exists():
+        sys.stderr.write("manifest unknown\\n")
+        sys.exit(1)
+    sys.stdout.write(path.read_text(encoding="utf-8"))
+    sys.exit(0)
+if args[0] == "copy":
+    assert "--all" in args, f"skopeo copy must pass --all: {args}"
+    assert "--preserve-digests" in args, f"skopeo copy must pass --preserve-digests: {args}"
+    src, dst = args[-2], args[-1]
+    if src.endswith("slim.oci.tar"):
+        payload = os.environ["FAKE_SLIM_INDEX"]
+    elif src.endswith("full.oci.tar"):
+        payload = os.environ["FAKE_FULL_INDEX"]
+    else:
+        payload = os.environ["FAKE_SLIM_INDEX"] if os.environ["FAKE_SLIM_DIGEST"] in src else os.environ["FAKE_FULL_INDEX"]
+    (state / hashlib.sha256(dst.encode()).hexdigest()).write_text(payload, encoding="utf-8")
+    sys.exit(0)
+sys.exit(2)
+`;
+      const curlScript = `#!/usr/bin/env python3
+import json, os, pathlib, sys
+url = sys.argv[-1]
+if "update-index-v2.json" in url:
+    sys.stdout.write(json.dumps({"channels": {"beta": {"version": "v2.0.0-beta.3"}}}))
+elif "releases/tags/v2.0.0-beta.3" in url:
+    sys.stdout.write(json.dumps({
+        "tag_name": "v2.0.0-beta.3",
+        "draft": False,
+        "prerelease": True,
+        "published_at": "2026-12-03T00:00:00Z",
+        "assets": [{
+            "name": "embedded-release-pairing.json",
+            "state": "uploaded",
+            "id": 101,
+            "digest": os.environ["FAKE_PAIRING_DIGEST"],
+        }],
+    }))
+elif "releases/assets/101" in url:
+    sys.stdout.write(pathlib.Path(os.environ["FAKE_PAIRING_PATH"]).read_text(encoding="utf-8"))
+else:
+    sys.exit(1)
+`;
+      writeFileSync(join(fakeBin, 'skopeo'), skopeoScript);
+      chmodSync(join(fakeBin, 'skopeo'), 0o755);
+      writeFileSync(join(fakeBin, 'curl'), curlScript);
+      chmodSync(join(fakeBin, 'curl'), 0o755);
+
+      const baseEnv = {
+        ...process.env,
+        PATH: `${fakeBin}:${process.env.PATH ?? ''}`,
+        RUNNER_TEMP: workDir,
+        RELEASE_TAG: 'v2.0.0-beta.3',
+        VERSION_TAG: '2.0.0-beta.3',
+        GITHUB_SHA: sourceCommit,
+        GITHUB_API_URL: 'https://api.github.invalid',
+        GITHUB_REPOSITORY: 'cpamp-hq/cpamp',
+        DOCKERHUB_USERNAME: 'seakee',
+        DOCKERHUB_TOKEN: 'dh-token',
+        GHCR_USERNAME: 'cpamp-hq',
+        GHCR_TOKEN: 'gh-token',
+        FAKE_SKOPEO_LOG: logFile,
+        FAKE_SKOPEO_STATE: stateDir,
+        FAKE_SLIM_INDEX: slimIndexBytes,
+        FAKE_FULL_INDEX: fullIndexBytes,
+        FAKE_SLIM_DIGEST: slimDigest,
+        FAKE_FULL_DIGEST: fullDigest,
+        FAKE_PAIRING_DIGEST: pairingDigest,
+        FAKE_PAIRING_PATH: join(workDir, 'published-pairing.json'),
+      };
+
+      execFileSync('bash', ['bin/release/publish-v2-oci-tags.sh'], {
+        cwd: new URL('..', import.meta.url),
+        env: { ...baseEnv, REGISTRY_OPERATION: 'publish' },
+        stdio: 'pipe',
+      });
+      // Idempotent zero-write rerun must also succeed under Bash 3.2 (empty writes array)
+      execFileSync('/bin/bash', ['bin/release/publish-v2-oci-tags.sh'], {
+        cwd: new URL('..', import.meta.url),
+        env: { ...baseEnv, REGISTRY_OPERATION: 'publish' },
+        stdio: 'pipe',
+      });
+      execFileSync('bash', ['bin/release/publish-v2-oci-tags.sh'], {
+        cwd: new URL('..', import.meta.url),
+        env: { ...baseEnv, REGISTRY_OPERATION: 'aliases' },
+        stdio: 'pipe',
+      });
+      const calls = readFileSync(logFile, 'utf8')
+        .trim()
+        .split('\n')
+        .map((line) => JSON.parse(line));
+      const copyCalls = calls.filter((c) => c[0] === 'copy');
+      expect(copyCalls).toHaveLength(12); // 6 immutable tags + 6 beta aliases
+      for (const call of copyCalls) {
+        expect(call).toContain('--all');
+        expect(call).toContain('--preserve-digests');
+      }
+
+      // Reject missing arm64 platform, Schema v1 pairing, or missing per-platform arm64 digest
+      for (const mutate of [
+        (p) => { p.platforms = ['linux/amd64']; },
+        (p) => { p.schema_version = 1; },
+        (p) => { delete p.images.full.platforms['linux/arm64']; },
+      ]) {
+        const badPairing = structuredClone(testPairing);
+        mutate(badPairing);
+        writeFileSync(join(candDir, 'embedded-release-pairing.json'), JSON.stringify(badPairing));
+        expect(() =>
+          execFileSync('bash', ['bin/release/publish-v2-oci-tags.sh'], {
+            cwd: new URL('..', import.meta.url),
+            env: { ...baseEnv, REGISTRY_OPERATION: 'publish' },
+            stdio: 'pipe',
+          })
+        ).toThrow();
+      }
+    } finally {
+      rmSync(workDir, { recursive: true, force: true });
+    }
+  }, 30_000);
 });

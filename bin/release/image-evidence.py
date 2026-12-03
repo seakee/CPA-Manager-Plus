@@ -36,9 +36,9 @@ LAYOUTS = {
         "artifact": "share/cpamp/runtime/cpa-artifact.json",
         "webManifest": "share/cpamp/release/fullweb-manifest.json",
         "baseAbi": "share/cpamp/release/base-abi.json",
-        # The Native package ships linux/amd64 only; other platforms fall back
-        # to 1.x Stable and must never be relabelled with this evidence.
-        "platforms": ("linux/amd64",),
+        # The Native package ships linux/amd64 and linux/arm64; other platforms
+        # fall back to 1.x Stable and must never be relabelled with this evidence.
+        "platforms": ("linux/amd64", "linux/arm64"),
     },
 }
 LICENSE_ROOT = LAYOUTS["image"]["licenseRoot"]

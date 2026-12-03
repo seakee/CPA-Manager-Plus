@@ -30,6 +30,11 @@ function loadYamlModule() {
 const yaml = loadYamlModule();
 
 export const ROLES = Object.freeze(['slim', 'full']);
+export const PLATFORMS = Object.freeze(['linux/amd64', 'linux/arm64']);
+export const PLATFORM_ARCH = Object.freeze({
+  'linux/amd64': 'amd64',
+  'linux/arm64': 'arm64',
+});
 export const COMPOSE_SERVICES = Object.freeze({
   slim: 'cpamp',
   full: 'cpamp',
@@ -45,13 +50,23 @@ export const PAIRING_FILENAME = 'embedded-release-pairing.json';
 export const EXPECTED_CPA_VERSION = '8.0.55';
 export const EXPECTED_CPA_SHA256 =
   'e48c85c75a19adae186cbee590f6e6143fd8085417d8066b545e8533877175f7';
+export const EXPECTED_CPA_ARM64_SHA256 =
+  '4a5b43cc3700d36c72b7c1953e9b11eca0888c13b789ea2f99471117504a7d5d';
 export const EXPECTED_CPA_ARTIFACT_ID = `sha256:${EXPECTED_CPA_SHA256}`;
+export const EXPECTED_CPA_ARM64_ARTIFACT_ID = `sha256:${EXPECTED_CPA_ARM64_SHA256}`;
+export const EXPECTED_CPA_SHA256S = Object.freeze({
+  'linux/amd64': EXPECTED_CPA_SHA256,
+  'linux/arm64': EXPECTED_CPA_ARM64_SHA256,
+});
+export const EXPECTED_CPA_ARTIFACT_IDS = Object.freeze({
+  'linux/amd64': EXPECTED_CPA_ARTIFACT_ID,
+  'linux/arm64': EXPECTED_CPA_ARM64_ARTIFACT_ID,
+});
 export const EXPECTED_API_CONTRACT_ID = 'cpamp-r1-embedded-public-api-transport-v1';
 export const EXPECTED_API_CONTRACT_QUALIFICATION =
   'SOURCE_TRANSPORT_CONTRACT_ONLY_NOT_COMPLETE_WEB_API_COMPATIBILITY';
 export const EXPECTED_API_SUFFIX = '/api/v2';
 export const EXPECTED_API_PATH = '/phase4-test/api/v2/technical';
-
 export const PACKAGED_PATHS = Object.freeze({
   binaries: Object.freeze({
     launcher: '/usr/local/bin/cpamp-launcher',
@@ -157,6 +172,31 @@ const EXPECTED_SERVICE_MOUNTS = Object.freeze({
   cpamp: Object.freeze(['volume:cpamp-data:/data:rw']),
 });
 
+const OCI_INDEX_TYPE = 'application/vnd.oci.image.index.v1+json';
+const OCI_MANIFEST_TYPE = 'application/vnd.oci.image.manifest.v1+json';
+const OCI_CONFIG_TYPE = 'application/vnd.oci.image.config.v1+json';
+
+function readVerifiedOciBlob(outerEntries, descriptor, allowedTypes, ociTarPath, label) {
+  if (!isPlainObject(descriptor)) {
+    fail(`missing ${label} descriptor in OCI archive: ${ociTarPath}`);
+  }
+  if (!allowedTypes.includes(descriptor.mediaType)) {
+    fail(`unexpected ${label} mediaType (${String(descriptor.mediaType)}) in OCI archive: ${ociTarPath}`);
+  }
+  const digest = descriptor.digest;
+  if (!SHA256_DIGEST_RE.test(digest ?? '')) {
+    fail(`invalid ${label} digest in OCI archive: ${ociTarPath}`);
+  }
+  if (!Number.isInteger(descriptor.size) || descriptor.size <= 0) {
+    fail(`invalid ${label} size in OCI archive: ${ociTarPath}`);
+  }
+  const blob = outerEntries.get(`blobs/sha256/${digest.slice(7)}`);
+  if (!blob || blob.length !== descriptor.size || sha256Digest(blob) !== digest) {
+    fail(`${label} blob missing or corrupt in OCI archive: ${ociTarPath}`);
+  }
+  return { digest, blob };
+}
+
 export function extractFilesFromOciArchive(ociTarPath, wantedPaths, options = {}) {
   if (!existsSync(ociTarPath)) {
     fail(`missing OCI archive: ${ociTarPath}`);
@@ -174,118 +214,185 @@ export function extractFilesFromOciArchive(ociTarPath, wantedPaths, options = {}
   if (!indexBytes) fail(`missing index.json in OCI archive: ${ociTarPath}`);
   const indexDigest = sha256Digest(indexBytes);
   const index = JSON.parse(indexBytes.toString('utf8'));
-  const descriptors = Array.isArray(index.manifests) ? index.manifests : [];
-  const linuxAmd64 = descriptors.filter(
-    (m) =>
-      isPlainObject(m) &&
-      isPlainObject(m.platform) &&
-      m.platform.os === 'linux' &&
-      m.platform.architecture === 'amd64'
+  if (!isPlainObject(index) || index.schemaVersion !== 2) {
+    fail(`invalid OCI index.json schema in ${ociTarPath}`);
+  }
+  const topDescriptors = Array.isArray(index.manifests) ? index.manifests : [];
+  if (topDescriptors.length !== 1) {
+    fail(`OCI archive must hold exactly one top-level multi-arch OCI image index descriptor: ${ociTarPath}`);
+  }
+  const { digest: manifestDigest, blob: imageIndexBlob } = readVerifiedOciBlob(
+    outerEntries,
+    topDescriptors[0],
+    [OCI_INDEX_TYPE],
+    ociTarPath,
+    'OCI image index'
   );
-  if (descriptors.length !== 1 || linuxAmd64.length !== 1) {
-    fail(`OCI archive must hold exactly one linux/amd64 manifest: ${ociTarPath}`);
+  const imageIndex = JSON.parse(imageIndexBlob.toString('utf8'));
+  if (
+    !isPlainObject(imageIndex) ||
+    imageIndex.schemaVersion !== 2 ||
+    (imageIndex.mediaType !== undefined && imageIndex.mediaType !== OCI_INDEX_TYPE)
+  ) {
+    fail(`invalid multi-arch OCI image index in ${ociTarPath}`);
   }
-  const manifestDigest = linuxAmd64[0]?.digest;
-  if (!SHA256_DIGEST_RE.test(manifestDigest ?? '')) {
-    fail(`invalid manifest digest in OCI archive: ${ociTarPath}`);
+  const platformDescriptors = Array.isArray(imageIndex.manifests) ? imageIndex.manifests : [];
+  if (platformDescriptors.length !== PLATFORMS.length) {
+    fail(
+      `multi-arch OCI archive must hold exact manifests for ${PLATFORMS.join(' and ')}: ${ociTarPath}`
+    );
   }
-  const manifestBlob = outerEntries.get(`blobs/sha256/${manifestDigest.slice(7)}`);
-  if (!manifestBlob || sha256Digest(manifestBlob) !== manifestDigest) {
-    fail(`manifest blob missing or corrupt in OCI archive: ${ociTarPath}`);
+  const descriptorsByPlatform = new Map();
+  for (const desc of platformDescriptors) {
+    if (!isPlainObject(desc) || !isPlainObject(desc.platform)) {
+      fail(`missing platform descriptor in multi-arch OCI index: ${ociTarPath}`);
+    }
+    const platKey = `${desc.platform.os}/${desc.platform.architecture}`;
+    if (!Object.prototype.hasOwnProperty.call(PLATFORM_ARCH, platKey)) {
+      fail(`unsupported platform ${platKey} in multi-arch OCI index: ${ociTarPath}`);
+    }
+    const variant = desc.platform.variant;
+    if (desc.platform.architecture === 'arm64') {
+      if (variant !== undefined && variant !== 'v8') {
+        fail(`unexpected arm64 platform variant (${String(variant)}) in ${ociTarPath}`);
+      }
+    } else if (variant !== undefined) {
+      fail(`unexpected platform variant (${String(variant)}) in ${ociTarPath}`);
+    }
+    if (descriptorsByPlatform.has(platKey)) {
+      fail(`duplicate platform manifest for ${platKey} in ${ociTarPath}`);
+    }
+    descriptorsByPlatform.set(platKey, desc);
   }
-  const manifest = JSON.parse(manifestBlob.toString('utf8'));
-  const configDigest = manifest?.config?.digest;
-  if (!SHA256_DIGEST_RE.test(configDigest ?? '')) {
-    fail(`invalid config digest in OCI archive: ${ociTarPath}`);
+  for (const plat of PLATFORMS) {
+    if (!descriptorsByPlatform.has(plat)) {
+      fail(`multi-arch OCI archive missing required platform ${plat}: ${ociTarPath}`);
+    }
   }
-  const configBlob = outerEntries.get(`blobs/sha256/${configDigest.slice(7)}`);
-  if (!configBlob || sha256Digest(configBlob) !== configDigest) {
-    fail(`config blob missing or corrupt in OCI archive: ${ociTarPath}`);
+  if (
+    new Set([...descriptorsByPlatform.values()].map((desc) => desc.digest)).size !==
+    PLATFORMS.length
+  ) {
+    fail(`multi-arch OCI archive platform manifests must have distinct digests: ${ociTarPath}`);
   }
-  const config = JSON.parse(configBlob.toString('utf8'));
-  if (config?.os !== 'linux' || config?.architecture !== 'amd64') {
-    fail(`OCI image config platform mismatch in ${ociTarPath}`);
-  }
-  const layers = Array.isArray(manifest.layers) ? manifest.layers : [];
-  const diffIds = config?.rootfs?.diff_ids;
-  if (!Array.isArray(diffIds) || diffIds.length !== layers.length) {
-    fail(`OCI image config rootfs.diff_ids mismatch in ${ociTarPath}`);
-  }
+
   const wantedSet = new Set(wantedPaths.map((p) => (p.startsWith('/') ? p : `/${p}`)));
   const forbiddenSet = new Set(
     (options.forbiddenPaths ?? []).map((p) => (p.startsWith('/') ? p : `/${p}`))
   );
-  const found = new Map();
+  const platforms = {};
 
-  for (let idx = 0; idx < layers.length; idx += 1) {
-    const layerDescriptor = layers[idx];
-    const layerDigest = layerDescriptor?.digest;
-    if (!SHA256_DIGEST_RE.test(layerDigest ?? '')) {
-      fail(`invalid layer digest in OCI archive: ${ociTarPath}`);
+  for (const plat of PLATFORMS) {
+    const expectedArch = PLATFORM_ARCH[plat];
+    const platDesc = descriptorsByPlatform.get(plat);
+    const { digest: platManifestDigest, blob: manifestBlob } = readVerifiedOciBlob(
+      outerEntries,
+      platDesc,
+      [OCI_MANIFEST_TYPE],
+      ociTarPath,
+      `${plat} manifest`
+    );
+    const manifest = JSON.parse(manifestBlob.toString('utf8'));
+    if (
+      !isPlainObject(manifest) ||
+      manifest.schemaVersion !== 2 ||
+      (manifest.mediaType !== undefined && manifest.mediaType !== OCI_MANIFEST_TYPE)
+    ) {
+      fail(`invalid OCI manifest for ${plat} in ${ociTarPath}`);
     }
-    const rawLayer = outerEntries.get(`blobs/sha256/${layerDigest.slice(7)}`);
-    if (!rawLayer || sha256Digest(rawLayer) !== layerDigest) {
-      fail(`layer blob mismatch in OCI archive: ${ociTarPath}`);
+    const { digest: configDigest, blob: configBlob } = readVerifiedOciBlob(
+      outerEntries,
+      manifest.config,
+      [OCI_CONFIG_TYPE],
+      ociTarPath,
+      `${plat} config`
+    );
+    const config = JSON.parse(configBlob.toString('utf8'));
+    if (config?.os !== 'linux' || config?.architecture !== expectedArch) {
+      fail(`OCI image config platform mismatch for ${plat} in ${ociTarPath}`);
     }
-    const mediaType = layerDescriptor?.mediaType;
-    const uncompressed =
-      mediaType === 'application/vnd.oci.image.layer.v1.tar+gzip'
-        ? gunzipSync(rawLayer)
-        : mediaType === 'application/vnd.oci.image.layer.v1.tar'
-          ? rawLayer
-          : fail(`unsupported OCI layer mediaType: ${String(mediaType)}`);
-    if (sha256Digest(uncompressed) !== diffIds[idx]) {
-      fail(`OCI layer diff_id mismatch at layer ${idx} in ${ociTarPath}`);
+    const layers = Array.isArray(manifest.layers) ? manifest.layers : [];
+    const diffIds = config?.rootfs?.diff_ids;
+    if (!Array.isArray(diffIds) || layers.length === 0 || diffIds.length !== layers.length) {
+      fail(`OCI image config rootfs.diff_ids mismatch for ${plat} in ${ociTarPath}`);
     }
-    const layerEntries = parseTarEntries(uncompressed);
-    for (const [entryPath, bytes] of layerEntries.entries()) {
-      const canonical = `/${entryPath.replace(/^\/+/, '')}`;
-      const parts = canonical.split('/').filter(Boolean);
-      const base = parts[parts.length - 1] ?? '';
-      const parent = '/' + parts.slice(0, -1).join('/');
-      if (base === '.wh..wh..opq') {
-        const prefix = parent === '/' ? '/' : `${parent}/`;
-        for (const existing of [...found.keys()]) {
-          if (existing.startsWith(prefix)) found.delete(existing);
-        }
-        continue;
+    const found = new Map();
+
+    for (let idx = 0; idx < layers.length; idx += 1) {
+      const layerDescriptor = layers[idx];
+      const layerDigest = layerDescriptor?.digest;
+      if (!SHA256_DIGEST_RE.test(layerDigest ?? '')) {
+        fail(`invalid layer digest for ${plat} in OCI archive: ${ociTarPath}`);
       }
-      if (base.startsWith('.wh.')) {
-        const target = (parent === '/' ? '' : parent) + '/' + base.slice(4);
-        for (const existing of [...found.keys()]) {
-          if (existing === target || existing.startsWith(`${target}/`)) {
-            found.delete(existing);
+      const rawLayer = outerEntries.get(`blobs/sha256/${layerDigest.slice(7)}`);
+      if (!rawLayer || sha256Digest(rawLayer) !== layerDigest) {
+        fail(`layer blob mismatch for ${plat} in OCI archive: ${ociTarPath}`);
+      }
+      const mediaType = layerDescriptor?.mediaType;
+      const uncompressed =
+        mediaType === 'application/vnd.oci.image.layer.v1.tar+gzip'
+          ? gunzipSync(rawLayer)
+          : mediaType === 'application/vnd.oci.image.layer.v1.tar'
+            ? rawLayer
+            : fail(`unsupported OCI layer mediaType: ${String(mediaType)}`);
+      if (sha256Digest(uncompressed) !== diffIds[idx]) {
+        fail(`OCI layer diff_id mismatch at layer ${idx} (${plat}) in ${ociTarPath}`);
+      }
+      const layerEntries = parseTarEntries(uncompressed);
+      for (const [entryPath, bytes] of layerEntries.entries()) {
+        const canonical = `/${entryPath.replace(/^\/+/, '')}`;
+        const parts = canonical.split('/').filter(Boolean);
+        const base = parts[parts.length - 1] ?? '';
+        const parent = '/' + parts.slice(0, -1).join('/');
+        if (base === '.wh..wh..opq') {
+          const prefix = parent === '/' ? '/' : `${parent}/`;
+          for (const existing of [...found.keys()]) {
+            if (existing.startsWith(prefix)) found.delete(existing);
           }
+          continue;
         }
-        continue;
-      }
-      if (wantedSet.has(canonical) || forbiddenSet.has(canonical)) {
-        found.set(canonical, bytes);
+        if (base.startsWith('.wh.')) {
+          const target = (parent === '/' ? '' : parent) + '/' + base.slice(4);
+          for (const existing of [...found.keys()]) {
+            if (existing === target || existing.startsWith(`${target}/`)) {
+              found.delete(existing);
+            }
+          }
+          continue;
+        }
+        if (wantedSet.has(canonical) || forbiddenSet.has(canonical)) {
+          found.set(canonical, bytes);
+        }
       }
     }
-  }
 
-  for (const path of forbiddenSet) {
-    if (found.has(path)) {
-      fail(`unexpected packaged file ${path} in OCI archive ${ociTarPath}`);
+    for (const path of forbiddenSet) {
+      if (found.has(path)) {
+        fail(`unexpected packaged file ${path} (${plat}) in OCI archive ${ociTarPath}`);
+      }
     }
-  }
-  for (const path of wantedSet) {
-    if (!found.has(path)) {
-      fail(`missing packaged file ${path} in OCI archive ${ociTarPath}`);
+    for (const path of wantedSet) {
+      if (!found.has(path)) {
+        fail(`missing packaged file ${path} (${plat}) in OCI archive ${ociTarPath}`);
+      }
     }
-  }
-  if (options.returnMetadata) {
-    return {
-      archiveSHA256,
-      indexDigest,
-      manifestDigest,
+    platforms[plat] = {
+      manifestDigest: platManifestDigest,
       configDigest,
       config,
       files: found,
     };
   }
-  return found;
+
+  if (options.returnMetadata) {
+    return {
+      archiveSHA256,
+      indexDigest,
+      manifestDigest,
+      platforms,
+    };
+  }
+  return platforms[options.platform ?? 'linux/amd64'].files;
 }
 
 export function verifyOciArchiveAgainstRoleEvidence(ociTarPath, role, evidence) {
@@ -319,85 +426,89 @@ export function verifyOciArchiveAgainstRoleEvidence(ociTarPath, role, evidence) 
       `OCI index digest mismatch for ${role}: expected ${evImg.ociLayoutIndexDigest}, got ${inspected.indexDigest}`
     );
   }
-  if (inspected.manifestDigest !== evImg.platformManifestDigest) {
+  if (inspected.manifestDigest !== evImg.manifestDigest) {
     fail(
-      `OCI archive platformManifestDigest for ${role} (${inspected.manifestDigest}) differs from candidate evidence (${evImg.platformManifestDigest})`
+      `OCI archive manifestDigest for ${role} (${inspected.manifestDigest}) differs from candidate evidence (${evImg.manifestDigest})`
     );
   }
-  if (inspected.configDigest !== evImg.imageConfigDigest) {
-    fail(
-      `OCI archive imageConfigDigest for ${role} (${inspected.configDigest}) differs from candidate evidence (${evImg.imageConfigDigest})`
-    );
-  }
-  const labels = inspected.config?.config?.Labels ?? {};
-  if (labels['org.opencontainers.image.revision'] !== evidence.sourceCommitClaim) {
-    fail(
-      `OCI archive revision label for ${role} (${String(labels['org.opencontainers.image.revision'])}) differs from candidate sourceCommitClaim (${evidence.sourceCommitClaim})`
-    );
-  }
-  if (labels['io.cpamp.candidate.role'] !== role) {
-    fail(`OCI archive role label mismatch for ${role}: ${String(labels['io.cpamp.candidate.role'])}`);
-  }
-  if (
-    evidence.candidateBuildEventClaim &&
-    labels['io.cpamp.candidate.event'] !== evidence.candidateBuildEventClaim
-  ) {
-    fail(`OCI archive build event label mismatch for ${role}`);
-  }
-  for (const binaryPath of Object.values(PACKAGED_PATHS.binaries)) {
-    const actualBinarySha = sha256Digest(inspected.files.get(binaryPath));
-    if (actualBinarySha !== evImg.packagedFiles[binaryPath]) {
-      fail(`OCI archive binary digest mismatch for ${role} (${binaryPath})`);
+  for (const plat of PLATFORMS) {
+    const evPlat = evImg.platforms[plat];
+    const inspPlat = inspected.platforms[plat];
+    if (inspPlat.manifestDigest !== evPlat.manifestDigest) {
+      fail(
+        `OCI archive platform manifestDigest for ${role} (${plat}) (${inspPlat.manifestDigest}) differs from candidate evidence (${evPlat.manifestDigest})`
+      );
     }
-  }
-  const provBytes = inspected.files.get(PACKAGED_PATHS.provenance);
-  if (sha256Digest(provBytes) !== evImg.packagedFiles[PACKAGED_PATHS.provenance]) {
-    fail(`OCI archive provenance digest mismatch for ${role}`);
-  }
-  const prov = JSON.parse(provBytes.toString('utf8'));
-  if (
-    prov?.sourceCommit !== evidence.sourceCommitClaim ||
-    prov?.role !== 'cpamp' ||
-    Boolean(prov?.cpaBundled ?? true) !== cpaBundled
-  ) {
-    fail(
-      `OCI archive provenance sourceCommit/role mismatch for ${role}: ${String(prov?.sourceCommit)}`
-    );
-  }
-  const cpaArtifactBytes = inspected.files.get(PACKAGED_PATHS.cpaArtifact);
-  const actualCpaArtifactDocSha = sha256Digest(cpaArtifactBytes);
-  const expectedCpaArtifactDocSha = evImg.packagedFiles[PACKAGED_PATHS.cpaArtifact];
-  if (
-    !SHA256_DIGEST_RE.test(expectedCpaArtifactDocSha ?? '') ||
-    actualCpaArtifactDocSha !== expectedCpaArtifactDocSha
-  ) {
-    fail(`OCI archive CPA artifact manifest digest mismatch against evidence for ${role}`);
-  }
-  const parsedCpaArtifact = JSON.parse(cpaArtifactBytes.toString('utf8'));
-  if (cpaBundled) {
-    const cpaBinaryBytes = inspected.files.get(PACKAGED_PATHS.cpaBinary);
-    const actualCpaSha = sha256Digest(cpaBinaryBytes);
+    if (inspPlat.configDigest !== evPlat.imageConfigDigest) {
+      fail(
+        `OCI archive imageConfigDigest for ${role} (${plat}) (${inspPlat.configDigest}) differs from candidate evidence (${evPlat.imageConfigDigest})`
+      );
+    }
+    const labels = inspPlat.config?.config?.Labels ?? {};
+    if (labels['org.opencontainers.image.revision'] !== evidence.sourceCommitClaim) {
+      fail(
+        `OCI archive revision label for ${role} (${plat}) (${String(labels['org.opencontainers.image.revision'])}) differs from candidate sourceCommitClaim (${evidence.sourceCommitClaim})`
+      );
+    }
+    if (labels['io.cpamp.candidate.role'] !== role) {
+      fail(
+        `OCI archive role label mismatch for ${role} (${plat}): ${String(labels['io.cpamp.candidate.role'])}`
+      );
+    }
     if (
-      actualCpaSha !== EXPECTED_CPA_ARTIFACT_ID ||
-      actualCpaSha !== evImg.packagedFiles[PACKAGED_PATHS.cpaBinary]
+      evidence.candidateBuildEventClaim &&
+      labels['io.cpamp.candidate.event'] !== evidence.candidateBuildEventClaim
     ) {
-      fail(`OCI archive official CPA v8.0.55 executable hash mismatch for ${role}`);
+      fail(`OCI archive build event label mismatch for ${role} (${plat})`);
     }
-    assertCanonicalCpaArtifact(
-      parsedCpaArtifact,
-      EXPECTED_CPA_ARTIFACT_ID,
-      actualCpaSha
-    );
-  } else {
-    assertCanonicalCpaArtifact(
-      parsedCpaArtifact,
-      parsedCpaArtifact?.artifactId,
-      parsedCpaArtifact?.artifactId
-    );
+    for (const binaryPath of Object.values(PACKAGED_PATHS.binaries)) {
+      const actualBinarySha = sha256Digest(inspPlat.files.get(binaryPath));
+      if (actualBinarySha !== evPlat.packagedFiles[binaryPath]) {
+        fail(`OCI archive binary digest mismatch for ${role} (${plat}) (${binaryPath})`);
+      }
+    }
+    const provBytes = inspPlat.files.get(PACKAGED_PATHS.provenance);
+    if (sha256Digest(provBytes) !== evPlat.packagedFiles[PACKAGED_PATHS.provenance]) {
+      fail(`OCI archive provenance digest mismatch for ${role} (${plat})`);
+    }
+    const prov = JSON.parse(provBytes.toString('utf8'));
+    if (
+      prov?.sourceCommit !== evidence.sourceCommitClaim ||
+      prov?.role !== 'cpamp' ||
+      prov?.platform !== plat ||
+      Boolean(prov?.cpaBundled ?? true) !== cpaBundled
+    ) {
+      fail(
+        `OCI archive provenance sourceCommit/role/platform mismatch for ${role} (${plat}): ${String(prov?.sourceCommit)}`
+      );
+    }
+    const cpaArtifactBytes = inspPlat.files.get(PACKAGED_PATHS.cpaArtifact);
+    const actualCpaArtifactDocSha = sha256Digest(cpaArtifactBytes);
+    const expectedCpaArtifactDocSha = evPlat.packagedFiles[PACKAGED_PATHS.cpaArtifact];
+    if (
+      !SHA256_DIGEST_RE.test(expectedCpaArtifactDocSha ?? '') ||
+      actualCpaArtifactDocSha !== expectedCpaArtifactDocSha
+    ) {
+      fail(`OCI archive CPA artifact manifest digest mismatch against evidence for ${role} (${plat})`);
+    }
+    const parsedCpaArtifact = JSON.parse(cpaArtifactBytes.toString('utf8'));
+    const expectedPlatCpaId = EXPECTED_CPA_ARTIFACT_IDS[plat];
+    if (cpaBundled) {
+      const cpaBinaryBytes = inspPlat.files.get(PACKAGED_PATHS.cpaBinary);
+      const actualCpaSha = sha256Digest(cpaBinaryBytes);
+      if (
+        actualCpaSha !== expectedPlatCpaId ||
+        actualCpaSha !== evPlat.packagedFiles[PACKAGED_PATHS.cpaBinary]
+      ) {
+        fail(`OCI archive official CPA v${EXPECTED_CPA_VERSION} executable hash mismatch for ${role} (${plat})`);
+      }
+      assertCanonicalCpaArtifact(parsedCpaArtifact, expectedPlatCpaId, actualCpaSha);
+    } else {
+      assertCanonicalCpaArtifact(parsedCpaArtifact, expectedPlatCpaId, expectedPlatCpaId);
+    }
   }
   return inspected;
 }
-
 const CPA_ARTIFACT_KEYS = ['artifactId', 'engine', 'schemaVersion', 'version'];
 
 // Mirrors verify-embedded-candidate.py: the runtime image's cpa-artifact.json
@@ -472,11 +583,16 @@ export function validateCandidateEvidence(evidence) {
   if (!isPlainObject(evidence)) {
     fail('candidate evidence must be a JSON object');
   }
-  if (evidence.schemaVersion !== 1) {
+  if (evidence.schemaVersion !== 2) {
     fail(`unsupported candidate evidence schemaVersion: ${String(evidence.schemaVersion)}`);
   }
-  if (evidence.platform !== 'linux/amd64') {
-    fail(`candidate evidence platform must be linux/amd64, got ${String(evidence.platform)}`);
+  if (
+    !Array.isArray(evidence.platforms) ||
+    JSON.stringify(evidence.platforms) !== JSON.stringify(PLATFORMS)
+  ) {
+    fail(
+      `candidate evidence platforms must be ${JSON.stringify(PLATFORMS)}, got ${JSON.stringify(evidence.platforms)}`
+    );
   }
   const sourceCommit = evidence.sourceCommitClaim;
   if (typeof sourceCommit !== 'string' || !SOURCE_COMMIT_RE.test(sourceCommit)) {
@@ -487,9 +603,19 @@ export function validateCandidateEvidence(evidence) {
   }
   if (
     evidence.officialCPA.version !== EXPECTED_CPA_VERSION ||
-    evidence.officialCPA.verifiedFinalImageExecutableSHA256 !== EXPECTED_CPA_SHA256
+    !isPlainObject(evidence.officialCPA.platforms) ||
+    JSON.stringify(Object.keys(evidence.officialCPA.platforms).sort()) !==
+      JSON.stringify([...PLATFORMS].sort())
   ) {
     fail('candidate evidence officialCPA pin mismatch');
+  }
+  for (const plat of PLATFORMS) {
+    if (
+      evidence.officialCPA.platforms[plat]?.verifiedFinalImageExecutableSHA256 !==
+      EXPECTED_CPA_SHA256S[plat]
+    ) {
+      fail(`candidate evidence officialCPA pin mismatch for ${plat}`);
+    }
   }
   if (!isPlainObject(evidence.images)) {
     fail('candidate evidence missing images section');
@@ -499,16 +625,14 @@ export function validateCandidateEvidence(evidence) {
     fail(`candidate evidence images must contain exactly ${ROLES.join(', ')}`);
   }
 
-  const manifestDigests = new Set();
-  const configDigests = new Set();
+  const indexDigests = new Set();
+  const platManifestDigests = new Set();
+  const platConfigDigests = new Set();
 
   for (const role of ROLES) {
     const record = evidence.images[role];
     if (!isPlainObject(record)) {
       fail(`candidate evidence missing image record for ${role}`);
-    }
-    if (record.platform !== 'linux/amd64') {
-      fail(`${role} image platform must be linux/amd64`);
     }
     if (record.archive !== `${role}.oci.tar`) {
       fail(
@@ -518,11 +642,8 @@ export function validateCandidateEvidence(evidence) {
     if (!SHA256_DIGEST_RE.test(record.archiveSHA256 ?? '')) {
       fail(`invalid or missing archiveSHA256 for ${role} in candidate evidence`);
     }
-    if (!SHA256_DIGEST_RE.test(record.platformManifestDigest ?? '')) {
-      fail(`invalid platformManifestDigest for ${role}`);
-    }
-    if (!SHA256_DIGEST_RE.test(record.imageConfigDigest ?? '')) {
-      fail(`invalid imageConfigDigest for ${role}`);
+    if (!SHA256_DIGEST_RE.test(record.manifestDigest ?? '')) {
+      fail(`invalid manifestDigest for ${role}`);
     }
     if (
       record.sourceCommitClaim !== undefined &&
@@ -530,52 +651,88 @@ export function validateCandidateEvidence(evidence) {
     ) {
       fail(`${role} sourceCommitClaim differs from candidate sourceCommitClaim`);
     }
-    manifestDigests.add(record.platformManifestDigest);
-    configDigests.add(record.imageConfigDigest);
+    indexDigests.add(record.manifestDigest);
 
-    const files = record.packagedFiles;
-    if (!isPlainObject(files)) {
-      fail(`${role} missing packagedFiles map`);
+    if (
+      !isPlainObject(record.platforms) ||
+      JSON.stringify(Object.keys(record.platforms).sort()) !==
+        JSON.stringify([...PLATFORMS].sort())
+    ) {
+      fail(`${role} candidate evidence platforms must contain exact ${PLATFORMS.join(', ')}`);
     }
-    for (const binaryPath of Object.values(PACKAGED_PATHS.binaries)) {
-      if (!SHA256_DIGEST_RE.test(files[binaryPath] ?? '')) {
-        fail(`${role} missing or invalid binary digest for ${binaryPath}`);
+
+    for (const plat of PLATFORMS) {
+      const platRecord = record.platforms[plat];
+      if (!isPlainObject(platRecord)) {
+        fail(`${role} missing platform record for ${plat}`);
       }
-    }
-    if (!SHA256_DIGEST_RE.test(files[PACKAGED_PATHS.provenance] ?? '')) {
-      fail(`${role} missing or invalid provenance digest for ${PACKAGED_PATHS.provenance}`);
-    }
-    const compiledClaim = record.goBinaryIdentity?.managerCompiledSourceClaim;
-    if (compiledClaim !== sourceCommit) {
-      fail(
-        `Manager compiled source commit (${String(compiledClaim)}) differs from sourceCommitClaim (${sourceCommit})`
-      );
-    }
-    if (!SHA256_DIGEST_RE.test(files[PACKAGED_PATHS.webManifest] ?? '')) {
-      fail(`${role} missing packaged Full Web manifest digest (${PACKAGED_PATHS.webManifest})`);
-    }
-    if (!SHA256_DIGEST_RE.test(files[PACKAGED_PATHS.apiContract] ?? '')) {
-      fail(`${role} missing packaged API contract digest (${PACKAGED_PATHS.apiContract})`);
-    }
-    if (!SHA256_DIGEST_RE.test(files[PACKAGED_PATHS.cpaArtifact] ?? '')) {
-      fail(
-        `${role} missing packaged CPA artifact manifest digest (${PACKAGED_PATHS.cpaArtifact})`
-      );
-    }
-    if (role === 'full') {
-      if (files[PACKAGED_PATHS.cpaBinary] !== EXPECTED_CPA_ARTIFACT_ID) {
-        fail('Full packaged CPA executable hash mismatch');
+      if (platRecord.platform !== plat) {
+        fail(`${role} platform record mismatch: expected ${plat}, got ${String(platRecord.platform)}`);
       }
-    } else if (files[PACKAGED_PATHS.cpaBinary] !== undefined) {
-      fail('Slim variant must not record a packaged CPA executable hash');
+      if (!SHA256_DIGEST_RE.test(platRecord.manifestDigest ?? '')) {
+        fail(`invalid platform manifestDigest for ${role} (${plat})`);
+      }
+      if (!SHA256_DIGEST_RE.test(platRecord.imageConfigDigest ?? '')) {
+        fail(`invalid imageConfigDigest for ${role} (${plat})`);
+      }
+      platManifestDigests.add(platRecord.manifestDigest);
+      platConfigDigests.add(platRecord.imageConfigDigest);
+
+      const files = platRecord.packagedFiles;
+      if (!isPlainObject(files)) {
+        fail(`${role} (${plat}) missing packagedFiles map`);
+      }
+      for (const binaryPath of Object.values(PACKAGED_PATHS.binaries)) {
+        if (!SHA256_DIGEST_RE.test(files[binaryPath] ?? '')) {
+          fail(`${role} (${plat}) missing or invalid binary digest for ${binaryPath}`);
+        }
+      }
+      if (!SHA256_DIGEST_RE.test(files[PACKAGED_PATHS.provenance] ?? '')) {
+        fail(`${role} (${plat}) missing or invalid provenance digest for ${PACKAGED_PATHS.provenance}`);
+      }
+      const compiledClaim = platRecord.goBinaryIdentity?.managerCompiledSourceClaim;
+      if (compiledClaim !== sourceCommit) {
+        fail(
+          `Manager compiled source commit (${String(compiledClaim)}) differs from sourceCommitClaim (${sourceCommit}) for ${role} (${plat})`
+        );
+      }
+      if (
+        platRecord.goBinaryIdentity?.goTarget !== undefined &&
+        platRecord.goBinaryIdentity.goTarget !== plat
+      ) {
+        fail(
+          `Manager compiled Go target (${String(platRecord.goBinaryIdentity.goTarget)}) differs from ${plat} for ${role}`
+        );
+      }
+      if (!SHA256_DIGEST_RE.test(files[PACKAGED_PATHS.webManifest] ?? '')) {
+        fail(`${role} (${plat}) missing packaged Full Web manifest digest (${PACKAGED_PATHS.webManifest})`);
+      }
+      if (!SHA256_DIGEST_RE.test(files[PACKAGED_PATHS.apiContract] ?? '')) {
+        fail(`${role} (${plat}) missing packaged API contract digest (${PACKAGED_PATHS.apiContract})`);
+      }
+      if (!SHA256_DIGEST_RE.test(files[PACKAGED_PATHS.cpaArtifact] ?? '')) {
+        fail(
+          `${role} (${plat}) missing packaged CPA artifact manifest digest (${PACKAGED_PATHS.cpaArtifact})`
+        );
+      }
+      if (role === 'full') {
+        if (files[PACKAGED_PATHS.cpaBinary] !== EXPECTED_CPA_ARTIFACT_IDS[plat]) {
+          fail(`Full packaged CPA executable hash mismatch for ${plat}`);
+        }
+      } else if (files[PACKAGED_PATHS.cpaBinary] !== undefined) {
+        fail(`Slim variant must not record a packaged CPA executable hash (${plat})`);
+      }
     }
   }
 
-  if (manifestDigests.size !== ROLES.length) {
-    fail('slim and full must have distinct platformManifestDigests');
+  if (indexDigests.size !== ROLES.length) {
+    fail('slim and full must have distinct multi-arch manifestDigests');
   }
-  if (configDigests.size !== ROLES.length) {
-    fail('slim and full must have distinct imageConfigDigests');
+  if (platManifestDigests.size !== ROLES.length * PLATFORMS.length) {
+    fail('platform manifestDigests must be distinct across roles and architectures');
+  }
+  if (platConfigDigests.size !== ROLES.length * PLATFORMS.length) {
+    fail('platform imageConfigDigests must be distinct across roles and architectures');
   }
   return evidence;
 }
@@ -583,8 +740,20 @@ export function validateCandidateEvidence(evidence) {
 export function resolveFullWebAndApiMetadata(evidence, options = {}) {
   validateCandidateEvidence(evidence);
   const fullRecord = evidence.images.full;
-  const expectedWebSha = fullRecord.packagedFiles[PACKAGED_PATHS.webManifest];
-  const expectedApiSha = fullRecord.packagedFiles[PACKAGED_PATHS.apiContract];
+  const expectedWebSha = fullRecord.platforms['linux/amd64'].packagedFiles[PACKAGED_PATHS.webManifest];
+  const expectedApiSha = fullRecord.platforms['linux/amd64'].packagedFiles[PACKAGED_PATHS.apiContract];
+
+  for (const role of ROLES) {
+    for (const plat of PLATFORMS) {
+      const files = evidence.images[role].platforms[plat].packagedFiles;
+      if (files[PACKAGED_PATHS.webManifest] !== expectedWebSha) {
+        fail(`Full Web manifest digest differs across roles/platforms (${role} ${plat})`);
+      }
+      if (files[PACKAGED_PATHS.apiContract] !== expectedApiSha) {
+        fail(`API transport contract digest differs across roles/platforms (${role} ${plat})`);
+      }
+    }
+  }
 
   const evidenceDir = options.evidenceDir ?? null;
   const roleOciPaths = options.roleOciPaths ?? {};
@@ -616,36 +785,44 @@ export function resolveFullWebAndApiMetadata(evidence, options = {}) {
       evidence
     );
   }
-  const archiveFiles = inspectedRoles.full.files;
+
   let fullwebSummary = null;
-  if (archiveFiles) {
-    const rawWebManifest = archiveFiles.get(PACKAGED_PATHS.webManifest);
-    const actualWebSha = sha256Digest(rawWebManifest);
-    if (actualWebSha !== expectedWebSha) {
-      fail(
-        `Full Web manifest SHA256 in OCI archive (${actualWebSha}) differs from candidate evidence (${expectedWebSha})`
+  for (const role of ROLES) {
+    for (const plat of PLATFORMS) {
+      const archiveFiles = inspectedRoles[role].platforms[plat].files;
+      const rawWebManifest = archiveFiles.get(PACKAGED_PATHS.webManifest);
+      const actualWebSha = sha256Digest(rawWebManifest);
+      if (actualWebSha !== expectedWebSha) {
+        fail(
+          `Full Web manifest SHA256 in OCI archive (${role} ${plat}) (${actualWebSha}) differs from candidate evidence (${expectedWebSha})`
+        );
+      }
+      const parsedWeb = JSON.parse(rawWebManifest.toString('utf8'));
+      if (
+        !isPlainObject(parsedWeb) ||
+        parsedWeb.schemaVersion !== 1 ||
+        !Array.isArray(parsedWeb.files) ||
+        parsedWeb.files.length < 2
+      ) {
+        fail(`invalid Full Web manifest structure in OCI archive (${role} ${plat})`);
+      }
+      const indexEntry = parsedWeb.files.find(
+        (item) => isPlainObject(item) && item.path === 'index.html'
       );
+      if (!indexEntry || !SHA256_DIGEST_RE.test(indexEntry.sha256 ?? '')) {
+        fail(`Full Web manifest in OCI archive (${role} ${plat}) is missing a valid index.html entry`);
+      }
+      const candidateSummary = {
+        manifest_sha256: actualWebSha,
+        index_html_sha256: indexEntry.sha256,
+        asset_count: parsedWeb.files.length,
+      };
+      if (!fullwebSummary) {
+        fullwebSummary = candidateSummary;
+      } else if (JSON.stringify(fullwebSummary) !== JSON.stringify(candidateSummary)) {
+        fail(`Full Web manifest summary differs across roles/platforms (${role} ${plat})`);
+      }
     }
-    const parsedWeb = JSON.parse(rawWebManifest.toString('utf8'));
-    if (
-      !isPlainObject(parsedWeb) ||
-      parsedWeb.schemaVersion !== 1 ||
-      !Array.isArray(parsedWeb.files) ||
-      parsedWeb.files.length < 2
-    ) {
-      fail('invalid Full Web manifest structure in Manager OCI archive');
-    }
-    const indexEntry = parsedWeb.files.find(
-      (item) => isPlainObject(item) && item.path === 'index.html'
-    );
-    if (!indexEntry || !SHA256_DIGEST_RE.test(indexEntry.sha256 ?? '')) {
-      fail('Full Web manifest in Manager OCI archive is missing a valid index.html entry');
-    }
-    fullwebSummary = {
-      manifest_sha256: actualWebSha,
-      index_html_sha256: indexEntry.sha256,
-      asset_count: parsedWeb.files.length,
-    };
   }
 
   if (isPlainObject(fullRecord.fullWebSummary)) {
@@ -692,7 +869,7 @@ export function resolveFullWebAndApiMetadata(evidence, options = {}) {
     );
   }
 
-  // Resolve and verify API transport contract against checked source fixture and OCI archive
+  // Resolve and verify API transport contract against checked source fixture and all OCI archives/platforms
   const checkedApiContractPath =
     options.apiContractPath ?? resolve(repoRoot, 'tests/fixtures/r1-embedded-api-transport.json');
   const checkedApiBytes = options.apiContractBytes ?? readFileSync(checkedApiContractPath);
@@ -702,10 +879,14 @@ export function resolveFullWebAndApiMetadata(evidence, options = {}) {
       `Manager packaged API contract digest (${expectedApiSha}) differs from checked source fixture (${checkedApiSha})`
     );
   }
-  if (archiveFiles) {
-    const archiveApiBytes = archiveFiles.get(PACKAGED_PATHS.apiContract);
-    if (sha256Digest(archiveApiBytes) !== expectedApiSha) {
-      fail('Manager OCI archive API contract bytes differ from candidate evidence');
+  for (const role of ROLES) {
+    for (const plat of PLATFORMS) {
+      const archiveApiBytes = inspectedRoles[role].platforms[plat].files.get(
+        PACKAGED_PATHS.apiContract
+      );
+      if (sha256Digest(archiveApiBytes) !== expectedApiSha) {
+        fail(`OCI archive API contract bytes differ from candidate evidence (${role} ${plat})`);
+      }
     }
   }
   const parsedApi = JSON.parse(checkedApiBytes.toString('utf8'));
@@ -1265,8 +1446,11 @@ export function verifyEmbeddedReleaseArtifacts({
   if (!isPlainObject(pairing)) {
     fail('pairing record must be a JSON object');
   }
-  if (pairing.schema_version !== 1) {
+  if (pairing.schema_version !== 2) {
     fail(`unsupported pairing schema_version: ${String(pairing.schema_version)}`);
+  }
+  if ('platform' in pairing) {
+    fail('pairing schema v2 must not contain singular platform field');
   }
   // Node --verify --version checks pairing version and tag consistency. Full
   // OCI label, provenance, candidateVersionClaim and Go linker buildinfo
@@ -1283,15 +1467,33 @@ export function verifyEmbeddedReleaseArtifacts({
       `pairing source_commit (${String(pairing.source_commit)}) differs from candidate evidence (${evidence.sourceCommitClaim})`
     );
   }
-  if (pairing.platform !== 'linux/amd64' || pairing.platform !== evidence.platform) {
-    fail(`pairing platform must be linux/amd64, got ${String(pairing.platform)}`);
+  if (
+    !Array.isArray(pairing.platforms) ||
+    JSON.stringify(pairing.platforms) !== JSON.stringify(PLATFORMS) ||
+    JSON.stringify(pairing.platforms) !== JSON.stringify(evidence.platforms)
+  ) {
+    fail(
+      `pairing platforms must be ${JSON.stringify(PLATFORMS)}, got ${JSON.stringify(pairing.platforms)}`
+    );
   }
   if (
     !isPlainObject(pairing.cpa) ||
     pairing.cpa.version !== EXPECTED_CPA_VERSION ||
-    pairing.cpa.artifact_id !== EXPECTED_CPA_ARTIFACT_ID
+    !isPlainObject(pairing.cpa.artifacts) ||
+    JSON.stringify(Object.keys(pairing.cpa.artifacts).sort()) !==
+      JSON.stringify([...PLATFORMS].sort())
   ) {
     fail('pairing CPA pin mismatch');
+  }
+  for (const plat of PLATFORMS) {
+    const art = pairing.cpa.artifacts[plat];
+    if (
+      !isPlainObject(art) ||
+      Object.keys(art).join(',') !== 'artifact_id' ||
+      art.artifact_id !== EXPECTED_CPA_ARTIFACT_IDS[plat]
+    ) {
+      fail(`pairing CPA pin mismatch for ${plat}`);
+    }
   }
 
   const expectedMeta = resolveFullWebAndApiMetadata(evidence, {
@@ -1346,10 +1548,17 @@ export function verifyEmbeddedReleaseArtifacts({
   }
 
   const seenManifestDigests = new Set();
+  const seenPlatManifestDigests = new Set();
+  const seenPlatConfigDigests = new Set();
   for (const role of ROLES) {
     const imgEntry = pairing.images[role];
     if (!isPlainObject(imgEntry)) {
       fail(`pairing missing image record for ${role}`);
+    }
+    for (const forbiddenKey of ['image_config_digest', 'binary_sha256', 'release_provenance_sha256']) {
+      if (forbiddenKey in imgEntry) {
+        fail(`pairing v2 image ${role} must not contain top-level ${forbiddenKey}`);
+      }
     }
     const evImg = evidence.images[role];
     if (typeof imgEntry.repository !== 'string' || !imgEntry.repository.includes('/')) {
@@ -1362,23 +1571,42 @@ export function verifyEmbeddedReleaseArtifacts({
     if (!SHA256_DIGEST_RE.test(imgEntry.manifest_digest ?? '')) {
       fail(`invalid manifest_digest for ${role} in pairing`);
     }
-    if (imgEntry.manifest_digest !== evImg.platformManifestDigest) {
+    if (imgEntry.manifest_digest !== evImg.manifestDigest) {
       fail(
-        `manifest_digest for ${role} (${imgEntry.manifest_digest}) differs from candidate platformManifestDigest (${evImg.platformManifestDigest})`
+        `manifest_digest for ${role} (${imgEntry.manifest_digest}) differs from candidate manifestDigest (${evImg.manifestDigest})`
       );
     }
     seenManifestDigests.add(imgEntry.manifest_digest);
 
-    if (imgEntry.image_config_digest !== evImg.imageConfigDigest) {
-      fail(`image_config_digest mismatch for ${role} in pairing`);
+    if (
+      !isPlainObject(imgEntry.platforms) ||
+      JSON.stringify(Object.keys(imgEntry.platforms).sort()) !==
+        JSON.stringify([...PLATFORMS].sort())
+    ) {
+      fail(`pairing images.${role}.platforms must contain exact ${PLATFORMS.join(', ')}`);
     }
-    const expectedBinarySha = evImg.packagedFiles[PACKAGED_PATHS.binaries.manager];
-    if (imgEntry.binary_sha256 !== expectedBinarySha) {
-      fail(`binary_sha256 mismatch for ${role} in pairing`);
-    }
-    const expectedProvenanceSha = evImg.packagedFiles[PACKAGED_PATHS.provenance];
-    if (imgEntry.release_provenance_sha256 !== expectedProvenanceSha) {
-      fail(`release_provenance_sha256 mismatch for ${role} in pairing`);
+    for (const plat of PLATFORMS) {
+      const pairPlat = imgEntry.platforms[plat];
+      const evPlat = evImg.platforms[plat];
+      if (!isPlainObject(pairPlat)) {
+        fail(`pairing missing platform record for ${role} (${plat})`);
+      }
+      if (pairPlat.manifest_digest !== evPlat.manifestDigest) {
+        fail(`platform manifest_digest mismatch for ${role} (${plat}) in pairing`);
+      }
+      if (pairPlat.image_config_digest !== evPlat.imageConfigDigest) {
+        fail(`image_config_digest mismatch for ${role} (${plat}) in pairing`);
+      }
+      const expectedBinarySha = evPlat.packagedFiles[PACKAGED_PATHS.binaries.manager];
+      if (pairPlat.binary_sha256 !== undefined && pairPlat.binary_sha256 !== expectedBinarySha) {
+        fail(`binary_sha256 mismatch for ${role} (${plat}) in pairing`);
+      }
+      const expectedProvenanceSha = evPlat.packagedFiles[PACKAGED_PATHS.provenance];
+      if (pairPlat.release_provenance_sha256 !== expectedProvenanceSha) {
+        fail(`release_provenance_sha256 mismatch for ${role} (${plat}) in pairing`);
+      }
+      seenPlatManifestDigests.add(pairPlat.manifest_digest);
+      seenPlatConfigDigests.add(pairPlat.image_config_digest);
     }
 
     const expectedImageRef = `${imgEntry.repository}:${roleTag}@${imgEntry.manifest_digest}`;
@@ -1399,6 +1627,12 @@ export function verifyEmbeddedReleaseArtifacts({
   if (seenManifestDigests.size !== ROLES.length) {
     fail('pairing images must have distinct manifest digests for slim and full');
   }
+  if (seenPlatManifestDigests.size !== ROLES.length * PLATFORMS.length) {
+    fail('pairing platform manifest digests must be distinct across roles and architectures');
+  }
+  if (seenPlatConfigDigests.size !== ROLES.length * PLATFORMS.length) {
+    fail('pairing platform image config digests must be distinct across roles and architectures');
+  }
   return { composeDoc, pairing };
 }
 
@@ -1415,7 +1649,7 @@ export function renderEmbeddedReleaseArtifacts(evidence, options = {}) {
     const evImg = evidence.images[role];
     let repository = `${registryPrefix}/${DEFAULT_REPOSITORIES[role]}`;
     const tag = expectedRoleTag(version, role);
-    let manifestDigest = evImg.platformManifestDigest;
+    let manifestDigest = evImg.manifestDigest;
 
     if (options.imageRefs?.[role] !== undefined) {
       const parsed = parsePinnedImageReference(options.imageRefs[role], role);
@@ -1434,22 +1668,30 @@ export function renderEmbeddedReleaseArtifacts(evidence, options = {}) {
       manifestDigest = explicitDigest;
     }
 
-    if (manifestDigest !== evImg.platformManifestDigest) {
+    if (manifestDigest !== evImg.manifestDigest) {
       fail(
-        `manifest digest mismatch for ${role}: expected ${evImg.platformManifestDigest}, got ${manifestDigest}`
+        `manifest digest mismatch for ${role}: expected ${evImg.manifestDigest}, got ${manifestDigest}`
       );
     }
 
     const imageRef = `${repository}:${tag}@${manifestDigest}`;
     imageRefs[role] = imageRef;
+    const platforms = {};
+    for (const plat of PLATFORMS) {
+      const evPlat = evImg.platforms[plat];
+      platforms[plat] = {
+        manifest_digest: evPlat.manifestDigest,
+        image_config_digest: evPlat.imageConfigDigest,
+        binary_sha256: evPlat.packagedFiles[PACKAGED_PATHS.binaries.manager],
+        release_provenance_sha256: evPlat.packagedFiles[PACKAGED_PATHS.provenance],
+      };
+    }
     resolvedImages[role] = {
       repository,
       tag,
-      image_ref: imageRef,
       manifest_digest: manifestDigest,
-      image_config_digest: evImg.imageConfigDigest,
-      binary_sha256: evImg.packagedFiles[PACKAGED_PATHS.binaries.manager],
-      release_provenance_sha256: evImg.packagedFiles[PACKAGED_PATHS.provenance],
+      image_ref: imageRef,
+      platforms,
     };
   }
 
@@ -1458,13 +1700,16 @@ export function renderEmbeddedReleaseArtifacts(evidence, options = {}) {
   const composeBytes = Buffer.from(composeYaml, 'utf8');
 
   const pairing = {
-    schema_version: 1,
+    schema_version: 2,
     version,
     source_commit: evidence.sourceCommitClaim,
-    platform: 'linux/amd64',
+    platforms: [...PLATFORMS],
     cpa: {
       version: EXPECTED_CPA_VERSION,
-      artifact_id: EXPECTED_CPA_ARTIFACT_ID,
+      artifacts: {
+        'linux/amd64': { artifact_id: EXPECTED_CPA_ARTIFACT_IDS['linux/amd64'] },
+        'linux/arm64': { artifact_id: EXPECTED_CPA_ARTIFACT_IDS['linux/arm64'] },
+      },
     },
     fullweb,
     api_contract,

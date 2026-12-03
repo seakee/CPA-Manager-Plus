@@ -65,115 +65,178 @@ def sample_elf():
     return bytes(data)
 
 
-ROLE_BINARIES = {}
+ROLE_BINARIES_BY_ARCH = {"amd64": {}, "arm64": {}}
+ROLE_BINARIES = ROLE_BINARIES_BY_ARCH["amd64"]
 
 
 def make_oci(destination, role, license_bytes, *,
-             source=SHA, event=EVENT, version=subject.CANDIDATE_VERSION, arch="amd64",
+             source=SHA, event=EVENT, version=subject.CANDIDATE_VERSION, arch=None,
+             platforms=("linux/amd64", "linux/arm64"),
+             mutate_platform="linux/amd64",
              corrupt=False, missing=None,
              bad_descriptor_size=False, bad_descriptor_type=False, bad_diff_id=False,
              source_inventory=SOURCE_BYTES, api_contract=MOCK_API_CONTRACT,
              bad_mode=None, invalid_elf=False, wrong_module=False, wrong_source_stamp=False,
              wrong_sha_suffix=False, wrong_version_suffix=False, missing_build_date=False,
              invalid_build_date=False, wrong_entrypoint=False,
-             wrong_cmd=False, runtime_script=MOCK_RUNTIME_ENTRYPOINT, mutate_evidence=None):
+             wrong_cmd=False, runtime_script=MOCK_RUNTIME_ENTRYPOINT, mutate_evidence=None,
+             config_arch_override=None, cpa_binary_override=None, cpa_artifact_override=None,
+             wrong_binary_arch_for_platform=False):
     cpa_bundled = role == "full"
-    files = {
-        "/usr/local/share/licenses/cpamp/LICENSE": license_bytes,
-        "/usr/local/bin/cpamp-launcher": ROLE_BINARIES["launcher"],
-        "/usr/local/bin/cpamp": (
-            sample_elf() if invalid_elf else
-            ROLE_BINARIES["ingress"] if wrong_module else
-            ROLE_BINARIES["manager_wrong_stamp"] if wrong_source_stamp else
-            ROLE_BINARIES["manager_sha_suffix"] if wrong_sha_suffix else
-            ROLE_BINARIES["manager_version_suffix"] if wrong_version_suffix else
-            ROLE_BINARIES["manager_missing_build_date"] if missing_build_date else
-            ROLE_BINARIES["manager_invalid_build_date"] if invalid_build_date else
-            ROLE_BINARIES["manager_beta1"] if version == "2.0.0-beta.1" else
-            ROLE_BINARIES["manager"]
-        ),
-        "/usr/local/bin/cpamp-ingress": ROLE_BINARIES["ingress"],
-        "/usr/local/bin/cpamp-runtime-supervisor": ROLE_BINARIES["runtime-supervisor"],
-        subject.API_CONTRACT: api_contract,
-        subject.WEB_MANIFEST: json.dumps({
-            "schemaVersion": 1, "files": [
-                {"path": "index.html", "sha256": blob(b"<html/>")},
-                {"path": "assets/a.js", "sha256": blob(b"x")},
-            ],
-        }).encode(),
-        "/usr/local/share/cpamp/runtime/cpa-artifact.json": json.dumps({
-            "schemaVersion": 1, "engine": "cpa", "version": "8.0.55",
-            "artifactId": blob(ROLE_BINARIES["ingress"]),
-        }).encode(),
-        "/usr/local/share/cpamp/runtime/config.seed.yaml": b"seed",
-    }
-    if cpa_bundled:
-        files["/usr/local/bin/cli-proxy-api"] = ROLE_BINARIES["ingress"]
-        files["/usr/local/share/licenses/cli-proxy-api/LICENSE"] = b"official"
-    with patch.dict(make_evidence.__globals__, {"VERSION": version}):
-        files = make_evidence("cpamp", files, source_inventory, cpa_bundled=cpa_bundled)
-    if mutate_evidence is not None:
-        files = mutate_evidence(files)
-    if missing:
-        files.pop(missing)
-    uncompressed = tar_content(files, bad_mode=bad_mode)
-    layer = gzip.compress(uncompressed, compresslevel=1)
-    layer_id = blob(layer)
-    diff_id = blob(uncompressed)
-    entrypoint, command = subject.STARTUP[role]
-    config = json.dumps({
-        "os": "linux", "architecture": arch,
-        "rootfs": {"type": "layers", "diff_ids": [
-            "sha256:" + "d" * 64 if bad_diff_id else diff_id,
-        ]},
-        "config": {
-            "Entrypoint": ["/bin/false"] if wrong_entrypoint else entrypoint,
-            "Cmd": ["/bin/false"] if wrong_cmd else command,
-            "Labels": {
-            "org.opencontainers.image.revision": source,
-            "org.opencontainers.image.source": subject.SOURCE,
-            "org.opencontainers.image.version": version,
-            "io.cpamp.candidate.event": event,
-            "io.cpamp.candidate.role": role,
-        }},
-    }).encode()
-    config_id = blob(config)
-    manifest = json.dumps({"schemaVersion": 2, "mediaType": subject.MANIFEST_TYPE,
-                           "config": {"digest": config_id, "size": len(config),
-                                      "mediaType": subject.CONFIG_TYPE},
-                           "layers": [{"digest": layer_id, "size": len(layer),
-                                       "mediaType": subject.LAYER_GZIP}]}).encode()
-    manifest_id = blob(manifest)
-    index = json.dumps({"schemaVersion": 2, "manifests": [{
-        "digest": manifest_id,
-        "size": len(manifest) + (1 if bad_descriptor_size else 0),
-        "mediaType": "application/invalid" if bad_descriptor_type else subject.MANIFEST_TYPE,
-        "platform": {"os": "linux", "architecture": arch},
-    }]}).encode()
     items = {
         "oci-layout": b'{"imageLayoutVersion":"1.0.0"}',
-        "index.json": index,
-        "blobs/sha256/" + layer_id[7:]: layer,
-        "blobs/sha256/" + config_id[7:]: config,
-        "blobs/sha256/" + manifest_id[7:]: manifest,
     }
-    if corrupt:
-        items["blobs/sha256/" + layer_id[7:]] = b"not the declared layer"
+    index_manifests = []
+    for plat in platforms:
+        plat_os, plat_arch = plat.split("/", 1)
+        is_target = plat == mutate_platform
+        arch_bins = ROLE_BINARIES_BY_ARCH[plat_arch]
+        cpa_bin_default = arch_bins["ingress"]
+        cpa_bin = (
+            cpa_binary_override[plat]
+            if isinstance(cpa_binary_override, dict) and plat in cpa_binary_override
+            else cpa_bin_default
+        )
+        cpa_art_id = (
+            cpa_artifact_override[plat]
+            if isinstance(cpa_artifact_override, dict) and plat in cpa_artifact_override
+            else blob(cpa_bin_default)
+        )
+        other_arch = "amd64" if plat_arch == "arm64" else "arm64"
+        manager_bin = arch_bins["manager_beta1"] if version == "2.0.0-beta.1" else arch_bins["manager"]
+        if is_target:
+            if invalid_elf:
+                manager_bin = sample_elf()
+            elif wrong_module:
+                manager_bin = arch_bins["ingress"]
+            elif wrong_source_stamp:
+                manager_bin = ROLE_BINARIES_BY_ARCH["amd64"]["manager_wrong_stamp"]
+            elif wrong_sha_suffix:
+                manager_bin = ROLE_BINARIES_BY_ARCH["amd64"]["manager_sha_suffix"]
+            elif wrong_version_suffix:
+                manager_bin = ROLE_BINARIES_BY_ARCH["amd64"]["manager_version_suffix"]
+            elif missing_build_date:
+                manager_bin = ROLE_BINARIES_BY_ARCH["amd64"]["manager_missing_build_date"]
+            elif invalid_build_date:
+                manager_bin = ROLE_BINARIES_BY_ARCH["amd64"]["manager_invalid_build_date"]
+            elif wrong_binary_arch_for_platform:
+                manager_bin = ROLE_BINARIES_BY_ARCH[other_arch]["manager"]
+        files = {
+            "/usr/local/share/licenses/cpamp/LICENSE": license_bytes,
+            "/usr/local/bin/cpamp-launcher": arch_bins["launcher"],
+            "/usr/local/bin/cpamp": manager_bin,
+            "/usr/local/bin/cpamp-ingress": arch_bins["ingress"],
+            "/usr/local/bin/cpamp-runtime-supervisor": arch_bins["runtime-supervisor"],
+            subject.API_CONTRACT: api_contract,
+            subject.WEB_MANIFEST: json.dumps({
+                "schemaVersion": 1, "files": [
+                    {"path": "index.html", "sha256": blob(b"<html/>")},
+                    {"path": "assets/a.js", "sha256": blob(b"x")},
+                ],
+            }).encode(),
+            "/usr/local/share/cpamp/runtime/cpa-artifact.json": json.dumps({
+                "schemaVersion": 1, "engine": "cpa", "version": "8.0.55",
+                "artifactId": cpa_art_id,
+            }).encode(),
+            "/usr/local/share/cpamp/runtime/config.seed.yaml": b"seed",
+        }
+        if cpa_bundled:
+            files["/usr/local/bin/cli-proxy-api"] = cpa_bin
+            files["/usr/local/share/licenses/cli-proxy-api/LICENSE"] = b"official"
+        with patch.dict(make_evidence.__globals__, {"VERSION": version}):
+            files = make_evidence("cpamp", files, source_inventory,
+                                  cpa_bundled=cpa_bundled, platform=plat)
+        if mutate_evidence is not None and is_target:
+            files = mutate_evidence(files)
+        if missing and is_target:
+            files.pop(missing)
+        uncompressed = tar_content(files, bad_mode=bad_mode if is_target else None)
+        layer = gzip.compress(uncompressed, compresslevel=1)
+        layer_id = blob(layer)
+        diff_id = blob(uncompressed)
+        entrypoint, command = subject.STARTUP[role]
+        effective_cfg_arch = (
+            config_arch_override[plat]
+            if isinstance(config_arch_override, dict) and plat in config_arch_override
+            else (arch if (arch is not None and is_target) else plat_arch)
+        )
+        config = json.dumps({
+            "os": plat_os, "architecture": effective_cfg_arch,
+            "rootfs": {"type": "layers", "diff_ids": [
+                "sha256:" + "d" * 64 if (bad_diff_id and is_target) else diff_id,
+            ]},
+            "config": {
+                "Entrypoint": ["/bin/false"] if (wrong_entrypoint and is_target) else entrypoint,
+                "Cmd": ["/bin/false"] if (wrong_cmd and is_target) else command,
+                "Labels": {
+                    "org.opencontainers.image.revision": source,
+                    "org.opencontainers.image.source": subject.SOURCE,
+                    "org.opencontainers.image.version": version,
+                    "io.cpamp.candidate.event": event,
+                    "io.cpamp.candidate.role": role,
+                },
+            },
+        }).encode()
+        config_id = blob(config)
+        manifest = json.dumps({
+            "schemaVersion": 2,
+            "mediaType": subject.MANIFEST_TYPE,
+            "config": {"digest": config_id, "size": len(config),
+                       "mediaType": subject.CONFIG_TYPE},
+            "layers": [{"digest": layer_id, "size": len(layer),
+                        "mediaType": subject.LAYER_GZIP}],
+        }).encode()
+        manifest_id = blob(manifest)
+        items["blobs/sha256/" + layer_id[7:]] = (
+            b"not the declared layer" if (corrupt and is_target) else layer
+        )
+        items["blobs/sha256/" + config_id[7:]] = config
+        items["blobs/sha256/" + manifest_id[7:]] = manifest
+        index_manifests.append({
+            "digest": manifest_id,
+            "size": len(manifest) + (1 if (bad_descriptor_size and is_target) else 0),
+            "mediaType": (
+                "application/invalid" if (bad_descriptor_type and is_target) else subject.MANIFEST_TYPE
+            ),
+            "platform": {"os": plat_os, "architecture": plat_arch},
+        })
+    image_index = json.dumps({
+        "schemaVersion": 2,
+        "mediaType": subject.INDEX_TYPE,
+        "manifests": index_manifests,
+    }).encode()
+    image_index_id = blob(image_index)
+    items["blobs/sha256/" + image_index_id[7:]] = image_index
+    top_index = json.dumps({
+        "schemaVersion": 2,
+        "mediaType": subject.INDEX_TYPE,
+        "manifests": [{
+            "digest": image_index_id,
+            "size": len(image_index),
+            "mediaType": subject.INDEX_TYPE,
+            "annotations": {
+                "org.opencontainers.image.ref.name": f"cpamp-r1-{role}:candidate",
+            },
+        }],
+    }).encode()
+    items["index.json"] = top_index
     destination.write_bytes(tar_content(items))
 
 
 class EmbeddedCandidateContracts(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        # Real, offline Go ELF fixtures: synthetic 64-byte ELF headers must
-        # never be accepted as a valid CPAMP binary. No CPA upstream code used.
+        # Real, offline Go ELF fixtures for both amd64 and arm64: synthetic 64-byte
+        # ELF headers must never be accepted as a valid CPAMP binary.
         cls.go_fixture_tmp = tempfile.TemporaryDirectory(prefix="cpamp-go-binary-fixture-")
         cls.addClassCleanup(cls.go_fixture_tmp.cleanup)
         base = Path(cls.go_fixture_tmp.name)
-        def build_fixture(key):
+
+        def build_fixture(item):
+            goarch, key = item
             role = "manager" if key.startswith("manager") else key
             module, command = subject.GO_MODULES[role]
-            work = base / key
+            work = base / goarch / key
             (work / command).mkdir(parents=True)
             (work / "go.mod").write_text("module " + module + "\n\ngo 1.20\n", encoding="utf-8")
             source = "package main\nfunc main() {}\n"
@@ -188,7 +251,7 @@ class EmbeddedCandidateContracts(unittest.TestCase):
                           'func main() { println(buildinfo.Version, buildinfo.SourceCommit, buildinfo.BuildDate) }\n')
             (work / command / "main.go").write_text(source, encoding="utf-8")
             env = dict(os.environ, GOTOOLCHAIN="local", GOPROXY="off", GOSUMDB="off",
-                       GOOS="linux", GOARCH="amd64", CGO_ENABLED="0")
+                       GOOS="linux", GOARCH=goarch, CGO_ENABLED="0")
             args = ["go", "build", "-o", str(work / "candidate")]
             if role != "manager":
                 args.insert(2, "-trimpath")
@@ -214,26 +277,30 @@ class EmbeddedCandidateContracts(unittest.TestCase):
                                        text=True, timeout=75)
             if completed.returncode != 0:
                 raise AssertionError("cannot create local Go fixture: " + completed.stderr)
-            return key, (work / "candidate").read_bytes()
+            return goarch, key, (work / "candidate").read_bytes()
 
-        # Warm both -trimpath and non-trimpath Go runtime caches once before parallel linking.
-        for warm_key in ("launcher", "manager"):
-            built_key, built_bytes = build_fixture(warm_key)
-            ROLE_BINARIES[built_key] = built_bytes
-        remaining_keys = (
-            "manager_beta1",
-            "manager_wrong_stamp",
-            "manager_sha_suffix",
-            "manager_version_suffix",
-            "manager_missing_build_date",
-            "manager_invalid_build_date",
-            "ingress",
-            "runtime-supervisor",
+        # Warm both -trimpath and non-trimpath Go runtime caches once per arch before parallel linking.
+        for warm_item in (("amd64", "launcher"), ("amd64", "manager"), ("arm64", "launcher"), ("arm64", "manager")):
+            built_arch, built_key, built_bytes = build_fixture(warm_item)
+            ROLE_BINARIES_BY_ARCH[built_arch][built_key] = built_bytes
+        remaining_items = (
+            ("amd64", "manager_beta1"),
+            ("amd64", "manager_wrong_stamp"),
+            ("amd64", "manager_sha_suffix"),
+            ("amd64", "manager_version_suffix"),
+            ("amd64", "manager_missing_build_date"),
+            ("amd64", "manager_invalid_build_date"),
+            ("amd64", "ingress"),
+            ("amd64", "runtime-supervisor"),
+            ("arm64", "manager_beta1"),
+            ("arm64", "ingress"),
+            ("arm64", "runtime-supervisor"),
         )
         with concurrent.futures.ThreadPoolExecutor(max_workers=min(4, os.cpu_count() or 2)) as pool:
-            for built_key, built_bytes in pool.map(build_fixture, remaining_keys):
-                ROLE_BINARIES[built_key] = built_bytes
-        ROLE_BINARIES["runtime"] = ROLE_BINARIES["runtime-supervisor"]
+            for built_arch, built_key, built_bytes in pool.map(build_fixture, remaining_items):
+                ROLE_BINARIES_BY_ARCH[built_arch][built_key] = built_bytes
+        for goarch in ("amd64", "arm64"):
+            ROLE_BINARIES_BY_ARCH[goarch]["runtime"] = ROLE_BINARIES_BY_ARCH[goarch]["runtime-supervisor"]
 
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
@@ -242,14 +309,22 @@ class EmbeddedCandidateContracts(unittest.TestCase):
         self.license = b"MIT License\n"
         self.file = self.root / "candidate.tar"
 
+    def _patch_mock_cpa(self):
+        fake_cpa = hashlib.sha256(ROLE_BINARIES_BY_ARCH["amd64"]["ingress"]).hexdigest()
+        fake_arm64_cpa = hashlib.sha256(ROLE_BINARIES_BY_ARCH["arm64"]["ingress"]).hexdigest()
+        fake_license = hashlib.sha256(b"official").hexdigest()
+        return (
+            patch.object(subject, "CPA_SHA", fake_cpa),
+            patch.object(subject, "CPA_ARM64_SHA", fake_arm64_cpa),
+            patch.object(subject, "CPA_LICENSE_SHA", fake_license),
+        )
+
     def inspect(self, role="slim", unpinned_cpa=False, **kwargs):
         make_oci(self.file, role, self.license, **kwargs)
         if unpinned_cpa:
             return subject.inspect(self.file, role, SHA, EVENT, self.license, b"seed")
-        fake_cpa = hashlib.sha256(ROLE_BINARIES["ingress"]).hexdigest()
-        fake_license = hashlib.sha256(b"official").hexdigest()
-        with patch.object(subject, "CPA_SHA", fake_cpa), patch.object(
-                subject, "CPA_LICENSE_SHA", fake_license):
+        p1, p2, p3 = self._patch_mock_cpa()
+        with p1, p2, p3:
             return subject.inspect(self.file, role, SHA, EVENT, self.license, b"seed")
 
     def test_two_variant_structural_receipt_with_mocked_official_fixture(self):
@@ -264,32 +339,34 @@ class EmbeddedCandidateContracts(unittest.TestCase):
         api = self.root / "tests/fixtures/r1-embedded-api-transport.json"
         api.parent.mkdir(parents=True)
         api.write_bytes(MOCK_API_CONTRACT)
-        fake_cpa = hashlib.sha256(ROLE_BINARIES["ingress"]).hexdigest()
-        fake_license = hashlib.sha256(b"official").hexdigest()
-        with patch.object(subject, "CPA_SHA", fake_cpa), patch.object(
-                subject, "CPA_LICENSE_SHA", fake_license):
+        p1, p2, p3 = self._patch_mock_cpa()
+        with p1, p2, p3:
             archives = {}
             for role in subject.ROLES:
                 archive = self.root / (role + ".tar")
                 make_oci(archive, role, self.license)
                 archives[role] = archive
             receipt = subject.verify(archives, SHA, EVENT, self.root)
+            self.assertEqual(receipt["schemaVersion"], 2)
+            self.assertEqual(receipt["platforms"], ["linux/amd64", "linux/arm64"])
             self.assertEqual(receipt["status"],
                              "STRUCTURAL_CANDIDATE_EVIDENCE_ONLY_NOT_RELEASE_QUALIFIED")
             self.assertEqual(set(receipt["images"]), set(subject.ROLES))
-            self.assertEqual(len({x["platformManifestDigest"] for x in receipt["images"].values()}), 2)
+            self.assertEqual(len({x["manifestDigest"] for x in receipt["images"].values()}), 2)
             self.assertEqual(set(receipt["licenseCoverage"]), set(subject.ROLES))
             self.assertEqual(receipt["licenseCoveragePolicy"]["alpineBasePackages"],
                              subject.image_evidence.ALPINE_POLICY)
             self.assertFalse(receipt["images"]["slim"]["cpaBundled"])
             self.assertTrue(receipt["images"]["full"]["cpaBundled"])
             for role, record in receipt["images"].items():
-                base = record["licenseCoverage"]["base-image"]
-                self.assertEqual((base["metadataOnlyPackages"], base["packagedNoticePackages"]),
-                                 (1, 0), role)
-                glibc = record["licenseCoverage"]["glibc-runtime"]
-                self.assertEqual(glibc["policy"], "debian-copyright-files-fail-closed")
-                self.assertEqual(glibc["packages"], 1)
+                self.assertEqual(set(record["platforms"]), set(subject.PLATFORMS))
+                for plat, plat_rec in record["platforms"].items():
+                    base = plat_rec["licenseCoverage"]["base-image"]
+                    self.assertEqual((base["metadataOnlyPackages"], base["packagedNoticePackages"]),
+                                     (1, 0), (role, plat))
+                    glibc = plat_rec["licenseCoverage"]["glibc-runtime"]
+                    self.assertEqual(glibc["policy"], "debian-copyright-files-fail-closed")
+                    self.assertEqual(glibc["packages"], 1)
             make_oci(archives["slim"], "slim", self.license, event="wrong-event")
             with self.assertRaisesRegex(ValueError, "build event"):
                 subject.verify(archives, SHA, EVENT, self.root)
@@ -303,25 +380,37 @@ class EmbeddedCandidateContracts(unittest.TestCase):
 
     def test_slim_and_full_positive_manifest_and_binary_hashes(self):
         slim_ev = self.inspect("slim")
-        self.assertEqual(slim_ev["platform"], "linux/amd64")
-        self.assertEqual(len(slim_ev["platformManifestDigest"]), 71)
-        self.assertIn(subject.WEB_MANIFEST, slim_ev["packagedFiles"])
-        self.assertNotIn("/usr/local/bin/cli-proxy-api", slim_ev["packagedFiles"])
-        self.assertNotEqual(slim_ev["ociLayoutIndexDigest"],
-                            slim_ev["platformManifestDigest"])
+        self.assertEqual(set(slim_ev["platforms"]), set(subject.PLATFORMS))
+        self.assertEqual(len(slim_ev["manifestDigest"]), 71)
+        self.assertNotEqual(slim_ev["ociLayoutIndexDigest"], slim_ev["manifestDigest"])
+        for plat in subject.PLATFORMS:
+            plat_rec = slim_ev["platforms"][plat]
+            self.assertEqual(plat_rec["platform"], plat)
+            self.assertEqual(len(plat_rec["manifestDigest"]), 71)
+            self.assertIn(subject.WEB_MANIFEST, plat_rec["packagedFiles"])
+            self.assertNotIn("/usr/local/bin/cli-proxy-api", plat_rec["packagedFiles"])
         full_ev = self.inspect("full")
-        self.assertIn("/usr/local/bin/cli-proxy-api", full_ev["packagedFiles"])
-        self.assertIn("/usr/local/bin/cpamp-ingress", full_ev["packagedFiles"])
+        for plat in subject.PLATFORMS:
+            plat_rec = full_ev["platforms"][plat]
+            self.assertIn("/usr/local/bin/cli-proxy-api", plat_rec["packagedFiles"])
+            self.assertIn("/usr/local/bin/cpamp-ingress", plat_rec["packagedFiles"])
+        self.assertNotEqual(
+            full_ev["platforms"]["linux/amd64"]["packagedFiles"]["/usr/local/bin/cli-proxy-api"],
+            full_ev["platforms"]["linux/arm64"]["packagedFiles"]["/usr/local/bin/cli-proxy-api"],
+        )
 
     def test_receipt_records_explicit_alpine_metadata_coverage(self):
         receipt = self.inspect("slim")
-        base = receipt["licenseCoverage"]["base-image"]
-        self.assertEqual(base["policy"], subject.image_evidence.ALPINE_POLICY)
-        self.assertEqual(base["originalTexts"], "available-packaged-notices-only")
-        self.assertEqual(base["metadataOnlyPackages"], 1)
-        self.assertEqual(base["packagedNoticePackages"], 0)
-        self.assertEqual(receipt["licenseCoverage"]["ingress"]["policy"],
-                         subject.image_evidence.ORIGINAL_TEXT_POLICY)
+        for plat in subject.PLATFORMS:
+            cov = receipt["platforms"][plat]["licenseCoverage"]
+            base = cov["base-image"]
+            self.assertEqual(base["policy"], subject.image_evidence.ALPINE_POLICY)
+            self.assertEqual(base["originalTexts"], "available-packaged-notices-only")
+            self.assertEqual(base["metadataOnlyPackages"], 1)
+            self.assertEqual(base["packagedNoticePackages"], 0)
+            self.assertEqual(cov["ingress"]["policy"],
+                             subject.image_evidence.ORIGINAL_TEXT_POLICY)
+
     def test_receipt_rejects_false_alpine_packaged_notice_claim(self):
         def falsify(files):
             path = subject.image_evidence.notice_path("base-image", "inventory.json")
@@ -457,12 +546,11 @@ class EmbeddedCandidateContracts(unittest.TestCase):
 
     def test_reject_runtime_seed_config_mismatch(self):
         make_oci(self.file, "full", self.license)
-        fake_cpa = hashlib.sha256(ROLE_BINARIES["ingress"]).hexdigest()
-        fake_license = hashlib.sha256(b"official").hexdigest()
-        with patch.object(subject, "CPA_SHA", fake_cpa), patch.object(
-                subject, "CPA_LICENSE_SHA", fake_license):
+        p1, p2, p3 = self._patch_mock_cpa()
+        with p1, p2, p3:
             with self.assertRaisesRegex(ValueError, "official v8 default seed mismatch"):
                 subject.inspect(self.file, "full", SHA, EVENT, self.license, b"tampered-seed")
+
     def test_reject_manager_source_commit_with_correct_prefix(self):
         with self.assertRaisesRegex(ValueError, "Manager compiled source/version stamp mismatch"):
             self.inspect(wrong_sha_suffix=True)
@@ -492,8 +580,53 @@ class EmbeddedCandidateContracts(unittest.TestCase):
             self.inspect(event="different-event")
 
     def test_reject_wrong_platform(self):
-        with self.assertRaisesRegex(ValueError, "linux/amd64"):
+        with self.assertRaisesRegex(ValueError, "image config architecture mismatch for linux/amd64"):
             self.inspect(arch="arm64")
+
+    def test_reject_missing_arm64_manifest(self):
+        with self.assertRaisesRegex(ValueError, "must contain exactly linux/amd64 and linux/arm64 manifests"):
+            self.inspect("full", platforms=("linux/amd64",))
+
+    def test_reject_swapped_amd64_arm64_cpa_sha(self):
+        amd64_cpa = ROLE_BINARIES_BY_ARCH["amd64"]["ingress"]
+        wrong_arm64_cpa = ROLE_BINARIES_BY_ARCH["arm64"]["launcher"]
+        # Swapped amd64 CPA binary + matching cpa-artifact.json in arm64 full image fails ELF arch check.
+        with self.assertRaisesRegex(ValueError, "binary is not linux/arm64 ELF"):
+            self.inspect(
+                "full",
+                cpa_binary_override={"linux/arm64": amd64_cpa},
+                cpa_artifact_override={"linux/arm64": blob(amd64_cpa)},
+            )
+        # Valid arm64 ELF binary with non-pinned SHA + matching cpa-artifact.json fails CPA SHA check.
+        with self.assertRaisesRegex(ValueError, "official CPA v8.0.55 executable hash mismatch for linux/arm64"):
+            self.inspect(
+                "full",
+                cpa_binary_override={"linux/arm64": wrong_arm64_cpa},
+                cpa_artifact_override={"linux/arm64": blob(wrong_arm64_cpa)},
+            )
+        # Swapped amd64 artifactId placed in arm64 slim cpa-artifact.json fails CPA artifact identity check.
+        with self.assertRaisesRegex(ValueError, "CPA artifact identity mismatch for linux/arm64"):
+            self.inspect(
+                "slim",
+                cpa_artifact_override={"linux/arm64": blob(amd64_cpa)},
+            )
+
+    def test_reject_wrong_arm64_binary_arch(self):
+        with self.assertRaisesRegex(ValueError, "binary is not linux/arm64 ELF"):
+            self.inspect(
+                "slim",
+                mutate_platform="linux/arm64",
+                wrong_binary_arch_for_platform=True,
+            )
+        with self.assertRaisesRegex(ValueError, "image config architecture mismatch for linux/arm64"):
+            self.inspect(
+                "slim",
+                config_arch_override={"linux/arm64": "amd64"},
+            )
+
+    def test_reject_wrong_arm64_compiled_go_module(self):
+        with self.assertRaisesRegex(ValueError, "Go compiled module/entrypoint mismatch: manager"):
+            self.inspect("slim", mutate_platform="linux/arm64", wrong_module=True)
 
     def test_reject_missing_web_evidence(self):
         with self.assertRaisesRegex(ValueError, "missing packaged files"):
@@ -513,7 +646,6 @@ class EmbeddedCandidateContracts(unittest.TestCase):
                 **files,
                 "/usr/local/bin/cli-proxy-api": ROLE_BINARIES["ingress"],
             })
-
     def test_verify_rendered_compose_and_pairing_against_oci_receipt(self):
         (self.root / "LICENSE").write_bytes(self.license)
         seed = self.root / "docker/runtime/config.v8.default.seed.yaml"
@@ -528,10 +660,12 @@ class EmbeddedCandidateContracts(unittest.TestCase):
         api = self.root / "tests/fixtures/r1-embedded-api-transport.json"
         api.parent.mkdir(parents=True)
         api.write_bytes(real_api_bytes)
-        fake_cpa = hashlib.sha256(ROLE_BINARIES["ingress"]).hexdigest()
+        fake_cpa = hashlib.sha256(ROLE_BINARIES_BY_ARCH["amd64"]["ingress"]).hexdigest()
+        fake_arm64_cpa = hashlib.sha256(ROLE_BINARIES_BY_ARCH["arm64"]["ingress"]).hexdigest()
         fake_license = hashlib.sha256(b"official").hexdigest()
         renderer = VERIFIER.parent / "render-embedded-compose.mjs"
         with patch.object(subject, "CPA_SHA", fake_cpa), patch.object(
+                subject, "CPA_ARM64_SHA", fake_arm64_cpa), patch.object(
                 subject, "CPA_LICENSE_SHA", fake_license):
             archives = {}
             for role in subject.ROLES:
@@ -539,8 +673,9 @@ class EmbeddedCandidateContracts(unittest.TestCase):
                 make_oci(archive, role, self.license, api_contract=real_api_bytes)
                 archives[role] = archive
             receipt = subject.verify(archives, SHA, EVENT, self.root)
-            real_cpa_sha = VERIFIER.read_text(encoding="utf-8").split(
-                'CPA_SHA = "', 1)[1].split('"', 1)[0]
+            verifier_text = VERIFIER.read_text(encoding="utf-8")
+            real_cpa_sha = verifier_text.split('CPA_SHA = "', 1)[1].split('"', 1)[0]
+            real_arm64_cpa_sha = verifier_text.split('CPA_ARM64_SHA = "', 1)[1].split('"', 1)[0]
             evidence_path = self.root / "candidate-evidence.json"
             compose_path = self.root / "docker-compose.v2-embedded.yml"
             pairing_path = self.root / "embedded-release-pairing.json"
@@ -566,11 +701,17 @@ class EmbeddedCandidateContracts(unittest.TestCase):
                 "EXPECTED_API_CONTRACT_QUALIFICATION",
                 "EXPECTED_API_PATH",
                 "EXPECTED_API_SUFFIX",
+                "EXPECTED_CPA_ARM64_ARTIFACT_ID",
+                "EXPECTED_CPA_ARM64_SHA256",
                 "EXPECTED_CPA_ARTIFACT_ID",
+                "EXPECTED_CPA_ARTIFACT_IDS",
                 "EXPECTED_CPA_SHA256",
+                "EXPECTED_CPA_SHA256S",
                 "EXPECTED_CPA_VERSION",
                 "PACKAGED_PATHS",
                 "PAIRING_FILENAME",
+                "PLATFORMS",
+                "PLATFORM_ARCH",
                 "ROLES",
                 "assertCanonicalCpaArtifact",
                 "composeYamlToRuntime12ConfigJson",
@@ -621,13 +762,21 @@ class EmbeddedCandidateContracts(unittest.TestCase):
                 real_cpa_sha,
                 "e48c85c75a19adae186cbee590f6e6143fd8085417d8066b545e8533877175f7",
             )
+            self.assertEqual(
+                real_arm64_cpa_sha,
+                "4a5b43cc3700d36c72b7c1953e9b11eca0888c13b789ea2f99471117504a7d5d",
+            )
 
             # Round-4 P1 regression: unpatched CLI renderer must reject full.oci.tar whose CPA executable
-            # bytes (fake_cpa) do not match the official v8.0.55 pin even if cpa-artifact.json is self-consistent
+            # bytes (fake_cpa/fake_arm64_cpa) do not match the official v8.0.55 pin
             mismatch_ev = json.loads(json.dumps(receipt))
-            mismatch_ev["officialCPA"]["verifiedFinalImageExecutableSHA256"] = real_cpa_sha
-            mismatch_ev["images"]["full"]["packagedFiles"]["/usr/local/bin/cli-proxy-api"] = (
+            mismatch_ev["officialCPA"]["platforms"]["linux/amd64"]["verifiedFinalImageExecutableSHA256"] = real_cpa_sha
+            mismatch_ev["officialCPA"]["platforms"]["linux/arm64"]["verifiedFinalImageExecutableSHA256"] = real_arm64_cpa_sha
+            mismatch_ev["images"]["full"]["platforms"]["linux/amd64"]["packagedFiles"]["/usr/local/bin/cli-proxy-api"] = (
                 "sha256:" + real_cpa_sha
+            )
+            mismatch_ev["images"]["full"]["platforms"]["linux/arm64"]["packagedFiles"]["/usr/local/bin/cli-proxy-api"] = (
+                "sha256:" + real_arm64_cpa_sha
             )
             evidence_path.write_text(json.dumps(mismatch_ev, indent=2) + "\n", encoding="utf-8")
             mismatch_render = subprocess.run(
@@ -636,14 +785,14 @@ class EmbeddedCandidateContracts(unittest.TestCase):
                 capture_output=True, text=True, timeout=20, check=False)
             self.assertNotEqual(mismatch_render.returncode, 0)
             self.assertIn(
-                "OCI archive official CPA v8.0.55 executable hash mismatch for full",
+                "OCI archive CPA artifact manifest mismatch",
                 mismatch_render.stderr,
             )
 
             # Positive synthetic render uses an isolated test module without public runCli.
             receipt_for_node = json.loads(json.dumps(receipt))
             evidence_path.write_text(json.dumps(receipt_for_node, indent=2) + "\n", encoding="utf-8")
-            _, render_runner = stage_renderer(self.root / "synthetic-fixture", fake_cpa)
+            _, render_runner = stage_renderer(self.root / "synthetic-fixture", fake_cpa, fake_arm64_cpa)
             rendered = subprocess.run(
                 ["node", str(render_runner), "--evidence", str(evidence_path),
                  "--compose-out", str(compose_path), "--pairing-out", str(pairing_path)],
@@ -653,7 +802,8 @@ class EmbeddedCandidateContracts(unittest.TestCase):
 
             # Round-4 P1 regression: unpatched CLI --verify and Python CLI must also reject the official-pin mismatch
             mismatch_pairing = json.loads(pairing_path.read_text(encoding="utf-8"))
-            mismatch_pairing["cpa"]["artifact_id"] = "sha256:" + real_cpa_sha
+            mismatch_pairing["cpa"]["artifacts"]["linux/amd64"]["artifact_id"] = "sha256:" + real_cpa_sha
+            mismatch_pairing["cpa"]["artifacts"]["linux/arm64"]["artifact_id"] = "sha256:" + real_arm64_cpa_sha
             mismatch_ev_path = self.root / "mismatch-evidence.json"
             mismatch_pairing_path = self.root / "mismatch-pairing.json"
             mismatch_ev_path.write_text(json.dumps(mismatch_ev, indent=2) + "\n", encoding="utf-8")
@@ -668,7 +818,7 @@ class EmbeddedCandidateContracts(unittest.TestCase):
                 capture_output=True, text=True, timeout=20, check=False)
             self.assertNotEqual(mismatch_verify_node.returncode, 0)
             self.assertIn(
-                "OCI archive official CPA v8.0.55 executable hash mismatch for full",
+                "OCI archive CPA artifact manifest mismatch",
                 mismatch_verify_node.stderr,
             )
             mismatch_verify_py = subprocess.run(
@@ -681,13 +831,16 @@ class EmbeddedCandidateContracts(unittest.TestCase):
                 capture_output=True, text=True, timeout=20, check=False)
             self.assertNotEqual(mismatch_verify_py.returncode, 0)
             self.assertIn(
-                "OCI archive official CPA v8.0.55 executable hash mismatch",
+                "OCI archive CPA artifact manifest mismatch",
                 mismatch_verify_py.stderr,
             )
             test_archives = dict(archives)
             with redirect_fixture_node(subject, render_runner):
                 verified = subject.verify_rendered_pairing(
                     receipt_for_node, compose_path, pairing_path, test_archives)
+            self.assertEqual(verified["schema_version"], 2)
+            self.assertEqual(verified["platforms"], ["linux/amd64", "linux/arm64"])
+            self.assertNotIn("platform", verified)
             self.assertEqual(verified["compose"]["filename"], "docker-compose.v2-embedded.yml")
             version = receipt_for_node["candidateVersionClaim"]
             self.assertEqual(verified["version"], version)
@@ -695,55 +848,68 @@ class EmbeddedCandidateContracts(unittest.TestCase):
             for role, tag in (("slim", base_tag), ("full", f"{base_tag}-full")):
                 image = verified["images"][role]
                 self.assertEqual(image["tag"], tag)
-                digest = receipt_for_node["images"][role]["platformManifestDigest"]
+                digest = receipt_for_node["images"][role]["manifestDigest"]
                 self.assertEqual(image["image_ref"], f"seakee/cpamp:{tag}@{digest}")
+                self.assertEqual(set(image["platforms"]), set(subject.PLATFORMS))
+                for forbidden_top in ("image_config_digest", "binary_sha256", "release_provenance_sha256"):
+                    self.assertNotIn(forbidden_top, image)
             self.assertIn(verified["images"]["full"]["image_ref"], compose_path.read_text(encoding="utf-8"))
 
             # Node's documented archive/topology checks do not certify Go metadata.
-            # Python certification must reject a role binary from a different Go module,
-            # even when its archive hashes, receipt, compose and pairing all agree.
+            # Python certification must reject a role binary from a different Go module
+            # on BOTH linux/amd64 and linux/arm64, even when archive hashes, receipt,
+            # compose and pairing all agree.
             valid_compose = compose_path.read_bytes()
             valid_pairing = pairing_path.read_bytes()
             for role in subject.ROLES:
-                archive = archives[role]
-                original_archive = archive.read_bytes()
-                try:
-                    wrong_binary = ROLE_BINARIES["runtime-supervisor"]
-                    binary_path = subject.GO_BINARIES["ingress"]
-                    make_oci(
-                        archive, role, self.license, api_contract=real_api_bytes,
-                        mutate_evidence=lambda files: {**files, binary_path: wrong_binary},
-                    )
-                    wrong_identity = json.loads(json.dumps(receipt_for_node))
-                    image = wrong_identity["images"][role]
-                    with tarfile.open(archive) as tf:
-                        index = json.load(tf.extractfile("index.json"))
-                        image["ociLayoutIndexDigest"] = blob(tf.extractfile("index.json").read())
-                        manifest_digest = index["manifests"][0]["digest"]
-                        manifest = json.load(tf.extractfile("blobs/" + manifest_digest.replace(":", "/")))
-                    image["archiveSHA256"] = blob(archive.read_bytes())
-                    image["platformManifestDigest"] = manifest_digest
-                    image["imageConfigDigest"] = manifest["config"]["digest"]
-                    image["packagedFiles"][binary_path] = blob(wrong_binary)
-                    evidence_path.write_text(json.dumps(wrong_identity))
-                    rendered_wrong = subprocess.run(
-                        ["node", str(render_runner), "--evidence", str(evidence_path),
-                         "--compose-out", str(compose_path), "--pairing-out", str(pairing_path)],
-                        cwd=str(VERIFIER.parents[2]),
-                        capture_output=True, text=True, timeout=20, check=False)
-                    self.assertEqual(rendered_wrong.returncode, 0, rendered_wrong.stderr)
-                    with self.assertRaisesRegex(ValueError, "Go compiled module/entrypoint mismatch: ingress"):
-                        subject.verify_rendered_pairing(
-                            wrong_identity, compose_path, pairing_path, test_archives)
-                finally:
-                    archive.write_bytes(original_archive)
-                    compose_path.write_bytes(valid_compose)
-                    pairing_path.write_bytes(valid_pairing)
-                    evidence_path.write_text(json.dumps(receipt_for_node))
+                for target_plat in subject.PLATFORMS:
+                    target_arch = subject.PLATFORM_ARCH[target_plat]
+                    archive = archives[role]
+                    original_archive = archive.read_bytes()
+                    try:
+                        wrong_binary = ROLE_BINARIES_BY_ARCH[target_arch]["runtime-supervisor"]
+                        binary_path = subject.GO_BINARIES["ingress"]
+                        make_oci(
+                            archive, role, self.license, api_contract=real_api_bytes,
+                            mutate_platform=target_plat,
+                            mutate_evidence=lambda files, wb=wrong_binary: {**files, binary_path: wb},
+                        )
+                        wrong_identity = json.loads(json.dumps(receipt_for_node))
+                        image = wrong_identity["images"][role]
+                        with tarfile.open(archive) as tf:
+                            raw_top = tf.extractfile("index.json").read()
+                            top_index = json.loads(raw_top)
+                            image["ociLayoutIndexDigest"] = blob(raw_top)
+                            img_idx_digest = top_index["manifests"][0]["digest"]
+                            img_idx = json.load(tf.extractfile("blobs/" + img_idx_digest.replace(":", "/")))
+                            image["manifestDigest"] = img_idx_digest
+                            for desc in img_idx["manifests"]:
+                                p_key = f"{desc['platform']['os']}/{desc['platform']['architecture']}"
+                                m_digest = desc["digest"]
+                                m_obj = json.load(tf.extractfile("blobs/" + m_digest.replace(":", "/")))
+                                image["platforms"][p_key]["manifestDigest"] = m_digest
+                                image["platforms"][p_key]["imageConfigDigest"] = m_obj["config"]["digest"]
+                        image["archiveSHA256"] = blob(archive.read_bytes())
+                        image["platforms"][target_plat]["packagedFiles"][binary_path] = blob(wrong_binary)
+                        evidence_path.write_text(json.dumps(wrong_identity))
+                        rendered_wrong = subprocess.run(
+                            ["node", str(render_runner), "--evidence", str(evidence_path),
+                             "--compose-out", str(compose_path), "--pairing-out", str(pairing_path)],
+                            cwd=str(VERIFIER.parents[2]),
+                            capture_output=True, text=True, timeout=20, check=False)
+                        self.assertEqual(rendered_wrong.returncode, 0, rendered_wrong.stderr)
+                        with self.assertRaisesRegex(ValueError, "Go compiled module/entrypoint mismatch: ingress"):
+                            subject.verify_rendered_pairing(
+                                wrong_identity, compose_path, pairing_path, test_archives)
+                    finally:
+                        archive.write_bytes(original_archive)
+                        compose_path.write_bytes(valid_compose)
+                        pairing_path.write_bytes(valid_pairing)
+                        evidence_path.write_text(json.dumps(receipt_for_node))
 
             # Round-4 P1 regression: tampered cpa-artifact.json digest in evidence fails closed
             bad_cpa_art_ev = json.loads(json.dumps(receipt_for_node))
-            bad_cpa_art_ev["images"]["full"]["packagedFiles"][
+            bad_cpa_art_ev["images"]["full"]["platforms"]["linux/arm64"]["packagedFiles"][
                 "/usr/local/share/cpamp/runtime/cpa-artifact.json"
             ] = "sha256:" + "7" * 64
             with self.assertRaisesRegex(
@@ -768,7 +934,7 @@ class EmbeddedCandidateContracts(unittest.TestCase):
                 original_compose = compose_path.read_text(encoding="utf-8")
                 compose_path.write_text(
                     original_compose.replace(
-                        "@" + receipt_for_node["images"]["full"]["platformManifestDigest"],
+                        "@" + receipt_for_node["images"]["full"]["manifestDigest"],
                         ":latest"),
                     encoding="utf-8")
                 with self.assertRaisesRegex(ValueError, "must not reference :latest"):
@@ -914,11 +1080,11 @@ class EmbeddedCandidateContracts(unittest.TestCase):
                             drifted, compose_path, pairing_path, test_archives)
 
                 # Negative 7 (P1-1): Archives unchanged, evidence+pairing+compose consistently forged
-                # Case A: consistently forged manager platformManifestDigest
-                real_full_manifest = receipt_for_node["images"]["full"]["platformManifestDigest"]
+                # Case A: consistently forged full manifestDigest (multi-arch OCI index digest)
+                real_full_manifest = receipt_for_node["images"]["full"]["manifestDigest"]
                 forged_full_manifest = "sha256:" + "9" * 64
                 forged_ev_a = json.loads(json.dumps(receipt_for_node))
-                forged_ev_a["images"]["full"]["platformManifestDigest"] = forged_full_manifest
+                forged_ev_a["images"]["full"]["manifestDigest"] = forged_full_manifest
                 forged_compose_a = original_compose.replace(real_full_manifest, forged_full_manifest)
                 forged_compose_a_bytes = forged_compose_a.encode("utf-8")
                 compose_path.write_bytes(forged_compose_a_bytes)
@@ -933,7 +1099,7 @@ class EmbeddedCandidateContracts(unittest.TestCase):
                 forged_pairing_a["compose"]["size"] = len(forged_compose_a_bytes)
                 pairing_path.write_text(json.dumps(forged_pairing_a), encoding="utf-8")
                 with self.assertRaisesRegex(
-                    ValueError, "OCI archive platformManifestDigest mismatch"
+                    ValueError, "OCI archive manifestDigest mismatch"
                 ):
                     subject.verify_rendered_pairing(
                         forged_ev_a, compose_path, pairing_path, test_archives)
@@ -944,9 +1110,10 @@ class EmbeddedCandidateContracts(unittest.TestCase):
                 forged_ev_b = json.loads(json.dumps(receipt_for_node))
                 forged_ev_b["sourceCommitClaim"] = forged_commit
                 for role in subject.ROLES:
-                    forged_ev_b["images"][role]["goBinaryIdentity"]["managerCompiledSourceClaim"] = (
-                        forged_commit
-                    )
+                    for plat in subject.PLATFORMS:
+                        forged_ev_b["images"][role]["platforms"][plat]["goBinaryIdentity"]["managerCompiledSourceClaim"] = (
+                            forged_commit
+                        )
                 forged_pairing_b = json.loads(json.dumps(original_pairing))
                 forged_pairing_b["source_commit"] = forged_commit
                 pairing_path.write_text(json.dumps(forged_pairing_b), encoding="utf-8")
@@ -982,7 +1149,8 @@ class EmbeddedCandidateContracts(unittest.TestCase):
         api = self.root / "tests/fixtures/r1-embedded-api-transport.json"
         api.parent.mkdir(parents=True)
         api.write_bytes(real_api_bytes)
-        fake_cpa = hashlib.sha256(ROLE_BINARIES["ingress"]).hexdigest()
+        fake_cpa = hashlib.sha256(ROLE_BINARIES_BY_ARCH["amd64"]["ingress"]).hexdigest()
+        fake_arm64_cpa = hashlib.sha256(ROLE_BINARIES_BY_ARCH["arm64"]["ingress"]).hexdigest()
         fake_license = hashlib.sha256(b"official").hexdigest()
         beta_version = "2.0.0-beta.1"
 
@@ -991,6 +1159,7 @@ class EmbeddedCandidateContracts(unittest.TestCase):
                 subject.validate_expected_version(bad_version)
 
         with patch.object(subject, "CPA_SHA", fake_cpa), patch.object(
+                subject, "CPA_ARM64_SHA", fake_arm64_cpa), patch.object(
                 subject, "CPA_LICENSE_SHA", fake_license):
             archives = {}
             for role in subject.ROLES:
@@ -1005,13 +1174,16 @@ class EmbeddedCandidateContracts(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "candidate version identity mismatch"):
                 subject.verify(archives, SHA, EVENT, self.root)
 
-            # CLI --version 2.0.0-beta.1 end-to-end check on a patched verifier copy for fixture CPA SHA.
+            # CLI --version 2.0.0-beta.1 end-to-end check on a patched verifier copy for fixture CPA SHAs.
             patched_verifier = self.root / "verify_beta1_cli.py"
-            real_cpa_sha = VERIFIER.read_text(encoding="utf-8").split('CPA_SHA = "', 1)[1].split('"', 1)[0]
-            real_lic_sha = VERIFIER.read_text(encoding="utf-8").split('CPA_LICENSE_SHA = "', 1)[1].split('"', 1)[0]
+            verifier_text = VERIFIER.read_text(encoding="utf-8")
+            real_cpa_sha = verifier_text.split('CPA_SHA = "', 1)[1].split('"', 1)[0]
+            real_arm64_sha = verifier_text.split('CPA_ARM64_SHA = "', 1)[1].split('"', 1)[0]
+            real_lic_sha = verifier_text.split('CPA_LICENSE_SHA = "', 1)[1].split('"', 1)[0]
             patched_source = (
-                VERIFIER.read_text(encoding="utf-8")
+                verifier_text
                 .replace(f'CPA_SHA = "{real_cpa_sha}"', f'CPA_SHA = "{fake_cpa}"')
+                .replace(f'CPA_ARM64_SHA = "{real_arm64_sha}"', f'CPA_ARM64_SHA = "{fake_arm64_cpa}"')
                 .replace(f'CPA_LICENSE_SHA = "{real_lic_sha}"', f'CPA_LICENSE_SHA = "{fake_license}"')
             )
             patched_verifier.write_text(patched_source, encoding="utf-8")
@@ -1046,7 +1218,8 @@ class EmbeddedCandidateContracts(unittest.TestCase):
 
 def stage_mock_candidate_repo(source):
     repo_root = VERIFIER.parents[2]
-    mock_cpa_sha = hashlib.sha256(b"mock-cpa-binary").hexdigest()
+    mock_cpa_sha = hashlib.sha256(b"mock-cpa-binary-amd64").hexdigest()
+    mock_arm64_cpa_sha = hashlib.sha256(b"mock-cpa-binary-arm64").hexdigest()
     for rel in (
         "bin/release/build-embedded-candidate.sh",
         "bin/ci/validate-runtime12-compose.mjs",
@@ -1055,12 +1228,11 @@ def stage_mock_candidate_repo(source):
         dst = source / rel
         dst.parent.mkdir(parents=True, exist_ok=True)
         dst.write_bytes((repo_root / rel).read_bytes())
-    _, runner = stage_renderer(source / "bin/release", mock_cpa_sha)
+    _, runner = stage_renderer(source / "bin/release", mock_cpa_sha, mock_arm64_cpa_sha)
     (source / "bin/release/render-embedded-compose.mjs").write_bytes(runner.read_bytes())
     qual = source / "tests/fixtures/cpa-v8-qualification/.keep"
     qual.parent.mkdir(parents=True, exist_ok=True)
     qual.write_bytes(b"")
-
 MOCK_VERIFIER_SCRIPT = """\
 import gzip
 import hashlib
@@ -1089,7 +1261,14 @@ root = pathlib.Path(a[a.index("--source-root") + 1]) if "--source-root" in a els
 {extra_checks}
 api_bytes = (root / "tests/fixtures/r1-embedded-api-transport.json").read_bytes()
 api_sha = "sha256:" + hashlib.sha256(api_bytes).hexdigest()
-cpa_sha = hashlib.sha256(b"mock-cpa-binary").hexdigest()
+cpa_bytes_by_plat = {{
+    "linux/amd64": b"mock-cpa-binary-amd64",
+    "linux/arm64": b"mock-cpa-binary-arm64",
+}}
+cpa_sha_by_plat = {{
+    plat: hashlib.sha256(data).hexdigest()
+    for plat, data in cpa_bytes_by_plat.items()
+}}
 
 def s256(data):
     return "sha256:" + hashlib.sha256(data).hexdigest()
@@ -1104,10 +1283,9 @@ def build_tar_bytes(entries):
     return buf.getvalue()
 
 images = {{}}
-for idx, role in enumerate(("slim", "full"), start=1):
+for role in ("slim", "full"):
     archive = pathlib.Path(a[a.index("--" + role) + 1])
     cpa_bundled = role == "full"
-    prov_bytes = json.dumps({{"version": expected_ver, "sourceCommit": commit, "role": "cpamp", "cpaBundled": cpa_bundled}}).encode("utf-8")
     idx_sha = "sha256:" + "c" * 64
     web_bytes = json.dumps({{
         "schemaVersion": 1,
@@ -1119,43 +1297,129 @@ for idx, role in enumerate(("slim", "full"), start=1):
         ],
     }}).encode("utf-8")
     web_sha = s256(web_bytes)
-    cpa_bytes = b"mock-cpa-binary"
-    cpa_art_bytes = json.dumps({{
-        "schemaVersion": 1,
-        "engine": "cpa",
-        "version": "8.0.55",
-        "artifactId": s256(cpa_bytes),
-    }}).encode("utf-8")
     seed_bytes = b"seed"
-    layer_entries = {{
-        "usr/local/bin/cpamp-launcher": b"mock-bin-launcher",
-        "usr/local/bin/cpamp": b"mock-bin-manager",
-        "usr/local/bin/cpamp-ingress": b"mock-bin-ingress",
-        "usr/local/bin/cpamp-runtime-supervisor": b"mock-bin-runtime-supervisor",
-        "usr/local/share/cpamp/provenance.json": prov_bytes,
-        "usr/local/share/cpamp/release/fullweb-manifest.json": web_bytes,
-        "usr/local/share/cpamp/release/public-api-transport-contract.json": api_bytes,
-        "usr/local/share/cpamp/runtime/cpa-artifact.json": cpa_art_bytes,
-        "usr/local/share/cpamp/runtime/config.seed.yaml": seed_bytes,
-    }}
-    packaged = {{
-        "/usr/local/bin/cpamp-launcher": s256(b"mock-bin-launcher"),
-        "/usr/local/bin/cpamp": s256(b"mock-bin-manager"),
-        "/usr/local/bin/cpamp-ingress": s256(b"mock-bin-ingress"),
-        "/usr/local/bin/cpamp-runtime-supervisor": s256(b"mock-bin-runtime-supervisor"),
-        "/usr/local/share/cpamp/provenance.json": s256(prov_bytes),
-        "/usr/local/share/cpamp/release/fullweb-manifest.json": web_sha,
-        "/usr/local/share/cpamp/release/public-api-transport-contract.json": api_sha,
-        "/usr/local/share/cpamp/runtime/cpa-artifact.json": s256(cpa_art_bytes),
-        "/usr/local/share/cpamp/runtime/config.seed.yaml": s256(seed_bytes),
-    }}
-    if cpa_bundled:
-        lic_bytes = b"official"
-        layer_entries["usr/local/bin/cli-proxy-api"] = cpa_bytes
-        layer_entries["usr/local/share/licenses/cli-proxy-api/LICENSE"] = lic_bytes
-        packaged["/usr/local/bin/cli-proxy-api"] = "sha256:" + cpa_sha
-        packaged["/usr/local/share/licenses/cli-proxy-api/LICENSE"] = s256(lic_bytes)
-    extra = {{
+    oci_entries = {{"oci-layout": b'{{"imageLayoutVersion":"1.0.0"}}'}}
+    index_manifests = []
+    plat_records = {{}}
+    for plat in ("linux/amd64", "linux/arm64"):
+        os_name, arch_name = plat.split("/", 1)
+        prov_bytes = json.dumps({{
+            "version": expected_ver,
+            "sourceCommit": commit,
+            "role": "cpamp",
+            "platform": plat,
+            "cpaBundled": cpa_bundled,
+        }}).encode("utf-8")
+        cpa_bytes = cpa_bytes_by_plat[plat]
+        cpa_art_bytes = json.dumps({{
+            "schemaVersion": 1,
+            "engine": "cpa",
+            "version": "8.0.55",
+            "artifactId": s256(cpa_bytes),
+        }}).encode("utf-8")
+        suffix = arch_name.encode("utf-8")
+        layer_entries = {{
+            "usr/local/bin/cpamp-launcher": b"mock-bin-launcher-" + suffix,
+            "usr/local/bin/cpamp": b"mock-bin-manager-" + suffix,
+            "usr/local/bin/cpamp-ingress": b"mock-bin-ingress-" + suffix,
+            "usr/local/bin/cpamp-runtime-supervisor": b"mock-bin-runtime-supervisor-" + suffix,
+            "usr/local/share/cpamp/provenance.json": prov_bytes,
+            "usr/local/share/cpamp/release/fullweb-manifest.json": web_bytes,
+            "usr/local/share/cpamp/release/public-api-transport-contract.json": api_bytes,
+            "usr/local/share/cpamp/runtime/cpa-artifact.json": cpa_art_bytes,
+            "usr/local/share/cpamp/runtime/config.seed.yaml": seed_bytes,
+        }}
+        packaged = {{
+            "/usr/local/bin/cpamp-launcher": s256(b"mock-bin-launcher-" + suffix),
+            "/usr/local/bin/cpamp": s256(b"mock-bin-manager-" + suffix),
+            "/usr/local/bin/cpamp-ingress": s256(b"mock-bin-ingress-" + suffix),
+            "/usr/local/bin/cpamp-runtime-supervisor": s256(b"mock-bin-runtime-supervisor-" + suffix),
+            "/usr/local/share/cpamp/provenance.json": s256(prov_bytes),
+            "/usr/local/share/cpamp/release/fullweb-manifest.json": web_sha,
+            "/usr/local/share/cpamp/release/public-api-transport-contract.json": api_sha,
+            "/usr/local/share/cpamp/runtime/cpa-artifact.json": s256(cpa_art_bytes),
+            "/usr/local/share/cpamp/runtime/config.seed.yaml": s256(seed_bytes),
+        }}
+        if cpa_bundled:
+            lic_bytes = b"official"
+            layer_entries["usr/local/bin/cli-proxy-api"] = cpa_bytes
+            layer_entries["usr/local/share/licenses/cli-proxy-api/LICENSE"] = lic_bytes
+            packaged["/usr/local/bin/cli-proxy-api"] = "sha256:" + cpa_sha_by_plat[plat]
+            packaged["/usr/local/share/licenses/cli-proxy-api/LICENSE"] = s256(lic_bytes)
+        layer_tar = build_tar_bytes(layer_entries)
+        diff_id = s256(layer_tar)
+        layer_gz = gzip.compress(layer_tar)
+        layer_digest = s256(layer_gz)
+        config_bytes = json.dumps({{
+            "architecture": arch_name,
+            "os": os_name,
+            "config": {{
+                "Labels": {{
+                    "org.opencontainers.image.revision": commit,
+                    "org.opencontainers.image.version": expected_ver,
+                    "io.cpamp.candidate.role": role,
+                    "io.cpamp.candidate.event": event,
+                }},
+            }},
+            "rootfs": {{"type": "layers", "diff_ids": [diff_id]}},
+        }}).encode("utf-8")
+        cfg = s256(config_bytes)
+        manifest_bytes = json.dumps({{
+            "schemaVersion": 2,
+            "mediaType": "application/vnd.oci.image.manifest.v1+json",
+            "config": {{
+                "mediaType": "application/vnd.oci.image.config.v1+json",
+                "digest": cfg,
+                "size": len(config_bytes),
+            }},
+            "layers": [{{
+                "mediaType": "application/vnd.oci.image.layer.v1.tar+gzip",
+                "digest": layer_digest,
+                "size": len(layer_gz),
+            }}],
+        }}).encode("utf-8")
+        manifest_digest = s256(manifest_bytes)
+        oci_entries["blobs/sha256/" + manifest_digest.split(":", 1)[1]] = manifest_bytes
+        oci_entries["blobs/sha256/" + cfg.split(":", 1)[1]] = config_bytes
+        oci_entries["blobs/sha256/" + layer_digest.split(":", 1)[1]] = layer_gz
+        index_manifests.append({{
+            "mediaType": "application/vnd.oci.image.manifest.v1+json",
+            "digest": manifest_digest,
+            "size": len(manifest_bytes),
+            "platform": {{"os": os_name, "architecture": arch_name}},
+        }})
+        plat_records[plat] = {{
+            "platform": plat,
+            "manifestDigest": manifest_digest,
+            "imageConfigDigest": cfg,
+            "goBinaryIdentity": {{"managerCompiledSourceClaim": commit, "goTarget": plat}},
+            "packagedFiles": packaged,
+        }}
+    image_index_bytes = json.dumps({{
+        "schemaVersion": 2,
+        "mediaType": "application/vnd.oci.image.index.v1+json",
+        "manifests": index_manifests,
+    }}).encode("utf-8")
+    image_index_digest = s256(image_index_bytes)
+    oci_entries["blobs/sha256/" + image_index_digest.split(":", 1)[1]] = image_index_bytes
+    top_index_bytes = json.dumps({{
+        "schemaVersion": 2,
+        "mediaType": "application/vnd.oci.image.index.v1+json",
+        "manifests": [{{
+            "mediaType": "application/vnd.oci.image.index.v1+json",
+            "digest": image_index_digest,
+            "size": len(image_index_bytes),
+        }}],
+    }}).encode("utf-8")
+    oci_entries["index.json"] = top_index_bytes
+    oci_bytes = build_tar_bytes(oci_entries)
+    archive.write_bytes(oci_bytes)
+    images[role] = {{
+        "archive": role + ".oci.tar",
+        "archiveSHA256": s256(oci_bytes),
+        "ociLayoutIndexDigest": s256(top_index_bytes),
+        "manifestDigest": image_index_digest,
+        "platforms": plat_records,
         "cpaBundled": cpa_bundled,
         "fullWebSummary": {{
             "manifestSHA256": web_sha,
@@ -1170,87 +1434,19 @@ for idx, role in enumerate(("slim", "full"), start=1):
             "expectedPath": "/phase4-test/api/v2/technical",
         }},
     }}
-    layer_tar = build_tar_bytes(layer_entries)
-    diff_id = s256(layer_tar)
-    layer_gz = gzip.compress(layer_tar)
-    layer_digest = s256(layer_gz)
-    config_bytes = json.dumps({{
-        "architecture": "amd64",
-        "os": "linux",
-        "config": {{
-            "Labels": {{
-                "org.opencontainers.image.revision": commit,
-                "org.opencontainers.image.version": expected_ver,
-                "io.cpamp.candidate.role": role,
-                "io.cpamp.candidate.event": event,
-            }},
-        }},
-        "rootfs": {{"type": "layers", "diff_ids": [diff_id]}},
-    }}).encode("utf-8")
-    cfg = s256(config_bytes)
-    manifest_bytes = json.dumps({{
-        "schemaVersion": 2,
-        "mediaType": "application/vnd.oci.image.manifest.v1+json",
-        "config": {{
-            "mediaType": "application/vnd.oci.image.config.v1+json",
-            "digest": cfg,
-            "size": len(config_bytes),
-        }},
-        "layers": [{{
-            "mediaType": "application/vnd.oci.image.layer.v1.tar+gzip",
-            "digest": layer_digest,
-            "size": len(layer_gz),
-        }}],
-    }}).encode("utf-8")
-    manifest_digest = s256(manifest_bytes)
-    index_bytes = json.dumps({{
-        "schemaVersion": 2,
-        "manifests": [{{
-            "mediaType": "application/vnd.oci.image.manifest.v1+json",
-            "digest": manifest_digest,
-            "size": len(manifest_bytes),
-            "platform": {{"os": "linux", "architecture": "amd64"}},
-        }}],
-    }}).encode("utf-8")
-    oci_bytes = build_tar_bytes({{
-        "oci-layout": b'{{"imageLayoutVersion":"1.0.0"}}',
-        "index.json": index_bytes,
-        "blobs/sha256/" + manifest_digest.split(":", 1)[1]: manifest_bytes,
-        "blobs/sha256/" + cfg.split(":", 1)[1]: config_bytes,
-        "blobs/sha256/" + layer_digest.split(":", 1)[1]: layer_gz,
-    }})
-    archive.write_bytes(oci_bytes)
-    docker_tar = archive.parent / (role + ".docker.tar")
-    if docker_tar.exists():
-        transport = json.dumps([{{
-            "Config": "blobs/" + cfg.replace(":", "/", 1),
-            "RepoTags": ["cpamp-r1-" + role + ":candidate"],
-            "Layers": ["blobs/" + layer_digest.replace(":", "/", 1)],
-        }}]).encode("utf-8")
-        docker_tar.write_bytes(build_tar_bytes({{"manifest.json": transport}}))
-    images[role] = {{
-        "archive": role + ".oci.tar",
-        "archiveSHA256": s256(oci_bytes),
-        "ociLayoutIndexDigest": s256(index_bytes),
-        "platform": "linux/amd64",
-        "platformManifestDigest": manifest_digest,
-        "imageConfigDigest": cfg,
-        "goBinaryIdentity": {{
-            "managerCompiledSourceClaim": commit,
-        }},
-        "packagedFiles": packaged,
-        **extra,
-    }}
 out = pathlib.Path(a[a.index("--out") + 1])
 out.write_text(json.dumps({{
-    "schemaVersion": 1,
-    "platform": "linux/amd64",
+    "schemaVersion": 2,
+    "platforms": ["linux/amd64", "linux/arm64"],
     "sourceCommitClaim": commit,
     "candidateBuildEventClaim": event,
     "candidateVersionClaim": expected_ver,
     "officialCPA": {{
         "version": "8.0.55",
-        "verifiedFinalImageExecutableSHA256": cpa_sha,
+        "platforms": {{
+            plat: {{"verifiedFinalImageExecutableSHA256": sha}}
+            for plat, sha in cpa_sha_by_plat.items()
+        }},
     }},
     "images": images,
     "sourceRoot": str(root),
@@ -1321,10 +1517,9 @@ target = [part.removeprefix("dest=") for item in args if item.startswith("type=o
 named = [item for item in args if item.startswith("type=oci,")][0]
 assert "name=cpamp-r1-" + role + ":candidate" in named, named
 assert "--tag" in args and "cpamp-r1-" + role + ":candidate" in args, args
-transport = [part.removeprefix("dest=") for item in args if item.startswith("type=docker,")
-             for part in item.split(",") if part.startswith("dest=")]
-assert len(transport) == 1, args
-assert pathlib.Path(transport[0]) == pathlib.Path(target).parent / (role + ".docker.tar")
+assert "--platform" in args and args[args.index("--platform") + 1] == "linux/amd64,linux/arm64", args
+transport = [item for item in args if item.startswith("type=docker,")]
+assert len(transport) == 0, args
 pathlib.Path(target).write_text("fake OCI " + role)
 with open(os.environ["FAKE_RECORD"], "a", encoding="utf-8") as log:
     log.write(json.dumps({"role": role, "context": str(context),
@@ -1363,14 +1558,14 @@ if role == "slim":
 class CandidateLoadContracts(unittest.TestCase):
     SCRIPT = VERIFIER.parent / "build-embedded-candidate.sh"
 
-    def test_exporter_names_each_role_and_exports_one_load_transport(self):
+    def test_exporter_names_each_role_and_builds_multiarch_oci_without_docker_exporter(self):
         script = self.SCRIPT.read_text(encoding="utf-8")
+        self.assertIn('--platform linux/amd64,linux/arm64', script)
         self.assertIn('type=oci,name=cpamp-r1-$role:candidate,dest=$output/$role.oci.tar', script)
-        self.assertIn('type=docker,dest=$output/$role.docker.tar', script)
         self.assertIn('--tag "cpamp-r1-$role:candidate"', script)
         args_block = script[script.index("  args=("):script.index('  if [[ -n "$target" ]]')]
         self.assertIn("type=oci,name=", args_block)
-        self.assertIn("type=docker,dest=", args_block)
+        self.assertNotIn("type=docker", args_block)
         self.assertNotIn("--load", script)
         self.assertNotIn("--push", script)
         self.assertNotIn("skopeo", script)
@@ -1385,11 +1580,10 @@ class CandidateLoadContracts(unittest.TestCase):
             script)
         self.assertIn("the build transport did not carry the reference", script)
         self.assertIn('"$actual_id" != "$expected_id"', script)
-        self.assertIn('"images"][sys.argv[2]]["imageConfigDigest"]', script)
+        self.assertIn('"images"][sys.argv[2]]["platforms"][sys.argv[3]]["imageConfigDigest"]', script)
         self.assertIn("load-evidence.json", script)
         self.assertIn("configBlobMatchesOCI", script)
         self.assertIn("layerDigestsMatchOCI", script)
-
     def test_opt_in_load_reports_identity_evidence_and_rejects_drift(self):
         with tempfile.TemporaryDirectory(prefix="cpamp-r1-load-test-") as temp:
             base = Path(temp)
@@ -1433,34 +1627,14 @@ if args[:4] == ["image", "inspect", "--format", "{{.Id}}"]:
     print(path.read_text())
     sys.exit(0)
 assert args[:2] == ["buildx", "build"], args
+assert "--platform" in args and args[args.index("--platform") + 1] == "linux/amd64,linux/arm64", args
+assert not any(item.startswith("type=docker") for item in args), args
 role = [item.split("=", 1)[1] for item in args
         if item.startswith("io.cpamp.candidate.role=")][0]
 output = pathlib.Path([part.removeprefix("dest=") for item in args
                        if item.startswith("type=oci,")
                        for part in item.split(",") if part.startswith("dest=")][0]).parent
-config = "sha256:" + hashlib.sha256(("config-" + role).encode()).hexdigest()
-layer = "sha256:" + hashlib.sha256(("layer-" + role).encode()).hexdigest()
-manifest = json.dumps({"schemaVersion": 2, "config": {"digest": config},
-                       "layers": [{"digest": layer}]}).encode()
-index = json.dumps({"schemaVersion": 2, "manifests": [
-    {"digest": "sha256:" + hashlib.sha256(manifest).hexdigest()}]}).encode()
-
-def write(path, members):
-    with tarfile.open(path, "w") as archive:
-        for name, content in members.items():
-            info = tarfile.TarInfo(name)
-            info.size = len(content)
-            archive.addfile(info, __import__("io").BytesIO(content))
-
-write(output / (role + ".oci.tar"), {
-    "index.json": index,
-    "blobs/sha256/" + hashlib.sha256(manifest).hexdigest(): manifest,
-})
-transport = json.dumps([{"Config": "blobs/" + config.replace(":", "/", 1),
-                         "RepoTags": ["cpamp-r1-" + role + ":candidate"],
-                         "Layers": ["blobs/" + layer.replace(":", "/", 1)]}]).encode()
-write(output / (role + ".docker.tar"), {"manifest.json": transport})
-(output / (role + ".digest")).write_text(config)
+(output / (role + ".oci.tar")).write_text("placeholder")
 with open(os.environ["FAKE_LOAD_RECORD"], "a", encoding="utf-8") as log:
     log.write(role + "\\n")
 """, encoding="utf-8")
@@ -1479,14 +1653,17 @@ with open(os.environ["FAKE_LOAD_RECORD"], "a", encoding="utf-8") as log:
             for role in ("slim", "full"):
                 self.assertIn("LOAD PASS cpamp-r1-" + role + ":candidate", accepted.stdout)
             evidence = json.loads((output / "load-evidence.json").read_text())
+            self.assertEqual(evidence["schemaVersion"], 2)
+            self.assertIn(evidence["hostPlatform"], ("linux/amd64", "linux/arm64"))
             self.assertEqual(set(evidence["images"]), {"slim", "full"})
             for role, record in evidence["images"].items():
+                self.assertEqual(record["platform"], evidence["hostPlatform"])
                 self.assertTrue(record["configBlobMatchesOCI"], record)
                 self.assertTrue(record["layerDigestsMatchOCI"], record)
                 self.assertEqual(record["imageConfigDigest"], record["imageId"])
                 self.assertEqual(record["layers"], 1)
                 self.assertEqual(record["transport"],
-                                 "docker-format export of the same buildx invocation")
+                                 "single-arch docker tar synthesized from verified multi-arch OCI archive")
             self.assertEqual((base / "loaded.txt").read_text().split(),
                              ["slim", "full"])
             env["FAKE_LOAD_DRIFT"] = "1"
