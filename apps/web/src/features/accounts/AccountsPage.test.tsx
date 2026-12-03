@@ -391,6 +391,17 @@ const { mocks } = vi.hoisted(() => {
   return {
     mocks: {
       files: [codexFile] as AuthFileItem[],
+      useRealAuthFilesData: false,
+      authFilesList: vi.fn<() => Promise<{ files: AuthFileItem[] }>>(),
+      authFilesLookup: vi.fn<() => Promise<AuthFileItem[]>>(async () => []),
+      authFilesSetStatus: vi.fn<
+        (...args: unknown[]) => Promise<{ status: string; disabled: boolean; mutationScope?: 'credential' | 'source-file' }>
+      >(async () => {
+        throw new Error('Unexpected status mutation in read-only test');
+      }),
+      authFilesPatchFields: vi.fn(async () => {
+        throw new Error('Unexpected field patch in read-only test');
+      }),
       authFilesLoading: false,
       selectedFiles: new Set<string>(),
       selectionCount: 0,
@@ -411,12 +422,16 @@ const { mocks } = vi.hoisted(() => {
       },
       location: { pathname: '/accounts', search: '' },
       apiBase: 'http://cpa-a.local:8317',
+      connectionStatus: 'connected' as 'connected' | 'disconnected' | 'connecting' | 'error',
       managementKey: 'manager-key',
       navigate: vi.fn(),
       showNotification: vi.fn(),
       showConfirmation: vi.fn(),
       loadFiles: vi.fn<
-        (options?: { throwOnError?: boolean }) => Promise<AuthFileItem[] | undefined>
+        (options?: {
+          throwOnError?: boolean;
+          silent?: boolean;
+        }) => Promise<AuthFileItem[] | undefined>
       >(async () => undefined),
       lastAuthFilesDataOptions: null as null | {
         connectionFingerprint?: string | null;
@@ -637,8 +652,9 @@ vi.mock('@/hooks/useUnsavedChangesGuard', () => ({
     };
   },
 }));
-vi.mock('@/features/authFiles/hooks/useAuthFilesData', () => ({
-  useAuthFilesData: (
+vi.mock('@/features/authFiles/hooks/useAuthFilesData', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/features/authFiles/hooks/useAuthFilesData')>();
+  const useMockAuthFilesData = (
     options: {
       connectionFingerprint?: string | null;
       onCredentialMutation?: (mutation: AuthFilesCredentialMutation) => void;
@@ -675,8 +691,12 @@ vi.mock('@/features/authFiles/hooks/useAuthFilesData', () => ({
       batchPatchFields: mocks.batchPatchFields,
       batchDelete: mocks.batchDelete,
     };
-  },
-}));
+  };
+  return {
+    useAuthFilesData: (options: Parameters<typeof actual.useAuthFilesData>[0]) =>
+      (mocks.useRealAuthFilesData ? actual.useAuthFilesData : useMockAuthFilesData)(options),
+  };
+});
 
 vi.mock('@/features/authFiles/hooks/useAuthFilesOauth', () => ({
   useAuthFilesOauth: () => ({
@@ -922,6 +942,15 @@ vi.mock('@/services/api', () => ({
     listAccountActionCandidates: mocks.listAccountActionCandidates,
   },
   authFilesApi: {
+    list: mocks.authFilesList,
+    lookup: mocks.authFilesLookup,
+    setStatus: mocks.authFilesSetStatus,
+    setStatusWithFallback: mocks.authFilesSetStatus,
+    setStatusWithPluginSourceFallback: mocks.authFilesSetStatus,
+    setVerifiedSourceFileStatus: mocks.authFilesSetStatus,
+    patchFields: mocks.authFilesPatchFields,
+    patchFieldsWithPluginSourceFallback: mocks.authFilesPatchFields,
+    patchFieldsForAuthIndexes: mocks.authFilesPatchFields,
     resetQuota: mocks.resetQuota,
   },
   consumeCodexRateLimitResetCredit: mocks.consumeResetCredit,
@@ -961,13 +990,13 @@ vi.mock('@/stores', () => ({
   useAuthStore: (
     selector: (state: {
       apiBase: string;
-      connectionStatus: 'connected';
+      connectionStatus: 'connected' | 'disconnected' | 'connecting' | 'error';
       managementKey: string;
     }) => unknown
   ) =>
     selector({
       apiBase: mocks.apiBase,
-      connectionStatus: 'connected',
+      connectionStatus: mocks.connectionStatus,
       managementKey: mocks.managementKey,
     }),
   useQuotaStore: (
@@ -1315,6 +1344,18 @@ describe('AccountsPage replacement flows', () => {
       window.location.hash = '';
     }
     mocks.files = [makeCodexFile('codex.json', 'auth-1', 'codex@example.com')];
+    mocks.useRealAuthFilesData = false;
+    mocks.authFilesList.mockReset();
+    mocks.authFilesLookup.mockReset();
+    mocks.authFilesLookup.mockResolvedValue([]);
+    mocks.authFilesSetStatus.mockReset();
+    mocks.authFilesSetStatus.mockImplementation(async () => {
+      throw new Error('Unexpected status mutation in read-only test');
+    });
+    mocks.authFilesPatchFields.mockReset();
+    mocks.authFilesPatchFields.mockImplementation(async () => {
+      throw new Error('Unexpected field patch in read-only test');
+    });
     mocks.authFilesLoading = false;
     useUsageHeaderSnapshotStore.setState({
       scopeKey: '',
@@ -1339,6 +1380,7 @@ describe('AccountsPage replacement flows', () => {
     mocks.lastUnsavedGuardOptions = null;
     mocks.location = { pathname: '/accounts', search: '' };
     mocks.apiBase = 'http://cpa-a.local:8317';
+    mocks.connectionStatus = 'connected';
     mocks.managementKey = 'manager-key';
     mocks.panelFeatureAvailability = {
       checking: false,
@@ -16980,6 +17022,485 @@ describe('AccountsPage replacement flows', () => {
     expect(mocks.getHeaderSnapshots).toHaveBeenCalledTimes(3);
     expect(mocks.listCodexInspectionRuns).toHaveBeenCalledTimes(3);
   });
+  it('reflects externally enabled account state on 60s passive refresh and visibility return without status writes or quota probes', async () => {
+    vi.useFakeTimers();
+    let visibilityState: DocumentVisibilityState = 'visible';
+    const documentEvents = new EventTarget();
+    vi.stubGlobal('document', {
+      get visibilityState() {
+        return visibilityState;
+      },
+      addEventListener: documentEvents.addEventListener.bind(documentEvents),
+      removeEventListener: documentEvents.removeEventListener.bind(documentEvents),
+    });
+    mocks.useRealAuthFilesData = true;
+    mocks.location = { pathname: '/accounts', search: '?layout=grid' };
+    mocks.panelFeatureAvailability = {
+      checking: false,
+      managerServiceBase: 'http://manager.local:18317',
+      requestMonitoringAvailable: true,
+      serverCodexInspectionAvailable: true,
+    };
+    const file = makeCodexFile('repro-codex.json', 'repro-auth', 'synthetic-account');
+    let backendDisabled = true;
+    mocks.authFilesList.mockImplementation(async () => ({
+      files: [{ ...file, disabled: backendDisabled, unavailable: false, status: 'active' }],
+    }));
+    mocks.quotaState.codexQuota = buildCredentialScopedQuotaRecord(file, {
+      status: 'success',
+      windows: [makeCodexQuotaWindow({ usedPercent: 20 })],
+      planType: 'plus',
+      updatedAt: Date.now(),
+    });
+    mocks.listCodexInspectionRuns.mockResolvedValue({ items: [] });
+    mocks.getActiveQuotaCooldowns.mockResolvedValue([]);
+
+    const renderer = await renderAccountsPage();
+    await flushPromises();
+    const selectionKey = getAuthFileSelectionKey(file);
+    const readCardState = () => {
+      const card = findAccountCardByKey(renderer, selectionKey);
+      const toggle = card.findByType(ToggleSwitch);
+      const input = toggle.findByType('input');
+      return {
+        checked: input.props.checked as boolean,
+        grey: String(card.props.className).includes('accountGridCardDisabled'),
+        listCalls: mocks.authFilesList.mock.calls.length,
+        headerCalls: mocks.getHeaderSnapshots.mock.calls.length,
+        inspectionCalls: mocks.listCodexInspectionRuns.mock.calls.length,
+      };
+    };
+
+    expect(readCardState()).toMatchObject({
+      checked: false,
+      grey: true,
+      listCalls: 1,
+      headerCalls: 1,
+      inspectionCalls: 1,
+    });
+
+    backendDisabled = false;
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(60_000);
+    });
+    await flushPromises();
+    expect(readCardState()).toMatchObject({
+      checked: true,
+      grey: false,
+      listCalls: 2,
+      headerCalls: 2,
+      inspectionCalls: 2,
+    });
+
+    backendDisabled = true;
+    visibilityState = 'hidden';
+    await act(async () => {
+      documentEvents.dispatchEvent(new Event('visibilitychange'));
+    });
+    visibilityState = 'visible';
+    await act(async () => {
+      documentEvents.dispatchEvent(new Event('visibilitychange'));
+    });
+    await flushPromises();
+    expect(readCardState()).toMatchObject({
+      checked: false,
+      grey: true,
+      listCalls: 3,
+      headerCalls: 3,
+      inspectionCalls: 3,
+    });
+    expect(mocks.authFilesSetStatus).not.toHaveBeenCalled();
+    expect(mocks.authFilesPatchFields).not.toHaveBeenCalled();
+    expect(mocks.apiRequest).not.toHaveBeenCalled();
+    expect(mocks.resetQuota).not.toHaveBeenCalled();
+  });
+  it('silently refreshes auth files in pure CPA Panel mode without calling Manager endpoints and pauses when disconnected', async () => {
+    vi.useFakeTimers();
+    let visibilityState: DocumentVisibilityState = 'visible';
+    const documentEvents = new EventTarget();
+    vi.stubGlobal('document', {
+      get visibilityState() {
+        return visibilityState;
+      },
+      addEventListener: documentEvents.addEventListener.bind(documentEvents),
+      removeEventListener: documentEvents.removeEventListener.bind(documentEvents),
+    });
+    mocks.useRealAuthFilesData = true;
+    mocks.location = { pathname: '/accounts', search: '?layout=grid' };
+    mocks.panelFeatureAvailability = {
+      checking: false,
+      managerServiceBase: '',
+      requestMonitoringAvailable: false,
+      serverCodexInspectionAvailable: false,
+    };
+    const file = makeCodexFile('panel-only-codex.json', 'panel-auth', 'panel@example.com');
+    let backendDisabled = true;
+    mocks.authFilesList.mockImplementation(async () => ({
+      files: [{ ...file, disabled: backendDisabled, unavailable: false, status: 'active' }],
+    }));
+
+    const renderer = await renderAccountsPage();
+    await flushPromises();
+    const selectionKey = getAuthFileSelectionKey(file);
+    const readChecked = () =>
+      findAccountCardByKey(renderer, selectionKey).findByType(ToggleSwitch).findByType('input')
+        .props.checked as boolean;
+
+    expect(readChecked()).toBe(false);
+    expect(mocks.authFilesList).toHaveBeenCalledTimes(1);
+
+    // 60s passive poll syncs disabled -> enabled in pure CPA Panel mode.
+    backendDisabled = false;
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(60_000);
+    });
+    await flushPromises();
+    expect(readChecked()).toBe(true);
+    expect(mocks.authFilesList).toHaveBeenCalledTimes(2);
+
+    // Visibility return syncs enabled -> disabled in pure CPA Panel mode.
+    backendDisabled = true;
+    visibilityState = 'hidden';
+    await act(async () => {
+      documentEvents.dispatchEvent(new Event('visibilitychange'));
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(60_000);
+    });
+    expect(mocks.authFilesList).toHaveBeenCalledTimes(2);
+
+    visibilityState = 'visible';
+    await act(async () => {
+      documentEvents.dispatchEvent(new Event('visibilitychange'));
+    });
+    await flushPromises();
+    expect(readChecked()).toBe(false);
+    expect(mocks.authFilesList).toHaveBeenCalledTimes(3);
+
+    // Disconnected state must not poll auth-file list passively.
+    mocks.connectionStatus = 'disconnected';
+    await act(async () => {
+      renderer.update(<AccountsPage />);
+      await Promise.resolve();
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(60_000);
+    });
+    visibilityState = 'hidden';
+    await act(async () => {
+      documentEvents.dispatchEvent(new Event('visibilitychange'));
+    });
+    visibilityState = 'visible';
+    await act(async () => {
+      documentEvents.dispatchEvent(new Event('visibilitychange'));
+    });
+    await flushPromises();
+    expect(mocks.authFilesList).toHaveBeenCalledTimes(3);
+
+    // Zero Manager Server API calls, zero status writes, zero upstream quota probes.
+    expect(mocks.getHeaderSnapshots).not.toHaveBeenCalled();
+    expect(mocks.listCodexInspectionRuns).not.toHaveBeenCalled();
+    expect(mocks.getCodexInspectionRun).not.toHaveBeenCalled();
+    expect(mocks.getActiveQuotaCooldowns).not.toHaveBeenCalled();
+    expect(mocks.listAccountActionCandidates).not.toHaveBeenCalled();
+    expect(mocks.getAccountHistory).not.toHaveBeenCalled();
+    expect(mocks.getAccountWindowUsage).not.toHaveBeenCalled();
+    expect(mocks.authFilesSetStatus).not.toHaveBeenCalled();
+    expect(mocks.authFilesPatchFields).not.toHaveBeenCalled();
+    expect(mocks.apiRequest).not.toHaveBeenCalled();
+    expect(mocks.resetQuota).not.toHaveBeenCalled();
+  });
+  it('preserves rendered accounts on passive refresh failure, avoids request piling, and keeps manual refresh and local status toggles authoritative', async () => {
+    vi.useFakeTimers();
+    let visibilityState: DocumentVisibilityState = 'visible';
+    const documentEvents = new EventTarget();
+    vi.stubGlobal('document', {
+      get visibilityState() {
+        return visibilityState;
+      },
+      addEventListener: documentEvents.addEventListener.bind(documentEvents),
+      removeEventListener: documentEvents.removeEventListener.bind(documentEvents),
+    });
+    mocks.useRealAuthFilesData = true;
+    mocks.location = { pathname: '/accounts', search: '?layout=grid' };
+    mocks.panelFeatureAvailability = {
+      checking: false,
+      managerServiceBase: '',
+      requestMonitoringAvailable: false,
+      serverCodexInspectionAvailable: false,
+    };
+    const file = {
+      ...makeCodexFile('resilient-codex.json', 'resilient-auth', 'resilient@example.com'),
+      id: 'resilient-codex.json',
+    };
+    const selectionKey = getAuthFileSelectionKey(file);
+    const initialItem = { ...file, disabled: true, unavailable: false, status: 'active' };
+    mocks.authFilesList.mockResolvedValueOnce({ files: [initialItem] });
+
+    const renderer = await renderAccountsPage();
+    await flushPromises();
+    const readCard = () => findAccountCardByKey(renderer, selectionKey);
+    const readChecked = () =>
+      readCard().findByType(ToggleSwitch).findByType('input').props.checked as boolean;
+
+    expect(readChecked()).toBe(false);
+    expect(findButtonByText(renderer, 'common.refresh').props.disabled).toBe(false);
+
+    // 1. Passive refresh failure preserves loaded cards, emits no error notification, and never strands loading.
+    mocks.authFilesList.mockRejectedValueOnce(new Error('temporary cpa failure'));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(60_000);
+    });
+    await flushPromises();
+    expect(readChecked()).toBe(false);
+    expect(findLoadingSpinners(renderer.root)).toHaveLength(0);
+    expect(findButtonByText(renderer, 'common.refresh').props.disabled).toBe(false);
+    expect(mocks.showNotification).not.toHaveBeenCalled();
+
+    // 2. Repeated passive triggers while one silent refresh is in flight do not pile up authFilesApi.list calls.
+    const slowSilent = createDeferred<{ files: AuthFileItem[] }>();
+    mocks.authFilesList.mockReturnValueOnce(slowSilent.promise);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(60_000);
+    });
+    expect(mocks.authFilesList).toHaveBeenCalledTimes(3);
+    expect(findButtonByText(renderer, 'common.refresh').props.disabled).toBe(false);
+
+    visibilityState = 'hidden';
+    await act(async () => {
+      documentEvents.dispatchEvent(new Event('visibilitychange'));
+    });
+    visibilityState = 'visible';
+    await act(async () => {
+      documentEvents.dispatchEvent(new Event('visibilitychange'));
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(60_000);
+    });
+    expect(mocks.authFilesList).toHaveBeenCalledTimes(3);
+
+    // 3. Clicking manual Refresh while a silent refresh is in flight supersedes the silent response and clears loading cleanly.
+    const manualRefresh = createDeferred<{ files: AuthFileItem[] }>();
+    const enabledItem = { ...file, disabled: false, unavailable: false, status: 'active' };
+    mocks.authFilesList.mockReturnValueOnce(manualRefresh.promise);
+    await act(async () => {
+      findButtonByText(renderer, 'common.refresh').props.onClick();
+      await Promise.resolve();
+    });
+    expect(mocks.authFilesList).toHaveBeenCalledTimes(4);
+    expect(findButtonByText(renderer, 'common.refresh').props.disabled).toBe(true);
+
+    await act(async () => {
+      manualRefresh.resolve({ files: [enabledItem] });
+      await Promise.resolve();
+    });
+    await flushPromises();
+    expect(findButtonByText(renderer, 'common.refresh').props.disabled).toBe(false);
+    expect(readChecked()).toBe(true);
+
+    await act(async () => {
+      slowSilent.resolve({ files: [initialItem] });
+      await Promise.resolve();
+    });
+    await flushPromises();
+    expect(readChecked()).toBe(true);
+
+    // 4. Local status toggle committed while a silent refresh is in flight must not be overwritten by the stale passive response.
+    const staleBeforeToggle = createDeferred<{ files: AuthFileItem[] }>();
+    const disabledItem = { ...file, disabled: true, unavailable: false, status: 'active' };
+    mocks.authFilesList.mockReturnValueOnce(staleBeforeToggle.promise);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(60_000);
+    });
+    expect(mocks.authFilesList).toHaveBeenCalledTimes(5);
+
+    let currentBackendItem = enabledItem;
+    mocks.authFilesLookup.mockImplementation(async () => [currentBackendItem]);
+    mocks.authFilesSetStatus.mockImplementationOnce(async () => {
+      currentBackendItem = disabledItem;
+      return {
+        status: 'ok',
+        disabled: true,
+        mutationScope: 'credential',
+      };
+    });
+    await act(async () => {
+      readCard().findByType(ToggleSwitch).props.onChange(false);
+      await Promise.resolve();
+    });
+    await flushPromises();
+    await flushPromises();
+    expect(readChecked()).toBe(false);
+    expect(mocks.authFilesSetStatus).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      staleBeforeToggle.resolve({ files: [enabledItem] });
+      await Promise.resolve();
+    });
+    await flushPromises();
+    expect(readChecked()).toBe(false);
+    expect(mocks.apiRequest).not.toHaveBeenCalled();
+  });
+  it('keeps manual loading clean during overlapping passive triggers and rejects stale passive responses after switching CPA connection', async () => {
+    vi.useFakeTimers();
+    mocks.useRealAuthFilesData = true;
+    mocks.location = { pathname: '/accounts', search: '?layout=grid' };
+    mocks.panelFeatureAvailability = {
+      checking: false,
+      managerServiceBase: '',
+      requestMonitoringAvailable: false,
+      serverCodexInspectionAvailable: false,
+    };
+    const connAFile = {
+      ...makeCodexFile('conn-a.json', 'auth-a', 'conn-a@example.com'),
+      id: 'conn-a.json',
+      disabled: true,
+    };
+    const connBFile = {
+      ...makeCodexFile('conn-b.json', 'auth-b', 'conn-b@example.com'),
+      id: 'conn-b.json',
+      disabled: false,
+    };
+    mocks.authFilesList.mockResolvedValueOnce({ files: [connAFile] });
+
+    const renderer = await renderAccountsPage();
+    await flushPromises();
+
+    // 1. Trigger manual Refresh, then fire 60s passive poll while manual Refresh is still pending.
+    const manualRefresh = createDeferred<{ files: AuthFileItem[] }>();
+    const enabledConnA = { ...connAFile, disabled: false };
+    mocks.authFilesList.mockReturnValueOnce(manualRefresh.promise);
+    await act(async () => {
+      findButtonByText(renderer, 'common.refresh').props.onClick();
+      await Promise.resolve();
+    });
+    expect(findButtonByText(renderer, 'common.refresh').props.disabled).toBe(true);
+    expect(mocks.authFilesList).toHaveBeenCalledTimes(2);
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(60_000);
+    });
+    expect(mocks.authFilesList).toHaveBeenCalledTimes(2);
+    expect(findButtonByText(renderer, 'common.refresh').props.disabled).toBe(true);
+
+    await act(async () => {
+      manualRefresh.resolve({ files: [enabledConnA] });
+      await Promise.resolve();
+    });
+    await flushPromises();
+    expect(findButtonByText(renderer, 'common.refresh').props.disabled).toBe(false);
+    expect(
+      findAccountCardByKey(renderer, getAuthFileSelectionKey(connAFile))
+        .findByType(ToggleSwitch)
+        .findByType('input').props.checked
+    ).toBe(true);
+
+    // 2. Start passive refresh on connection A, switch to connection B, then resolve stale A response.
+    const staleConnAPassive = createDeferred<{ files: AuthFileItem[] }>();
+    mocks.authFilesList
+      .mockReturnValueOnce(staleConnAPassive.promise)
+      .mockResolvedValueOnce({ files: [connBFile] });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(60_000);
+    });
+    expect(mocks.authFilesList).toHaveBeenCalledTimes(3);
+
+    mocks.apiBase = 'http://cpa-b.local:8317';
+    mocks.managementKey = 'manager-key-b';
+    await act(async () => {
+      renderer.update(<AccountsPage />);
+      await Promise.resolve();
+    });
+    await flushPromises();
+    expect(mocks.authFilesList).toHaveBeenCalledTimes(4);
+    expect(
+      findAccountCardByKey(renderer, getAuthFileSelectionKey(connBFile))
+        .findByType(ToggleSwitch)
+        .findByType('input').props.checked
+    ).toBe(true);
+
+    await act(async () => {
+      staleConnAPassive.resolve({ files: [connAFile] });
+      await Promise.resolve();
+    });
+    await flushPromises();
+    expect(
+      findAccountCardByKey(renderer, getAuthFileSelectionKey(connBFile))
+        .findByType(ToggleSwitch)
+        .findByType('input').props.checked
+    ).toBe(true);
+    expect(
+      renderer.root.findAllByProps({ 'data-account-card': getAuthFileSelectionKey(connAFile) })
+    ).toHaveLength(0);
+    expect(mocks.authFilesSetStatus).not.toHaveBeenCalled();
+    expect(mocks.apiRequest).not.toHaveBeenCalled();
+  });
+  it('prevents a superseded slow passive inspection cycle from triggering a duplicate auth-file refresh', async () => {
+    vi.useFakeTimers();
+    let visibilityState: DocumentVisibilityState = 'visible';
+    const documentEvents = new EventTarget();
+    vi.stubGlobal('document', {
+      get visibilityState() {
+        return visibilityState;
+      },
+      addEventListener: documentEvents.addEventListener.bind(documentEvents),
+      removeEventListener: documentEvents.removeEventListener.bind(documentEvents),
+    });
+    mocks.useRealAuthFilesData = true;
+    mocks.location = { pathname: '/accounts', search: '?layout=grid' };
+    mocks.panelFeatureAvailability = {
+      checking: false,
+      managerServiceBase: 'http://manager.local:18317',
+      requestMonitoringAvailable: true,
+      serverCodexInspectionAvailable: true,
+    };
+    const file = makeCodexFile('overlap-passive.json', 'auth-overlap', 'overlap@example.com');
+    mocks.authFilesList
+      .mockResolvedValueOnce({ files: [{ ...file, disabled: true }] })
+      .mockResolvedValueOnce({ files: [{ ...file, disabled: false }] });
+    const slowInspectionCycle1 = createDeferred<{ items: CodexInspectionRun[] }>();
+    mocks.listCodexInspectionRuns
+      .mockResolvedValueOnce({ items: [] })
+      .mockReturnValueOnce(slowInspectionCycle1.promise)
+      .mockResolvedValueOnce({ items: [] });
+    mocks.getActiveQuotaCooldowns.mockResolvedValue([]);
+
+    const renderer = await renderAccountsPage();
+    await flushPromises();
+    expect(mocks.authFilesList).toHaveBeenCalledTimes(1);
+
+    // Cycle 1 starts on 60s timer and stalls in listCodexInspectionRuns.
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(60_000);
+    });
+    expect(mocks.listCodexInspectionRuns).toHaveBeenCalledTimes(2);
+    expect(mocks.authFilesList).toHaveBeenCalledTimes(1);
+
+    // Cycle 2 runs on visibility return and finishes auth-file refresh cleanly.
+    visibilityState = 'hidden';
+    await act(async () => {
+      documentEvents.dispatchEvent(new Event('visibilitychange'));
+    });
+    visibilityState = 'visible';
+    await act(async () => {
+      documentEvents.dispatchEvent(new Event('visibilitychange'));
+    });
+    await flushPromises();
+    expect(mocks.authFilesList).toHaveBeenCalledTimes(2);
+    expect(
+      findAccountCardByKey(renderer, getAuthFileSelectionKey(file))
+        .findByType(ToggleSwitch)
+        .findByType('input').props.checked
+    ).toBe(true);
+
+    // Late resolution of superseded Cycle 1 must NOT trigger a duplicate auth-file list call.
+    await act(async () => {
+      slowInspectionCycle1.resolve({ items: [] });
+      await Promise.resolve();
+    });
+    await flushPromises();
+    expect(mocks.authFilesList).toHaveBeenCalledTimes(2);
+  });
   it('synchronizes automatic inspection credential mutations once after completion', async () => {
     vi.useFakeTimers();
     mocks.panelFeatureAvailability = {
@@ -17063,7 +17584,11 @@ describe('AccountsPage replacement flows', () => {
     });
     await flushPromises();
 
-    expect(mocks.loadFiles).toHaveBeenCalledTimes(2);
+    expect(mocks.loadFiles).toHaveBeenCalledTimes(3);
+    expect(mocks.loadFiles).toHaveBeenLastCalledWith({ silent: true });
+    expect(
+      mocks.loadFiles.mock.calls.filter(([options]) => options?.throwOnError === true)
+    ).toHaveLength(1);
     expect(mocks.getActiveQuotaCooldowns).toHaveBeenCalledTimes(1);
     expect(mocks.listAccountActionCandidates).toHaveBeenCalledTimes(1);
   });
@@ -17167,7 +17692,11 @@ describe('AccountsPage replacement flows', () => {
         await vi.advanceTimersByTimeAsync(60_000);
       });
       await flushPromises();
-      expect(mocks.loadFiles).toHaveBeenCalledTimes(3);
+      expect(mocks.loadFiles).toHaveBeenCalledTimes(4);
+      expect(mocks.loadFiles).toHaveBeenLastCalledWith({ silent: true });
+      expect(
+        mocks.loadFiles.mock.calls.filter(([options]) => options?.throwOnError === true)
+      ).toHaveLength(2);
       expect(mocks.getActiveQuotaCooldowns).toHaveBeenCalledTimes(2);
       expect(mocks.listAccountActionCandidates).toHaveBeenCalledTimes(2);
     }
@@ -20546,6 +21075,628 @@ describe('AccountsPage replacement flows', () => {
       } finally {
         vi.useRealTimers();
       }
+    });
+  });
+
+  describe('inline note and priority editing regression audit', () => {
+    const mountWithInlineSpies = async (viewMode: 'grid' | 'table') => {
+      const focusSpy = vi.fn();
+      const selectSpy = vi.fn();
+
+      let renderer: ReactTestRenderer | null = null;
+      await act(async () => {
+        renderer = create(<AccountsPage />, {
+          createNodeMock: (element) => {
+            if (element.type !== 'input') return null;
+            const props = element.props as Record<string, unknown> | null;
+            const noteKey = props?.['data-account-note-input'];
+            const priorityKey = props?.['data-account-priority-input'];
+            if (typeof noteKey !== 'string' && typeof priorityKey !== 'string') return null;
+            return {
+              focus: () => focusSpy(noteKey ?? priorityKey),
+              select: () => selectSpy(noteKey ?? priorityKey),
+              setSelectionRange: vi.fn(),
+              blur: vi.fn(),
+            };
+          },
+        });
+        await Promise.resolve();
+      });
+      mountedAccountsRenderers.add(renderer!);
+      await flushPromises();
+
+      if (viewMode === 'grid') {
+        const gridButton = renderer!.root.find(
+          (node) => node.type === 'button' && node.props['aria-label'] === 'accounts.view_mode_grid'
+        );
+        await act(async () => {
+          gridButton.props.onClick();
+          await Promise.resolve();
+        });
+        await flushPromises();
+      }
+
+      return { renderer: renderer!, focusSpy, selectSpy };
+    };
+
+    it.each([
+      { field: 'note', drafts: ['生', '生产', '生产主'], patch: { note: '生产主' } },
+      { field: 'priority', drafts: ['-', '-1', '-12'], patch: { priority: -12 } },
+    ])(
+      'only focuses and selects the inline $field input when editing starts',
+      async ({ field, drafts, patch }) => {
+        const targetFile = {
+          ...makeCodexFile('keystroke.json', 'auth-keystroke', 'keystroke@example.com'),
+          note: '生产备用账号',
+        };
+        mocks.files = [targetFile];
+
+        const selectSpy = vi.fn();
+        const focusSpy = vi.fn();
+
+        let renderer: ReactTestRenderer | null = null;
+        await act(async () => {
+          renderer = create(<AccountsPage />, {
+            createNodeMock: (element) => {
+              if (element.type !== 'input') return null;
+              const props = element.props as Record<string, unknown> | null;
+              const isInlineEditor =
+                typeof props?.['data-account-note-input'] === 'string' ||
+                typeof props?.['data-account-priority-input'] === 'string';
+              if (!isInlineEditor) return null;
+              return { focus: focusSpy, select: selectSpy, setSelectionRange: vi.fn() };
+            },
+          });
+          await Promise.resolve();
+        });
+        mountedAccountsRenderers.add(renderer!);
+        await flushPromises();
+
+        const gridButton = renderer!.root.find(
+          (node) => node.type === 'button' && node.props['aria-label'] === 'accounts.view_mode_grid'
+        );
+        await act(async () => {
+          gridButton.props.onClick();
+          await Promise.resolve();
+        });
+        await flushPromises();
+
+        const targetKey = getAuthFileSelectionKey(targetFile);
+        const triggerProps = { [`data-account-${field}-trigger`]: targetKey };
+        const inputProps = { [`data-account-${field}-input`]: targetKey };
+        await act(async () => {
+          renderer!.root.findByProps(triggerProps).props.onClick({ stopPropagation: vi.fn() });
+        });
+
+        // Opening the editor focuses and selects the existing value exactly once.
+        expect(focusSpy).toHaveBeenCalledTimes(1);
+        expect(selectSpy).toHaveBeenCalledTimes(1);
+
+        for (const value of drafts) {
+          await act(async () => {
+            renderer!.root.findByProps(inputProps).props.onChange({ target: { value } });
+          });
+          expect(renderer!.root.findByProps(inputProps).props.value).toBe(value);
+        }
+
+        // Typing must not re-run the focus/select effect: a second select() would select
+        // the whole field again and the next keystroke would replace it entirely.
+        expect(selectSpy).toHaveBeenCalledTimes(1);
+        expect(focusSpy).toHaveBeenCalledTimes(1);
+
+        mocks.batchPatchFields.mockClear();
+        await act(async () => {
+          await renderer!.root.findByProps(inputProps).props.onBlur({
+            currentTarget: { value: drafts[drafts.length - 1] },
+          });
+        });
+        expect(mocks.batchPatchFields).toHaveBeenCalledWith(
+          [getAuthFilePatchTarget(targetFile)],
+          patch
+        );
+        expect(renderer!.root.findAllByProps(inputProps)).toHaveLength(0);
+
+        // Reopening the same row must still focus/select, even though its rowKey is unchanged.
+        await act(async () => {
+          renderer!.root.findByProps(triggerProps).props.onClick({ stopPropagation: vi.fn() });
+        });
+        expect(focusSpy).toHaveBeenCalledTimes(2);
+        expect(selectSpy).toHaveBeenCalledTimes(2);
+
+        mocks.batchPatchFields.mockClear();
+        await act(async () => {
+          renderer!.root.findByProps(inputProps).props.onKeyDown({
+            key: 'Escape',
+            stopPropagation: vi.fn(),
+            preventDefault: vi.fn(),
+          });
+        });
+        expect(renderer!.root.findAllByProps(inputProps)).toHaveLength(0);
+        expect(mocks.batchPatchFields).not.toHaveBeenCalled();
+      }
+    );
+
+    it('supports clearing, retyping, and Enter saving for inline note in grid mode without reselecting', async () => {
+      const targetFile = {
+        ...makeCodexFile('note-clear-enter.json', 'auth-note-1', 'note1@example.com'),
+        note: '初始中文备注',
+      };
+      mocks.files = [targetFile];
+      const targetKey = getAuthFileSelectionKey(targetFile);
+      const { renderer, focusSpy, selectSpy } = await mountWithInlineSpies('grid');
+
+      await act(async () => {
+        renderer.root
+          .findByProps({ 'data-account-note-trigger': targetKey })
+          .props.onClick({ stopPropagation: vi.fn() });
+      });
+      expect(focusSpy).toHaveBeenCalledTimes(1);
+      expect(selectSpy).toHaveBeenCalledTimes(1);
+      expect(renderer.root.findByProps({ 'data-account-note-input': targetKey }).props.value).toBe(
+        '初始中文备注'
+      );
+
+      // Clear to empty string and retype multiple Chinese characters.
+      for (const draft of ['', '新', '新备', '新备注']) {
+        await act(async () => {
+          renderer.root
+            .findByProps({ 'data-account-note-input': targetKey })
+            .props.onChange({ target: { value: draft } });
+        });
+        expect(renderer.root.findByProps({ 'data-account-note-input': targetKey }).props.value).toBe(
+          draft
+        );
+      }
+      expect(focusSpy).toHaveBeenCalledTimes(1);
+      expect(selectSpy).toHaveBeenCalledTimes(1);
+
+      // Enter triggers currentTarget.blur() which saves the trimmed note.
+      mocks.batchPatchFields.mockClear();
+      await act(async () => {
+        const input = renderer.root.findByProps({ 'data-account-note-input': targetKey });
+        await input.props.onKeyDown({
+          key: 'Enter',
+          stopPropagation: vi.fn(),
+          preventDefault: vi.fn(),
+          currentTarget: {
+            value: '新备注',
+            blur: () => input.props.onBlur({ currentTarget: { value: '新备注' } }),
+          },
+        });
+      });
+      expect(mocks.batchPatchFields).toHaveBeenCalledWith(
+        [getAuthFilePatchTarget(targetFile)],
+        { note: '新备注' }
+      );
+      expect(renderer.root.findAllByProps({ 'data-account-note-input': targetKey })).toHaveLength(0);
+
+      // Reopen, clear completely to empty string, and save on blur.
+      await act(async () => {
+        renderer.root
+          .findByProps({ 'data-account-note-trigger': targetKey })
+          .props.onClick({ stopPropagation: vi.fn() });
+      });
+      expect(focusSpy).toHaveBeenCalledTimes(2);
+      expect(selectSpy).toHaveBeenCalledTimes(2);
+      await act(async () => {
+        renderer.root
+          .findByProps({ 'data-account-note-input': targetKey })
+          .props.onChange({ target: { value: '' } });
+      });
+      mocks.batchPatchFields.mockClear();
+      await act(async () => {
+        await renderer.root
+          .findByProps({ 'data-account-note-input': targetKey })
+          .props.onBlur({ currentTarget: { value: '' } });
+      });
+      expect(mocks.batchPatchFields).toHaveBeenCalledWith(
+        [getAuthFilePatchTarget(targetFile)],
+        { note: '' }
+      );
+    });
+
+    it.each(['grid', 'table'] as const)(
+      'supports positive, negative, clear-and-retype, Enter save, and Escape restore for inline priority in %s mode',
+      async (viewMode) => {
+        const targetFile = {
+          ...makeCodexFile(`prio-${viewMode}.json`, `auth-prio-${viewMode}`, 'prio@example.com'),
+          priority: 5,
+        };
+        mocks.files = [targetFile];
+        const targetKey = getAuthFileSelectionKey(targetFile);
+        const { renderer, focusSpy, selectSpy } = await mountWithInlineSpies(viewMode);
+
+        if (viewMode === 'table') {
+          expect(
+            renderer.root.findAllByProps({ 'data-account-note-trigger': targetKey })
+          ).toHaveLength(0);
+        }
+
+        // 1) Open -> clear -> type positive multi-digit priority -> Enter save
+        await act(async () => {
+          renderer.root
+            .findByProps({ 'data-account-priority-trigger': targetKey })
+            .props.onClick({ stopPropagation: vi.fn() });
+        });
+        expect(focusSpy).toHaveBeenCalledTimes(1);
+        expect(selectSpy).toHaveBeenCalledTimes(1);
+
+        for (const draft of ['', '1', '12']) {
+          await act(async () => {
+            renderer.root
+              .findByProps({ 'data-account-priority-input': targetKey })
+              .props.onChange({ target: { value: draft } });
+          });
+          expect(
+            renderer.root.findByProps({ 'data-account-priority-input': targetKey }).props.value
+          ).toBe(draft);
+        }
+        expect(focusSpy).toHaveBeenCalledTimes(1);
+        expect(selectSpy).toHaveBeenCalledTimes(1);
+
+        mocks.batchPatchFields.mockClear();
+        await act(async () => {
+          const input = renderer.root.findByProps({ 'data-account-priority-input': targetKey });
+          await input.props.onKeyDown({
+            key: 'Enter',
+            stopPropagation: vi.fn(),
+            preventDefault: vi.fn(),
+            currentTarget: {
+              value: '12',
+              blur: () => input.props.onBlur({ currentTarget: { value: '12' } }),
+            },
+          });
+        });
+        expect(mocks.batchPatchFields).toHaveBeenCalledWith(
+          [getAuthFilePatchTarget(targetFile)],
+          { priority: 12 }
+        );
+        expect(
+          renderer.root.findAllByProps({ 'data-account-priority-input': targetKey })
+        ).toHaveLength(0);
+
+        // 2) Reopen -> type negative multi-char -> Escape + subsequent blur does not save
+        await act(async () => {
+          renderer.root
+            .findByProps({ 'data-account-priority-trigger': targetKey })
+            .props.onClick({ stopPropagation: vi.fn() });
+        });
+        expect(focusSpy).toHaveBeenCalledTimes(2);
+        expect(selectSpy).toHaveBeenCalledTimes(2);
+
+        for (const draft of ['-', '-1', '-12']) {
+          await act(async () => {
+            renderer.root
+              .findByProps({ 'data-account-priority-input': targetKey })
+              .props.onChange({ target: { value: draft } });
+          });
+          expect(
+            renderer.root.findByProps({ 'data-account-priority-input': targetKey }).props.value
+          ).toBe(draft);
+        }
+        expect(focusSpy).toHaveBeenCalledTimes(2);
+        expect(selectSpy).toHaveBeenCalledTimes(2);
+
+        mocks.batchPatchFields.mockClear();
+        await act(async () => {
+          const input = renderer.root.findByProps({ 'data-account-priority-input': targetKey });
+          input.props.onKeyDown({
+            key: 'Escape',
+            stopPropagation: vi.fn(),
+            preventDefault: vi.fn(),
+          });
+          await input.props.onBlur({ currentTarget: { value: '-12' } });
+        });
+        expect(mocks.batchPatchFields).not.toHaveBeenCalled();
+        expect(
+          renderer.root.findAllByProps({ 'data-account-priority-input': targetKey })
+        ).toHaveLength(0);
+
+        // 3) Reopen after Escape -> restores original priority '5' and focuses/selects once
+        await act(async () => {
+          renderer.root
+            .findByProps({ 'data-account-priority-trigger': targetKey })
+            .props.onClick({ stopPropagation: vi.fn() });
+        });
+        expect(focusSpy).toHaveBeenCalledTimes(3);
+        expect(selectSpy).toHaveBeenCalledTimes(3);
+        expect(
+          renderer.root.findByProps({ 'data-account-priority-input': targetKey }).props.value
+        ).toBe('5');
+      }
+    );
+
+    it('focuses/selects once per credential when switching directly between credential A and credential B', async () => {
+      const fileA = {
+        ...makeCodexFile('switch-a.json', 'auth-a', 'a@example.com'),
+        note: '备注A',
+        priority: 1,
+      };
+      const fileB = {
+        ...makeCodexFile('switch-b.json', 'auth-b', 'b@example.com'),
+        note: '备注B',
+        priority: 2,
+      };
+      mocks.files = [fileA, fileB];
+      const keyA = getAuthFileSelectionKey(fileA);
+      const keyB = getAuthFileSelectionKey(fileB);
+
+      const { renderer, focusSpy, selectSpy } = await mountWithInlineSpies('grid');
+
+      // Switch note directly from A to B without intermediate blur
+      await act(async () => {
+        renderer.root
+          .findByProps({ 'data-account-note-trigger': keyA })
+          .props.onClick({ stopPropagation: vi.fn() });
+      });
+      expect(focusSpy).toHaveBeenNthCalledWith(1, keyA);
+      expect(selectSpy).toHaveBeenNthCalledWith(1, keyA);
+
+      await act(async () => {
+        renderer.root
+          .findByProps({ 'data-account-note-input': keyA })
+          .props.onChange({ target: { value: 'A草稿' } });
+      });
+      expect(focusSpy).toHaveBeenCalledTimes(1);
+      expect(selectSpy).toHaveBeenCalledTimes(1);
+
+      await act(async () => {
+        renderer.root
+          .findByProps({ 'data-account-note-trigger': keyB })
+          .props.onClick({ stopPropagation: vi.fn() });
+      });
+      expect(renderer.root.findAllByProps({ 'data-account-note-input': keyA })).toHaveLength(0);
+      expect(renderer.root.findByProps({ 'data-account-note-input': keyB }).props.value).toBe(
+        '备注B'
+      );
+      expect(focusSpy).toHaveBeenCalledTimes(2);
+      expect(selectSpy).toHaveBeenCalledTimes(2);
+      expect(focusSpy).toHaveBeenNthCalledWith(2, keyB);
+      expect(selectSpy).toHaveBeenNthCalledWith(2, keyB);
+
+      for (const draft of ['B', 'B新']) {
+        await act(async () => {
+          renderer.root
+            .findByProps({ 'data-account-note-input': keyB })
+            .props.onChange({ target: { value: draft } });
+        });
+      }
+      expect(focusSpy).toHaveBeenCalledTimes(2);
+      expect(selectSpy).toHaveBeenCalledTimes(2);
+
+      mocks.batchPatchFields.mockClear();
+      await act(async () => {
+        await renderer.root
+          .findByProps({ 'data-account-note-input': keyB })
+          .props.onBlur({ currentTarget: { value: 'B新' } });
+      });
+      expect(mocks.batchPatchFields).toHaveBeenCalledTimes(1);
+      expect(mocks.batchPatchFields).toHaveBeenCalledWith([getAuthFilePatchTarget(fileB)], {
+        note: 'B新',
+      });
+
+      // Switch priority directly from A to B
+      await act(async () => {
+        renderer.root
+          .findByProps({ 'data-account-priority-trigger': keyA })
+          .props.onClick({ stopPropagation: vi.fn() });
+      });
+      expect(focusSpy).toHaveBeenCalledTimes(3);
+      expect(selectSpy).toHaveBeenCalledTimes(3);
+      await act(async () => {
+        renderer.root
+          .findByProps({ 'data-account-priority-input': keyA })
+          .props.onChange({ target: { value: '99' } });
+      });
+      await act(async () => {
+        renderer.root
+          .findByProps({ 'data-account-priority-trigger': keyB })
+          .props.onClick({ stopPropagation: vi.fn() });
+      });
+      expect(focusSpy).toHaveBeenCalledTimes(4);
+      expect(selectSpy).toHaveBeenCalledTimes(4);
+      expect(renderer.root.findByProps({ 'data-account-priority-input': keyB }).props.value).toBe(
+        '2'
+      );
+      await act(async () => {
+        renderer.root
+          .findByProps({ 'data-account-priority-input': keyB })
+          .props.onChange({ target: { value: '25' } });
+      });
+      expect(focusSpy).toHaveBeenCalledTimes(4);
+      expect(selectSpy).toHaveBeenCalledTimes(4);
+    });
+
+    it.each([
+      { field: 'note', draft: '失败备注', failMode: 'reject' as const },
+      { field: 'note', draft: '失败备注2', failMode: 'partial' as const },
+      { field: 'priority', draft: '77', failMode: 'reject' as const },
+      { field: 'priority', draft: '-77', failMode: 'partial' as const },
+    ])(
+      'closes editor without extra focus/select and reverts display when $field save fails ($failMode)',
+      async ({ field, draft, failMode }) => {
+        const targetFile = {
+          ...makeCodexFile('fail-save.json', 'auth-fail', 'fail@example.com'),
+          note: '原备注',
+          priority: 3,
+        };
+        mocks.files = [targetFile];
+        const targetKey = getAuthFileSelectionKey(targetFile);
+        const { renderer, focusSpy, selectSpy } = await mountWithInlineSpies('grid');
+
+        const triggerProps = { [`data-account-${field}-trigger`]: targetKey };
+        const inputProps = { [`data-account-${field}-input`]: targetKey };
+
+        await act(async () => {
+          renderer.root.findByProps(triggerProps).props.onClick({ stopPropagation: vi.fn() });
+        });
+        expect(focusSpy).toHaveBeenCalledTimes(1);
+        expect(selectSpy).toHaveBeenCalledTimes(1);
+
+        await act(async () => {
+          renderer.root.findByProps(inputProps).props.onChange({ target: { value: draft } });
+        });
+        expect(focusSpy).toHaveBeenCalledTimes(1);
+        expect(selectSpy).toHaveBeenCalledTimes(1);
+
+        const deferred = createDeferred<{ success: number; failed: number; failedNames: never[] }>();
+        mocks.batchPatchFields.mockReturnValueOnce(deferred.promise);
+        mocks.showNotification.mockClear();
+
+        let blurPromise!: Promise<void>;
+        await act(async () => {
+          blurPromise = renderer.root.findByProps(inputProps).props.onBlur({
+            currentTarget: { value: draft },
+          });
+        });
+
+        // While saving, input remains mounted & disabled without re-running focus/select
+        expect(renderer.root.findByProps(inputProps).props.disabled).toBe(true);
+        expect(focusSpy).toHaveBeenCalledTimes(1);
+        expect(selectSpy).toHaveBeenCalledTimes(1);
+
+        await act(async () => {
+          if (failMode === 'reject') {
+            deferred.reject(new Error('save failed'));
+          } else {
+            deferred.resolve({ success: 0, failed: 1, failedNames: [] });
+          }
+          await blurPromise;
+        });
+
+        // Editor closes and reverts to original value; notification shown; no extra focus/select
+        expect(renderer.root.findAllByProps(inputProps)).toHaveLength(0);
+        expect(focusSpy).toHaveBeenCalledTimes(1);
+        expect(selectSpy).toHaveBeenCalledTimes(1);
+        expect(mocks.showNotification).toHaveBeenCalledWith(
+          failMode === 'reject'
+            ? 'save failed'
+            : field === 'note'
+              ? 'accounts.note_update_failed'
+              : 'accounts.priority_update_failed',
+          'error'
+        );
+
+        // Reopening shows original value and focuses/selects cleanly
+        await act(async () => {
+          renderer.root.findByProps(triggerProps).props.onClick({ stopPropagation: vi.fn() });
+        });
+        expect(focusSpy).toHaveBeenCalledTimes(2);
+        expect(selectSpy).toHaveBeenCalledTimes(2);
+        expect(renderer.root.findByProps(inputProps).props.value).toBe(
+          field === 'note' ? '原备注' : '3'
+        );
+      }
+    );
+
+    it('focuses/selects once per credential across sequential blur-save and credential switch in table mode', async () => {
+      const fileA = {
+        ...makeCodexFile('seq-a.json', 'auth-seq-a', 'seq-a@example.com'),
+        priority: 1,
+      };
+      const fileB = {
+        ...makeCodexFile('seq-b.json', 'auth-seq-b', 'seq-b@example.com'),
+        priority: 2,
+      };
+      mocks.files = [fileA, fileB];
+      const keyA = getAuthFileSelectionKey(fileA);
+      const keyB = getAuthFileSelectionKey(fileB);
+
+      const { renderer, focusSpy, selectSpy } = await mountWithInlineSpies('table');
+
+      await act(async () => {
+        renderer.root
+          .findByProps({ 'data-account-priority-trigger': keyA })
+          .props.onClick({ stopPropagation: vi.fn() });
+      });
+      expect(focusSpy).toHaveBeenCalledTimes(1);
+      expect(selectSpy).toHaveBeenCalledTimes(1);
+
+      for (const draft of ['1', '18']) {
+        await act(async () => {
+          renderer.root
+            .findByProps({ 'data-account-priority-input': keyA })
+            .props.onChange({ target: { value: draft } });
+        });
+      }
+      expect(focusSpy).toHaveBeenCalledTimes(1);
+      expect(selectSpy).toHaveBeenCalledTimes(1);
+
+      mocks.batchPatchFields.mockClear();
+      await act(async () => {
+        await renderer.root
+          .findByProps({ 'data-account-priority-input': keyA })
+          .props.onBlur({ currentTarget: { value: '18' } });
+      });
+      expect(mocks.batchPatchFields).toHaveBeenCalledWith([getAuthFilePatchTarget(fileA)], {
+        priority: 18,
+      });
+
+      await act(async () => {
+        renderer.root
+          .findByProps({ 'data-account-priority-trigger': keyB })
+          .props.onClick({ stopPropagation: vi.fn() });
+      });
+      expect(focusSpy).toHaveBeenCalledTimes(2);
+      expect(selectSpy).toHaveBeenCalledTimes(2);
+      expect(focusSpy).toHaveBeenNthCalledWith(2, keyB);
+      expect(selectSpy).toHaveBeenNthCalledWith(2, keyB);
+
+      for (const draft of ['', '-', '-5']) {
+        await act(async () => {
+          renderer.root
+            .findByProps({ 'data-account-priority-input': keyB })
+            .props.onChange({ target: { value: draft } });
+        });
+      }
+      expect(focusSpy).toHaveBeenCalledTimes(2);
+      expect(selectSpy).toHaveBeenCalledTimes(2);
+
+      mocks.batchPatchFields.mockClear();
+      await act(async () => {
+        await renderer.root
+          .findByProps({ 'data-account-priority-input': keyB })
+          .props.onBlur({ currentTarget: { value: '-5' } });
+      });
+      expect(mocks.batchPatchFields).toHaveBeenCalledWith([getAuthFilePatchTarget(fileB)], {
+        priority: -5,
+      });
+    });
+
+    it('rejects cleared empty priority on blur without extra focus/select and restores cleanly', async () => {
+      const targetFile = {
+        ...makeCodexFile('empty-prio.json', 'auth-empty-prio', 'emptyprio@example.com'),
+        priority: 7,
+      };
+      mocks.files = [targetFile];
+      const targetKey = getAuthFileSelectionKey(targetFile);
+      const { renderer, focusSpy, selectSpy } = await mountWithInlineSpies('grid');
+
+      await act(async () => {
+        renderer.root
+          .findByProps({ 'data-account-priority-trigger': targetKey })
+          .props.onClick({ stopPropagation: vi.fn() });
+      });
+      await act(async () => {
+        renderer.root
+          .findByProps({ 'data-account-priority-input': targetKey })
+          .props.onChange({ target: { value: '' } });
+      });
+
+      mocks.batchPatchFields.mockClear();
+      mocks.showNotification.mockClear();
+      await act(async () => {
+        await renderer.root
+          .findByProps({ 'data-account-priority-input': targetKey })
+          .props.onBlur({ currentTarget: { value: '' } });
+      });
+      expect(mocks.batchPatchFields).not.toHaveBeenCalled();
+      expect(mocks.showNotification).toHaveBeenCalledWith('accounts.priority_invalid', 'error');
+      expect(renderer.root.findAllByProps({ 'data-account-priority-input': targetKey })).toHaveLength(
+        0
+      );
+      expect(focusSpy).toHaveBeenCalledTimes(1);
+      expect(selectSpy).toHaveBeenCalledTimes(1);
     });
   });
 });
