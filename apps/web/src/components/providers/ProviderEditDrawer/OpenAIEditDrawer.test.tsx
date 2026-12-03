@@ -2,6 +2,7 @@ import { createElement, type ReactNode } from 'react';
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from 'react-test-renderer';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import i18n from '@/i18n';
+import { OpenAIKeyTestStatusIndicator } from '@/components/providers';
 import { CoolingPolicySelect } from '@/components/providers/CoolingPolicySelect';
 import { ModelInputList } from '@/components/ui/ModelInputList';
 import { hasModelThinkingLevelsClearMarker, hasModelThinkingLevelsEditMarker } from '@/types';
@@ -101,6 +102,194 @@ describe('OpenAIEditDrawer model discovery', () => {
     mocks.apiCallRequest.mockResolvedValue({ statusCode: 200, body: '{}' });
   });
 
+  it.each([
+    'gpt-6.1-terra',
+    'gpt-6.1-sol',
+    'openai:gpt-5.4',
+    'ft:gpt-5-mini:org:custom:id',
+    'o3-mini@latest',
+  ])('tests %s without a legacy model', async (model) => {
+    mocks.getOpenAIProviders.mockResolvedValue([{
+      name: 'official-test', baseUrl: 'https://api.openai.com/v1',
+      apiKeyEntries: [{ apiKey: 'test-key' }], models: [{ name: model }],
+    }]);
+    let renderer!: ReactTestRenderer;
+    await act(async () => {
+      renderer = create(<OpenAIEditDrawer open editIndex={0} disabled={false} onClose={vi.fn()} onSaved={vi.fn()} />);
+    });
+    const label = i18n.t('ai_providers.openai_test_single_action');
+    const button = renderer.root.findAllByType('button').find((node) =>
+      node.findAllByType('span').some((span) => span.children.join('') === label));
+    expect(button).toBeDefined();
+    await act(async () => { await button?.props.onClick(); });
+    expect(mocks.apiCallRequest).toHaveBeenCalledTimes(1);
+    expect(mocks.apiCallRequest.mock.calls[0][1]).toEqual({ timeout: 30_000 });
+    const body = JSON.parse(mocks.apiCallRequest.mock.calls[0][0].data);
+    expect(body).toMatchObject({ model, max_completion_tokens: 128 });
+    expect(body).not.toHaveProperty('max_tokens');
+    expect(renderer.root.findByType(OpenAIKeyTestStatusIndicator).props.status).toBe('success');
+    act(() => renderer.unmount());
+  });
+
+  it.each(['gpt-4o', 'gpt-4.1'])('preserves max_tokens: 5 for legacy model %s', async (model) => {
+    mocks.getOpenAIProviders.mockResolvedValue([{
+      name: 'legacy-test', baseUrl: 'https://api.openai.com/v1',
+      apiKeyEntries: [{ apiKey: 'test-key' }], models: [{ name: model }],
+    }]);
+    let renderer!: ReactTestRenderer;
+    await act(async () => {
+      renderer = create(<OpenAIEditDrawer open editIndex={0} disabled={false} onClose={vi.fn()} onSaved={vi.fn()} />);
+    });
+    const label = i18n.t('ai_providers.openai_test_single_action');
+    const button = renderer.root.findAllByType('button').find((node) =>
+      node.findAllByType('span').some((span) => span.children.join('') === label));
+    expect(button).toBeDefined();
+    await act(async () => { await button?.props.onClick(); });
+    expect(mocks.apiCallRequest).toHaveBeenCalledTimes(1);
+    expect(mocks.apiCallRequest.mock.calls[0][1]).toEqual({ timeout: 30_000 });
+    const body = JSON.parse(mocks.apiCallRequest.mock.calls[0][0].data);
+    expect(body).toMatchObject({ model, max_tokens: 5 });
+    expect(body).not.toHaveProperty('max_completion_tokens');
+    expect(renderer.root.findByType(OpenAIKeyTestStatusIndicator).props.status).toBe('success');
+    act(() => renderer.unmount());
+  });
+
+  it('retries a modern model with max_tokens: 5 when the provider rejects max_completion_tokens', async () => {
+    mocks.getOpenAIProviders.mockResolvedValue([{
+      name: 'compat-fallback', baseUrl: 'https://compat.example/v1',
+      apiKeyEntries: [{ apiKey: 'test-key' }], models: [{ name: 'gpt-6.1-sol' }],
+    }]);
+    mocks.apiCallRequest
+      .mockResolvedValueOnce({
+        statusCode: 400,
+        hasStatusCode: true,
+        header: {},
+        body: { error: { message: "Unknown parameter 'max_completion_tokens'" } },
+        bodyText: '',
+      })
+      .mockResolvedValueOnce({ statusCode: 200, hasStatusCode: true, header: {}, body: {}, bodyText: '{}' });
+    let renderer!: ReactTestRenderer;
+    await act(async () => {
+      renderer = create(<OpenAIEditDrawer open editIndex={0} disabled={false} onClose={vi.fn()} onSaved={vi.fn()} />);
+    });
+    const label = i18n.t('ai_providers.openai_test_single_action');
+    const button = renderer.root.findAllByType('button').find((node) =>
+      node.findAllByType('span').some((span) => span.children.join('') === label));
+    await act(async () => { await button?.props.onClick(); });
+    expect(mocks.apiCallRequest).toHaveBeenCalledTimes(2);
+    expect(JSON.parse(mocks.apiCallRequest.mock.calls[0][0].data)).toMatchObject({
+      model: 'gpt-6.1-sol',
+      max_completion_tokens: 128,
+    });
+    expect(JSON.parse(mocks.apiCallRequest.mock.calls[1][0].data)).toMatchObject({
+      model: 'gpt-6.1-sol',
+      max_tokens: 5,
+    });
+    expect(JSON.parse(mocks.apiCallRequest.mock.calls[1][0].data)).not.toHaveProperty('max_completion_tokens');
+    expect(renderer.root.findByType(OpenAIKeyTestStatusIndicator).props.status).toBe('success');
+    act(() => renderer.unmount());
+  });
+
+  it('tests all configured keys and retries aliased models with 128 completion tokens', async () => {
+    mocks.getOpenAIProviders.mockResolvedValue([{
+      name: 'official-batch',
+      prefix: 'prod',
+      baseUrl: 'https://api.openai.com/v1',
+      headers: { 'X-Org': 'org-1' },
+      apiKeyEntries: [
+        { apiKey: 'k1', proxyUrl: 'http://p1:8080' },
+        { apiKey: '', authIndex: 'idx-2', proxyUrl: 'socks5://p2:1080' },
+      ],
+      models: [{ name: 'my-terra', alias: 'fast-terra' }],
+    }]);
+    mocks.apiCallRequest
+      .mockResolvedValueOnce({
+        statusCode: 400,
+        hasStatusCode: true,
+        header: {},
+        body: { error: { param: 'max_tokens', code: 'unsupported_parameter', message: 'Use max_completion_tokens instead.' } },
+        bodyText: '',
+      })
+      .mockResolvedValueOnce({
+        statusCode: 400,
+        hasStatusCode: true,
+        header: {},
+        body: { error: { param: 'max_tokens', code: 'unsupported_parameter', message: 'Use max_completion_tokens instead.' } },
+        bodyText: '',
+      })
+      .mockResolvedValue({ statusCode: 200, hasStatusCode: true, header: {}, body: {}, bodyText: '{}' });
+    let renderer!: ReactTestRenderer;
+    await act(async () => {
+      renderer = create(<OpenAIEditDrawer open editIndex={0} disabled={false} onClose={vi.fn()} onSaved={vi.fn()} />);
+    });
+    const label = i18n.t('ai_providers.openai_test_all_action');
+    const button = renderer.root.findAllByType('button').find((node) =>
+      node.findAllByType('span').some((span) => span.children.join('') === label));
+    expect(button).toBeDefined();
+    await act(async () => { await button?.props.onClick(); });
+    expect(mocks.apiCallRequest).toHaveBeenCalledTimes(4);
+    expect(JSON.parse(mocks.apiCallRequest.mock.calls[0][0].data)).toMatchObject({ model: 'my-terra', max_tokens: 5 });
+    expect(JSON.parse(mocks.apiCallRequest.mock.calls[2][0].data)).toMatchObject({ model: 'my-terra', max_completion_tokens: 128 });
+    expect(mocks.apiCallRequest.mock.calls[2][0]).toMatchObject({
+      proxyUrl: 'http://p1:8080',
+      header: { 'Content-Type': 'application/json', 'X-Org': 'org-1', Authorization: 'Bearer k1' },
+    });
+    expect(mocks.apiCallRequest.mock.calls[2][1]).toEqual({ timeout: 30_000 });
+    expect(mocks.apiCallRequest.mock.calls[3][0]).toMatchObject({
+      authIndex: 'idx-2',
+      proxyUrl: 'socks5://p2:1080',
+      header: { 'Content-Type': 'application/json', 'X-Org': 'org-1' },
+    });
+    expect(mocks.apiCallRequest.mock.calls[3][1]).toEqual({ timeout: 30_000 });
+    expect(renderer.root.findByProps({ className: 'status-badge success' })).toBeDefined();
+    act(() => renderer.unmount());
+  });
+
+  it('does not retry forbidden HTTP 401, unsupported_value, or timeout errors', async () => {
+    mocks.getOpenAIProviders.mockResolvedValue([{
+      name: 'error-cases', baseUrl: 'https://api.openai.com/v1',
+      apiKeyEntries: [{ apiKey: 'test-key' }], models: [{ name: 'gpt-5.4' }],
+    }]);
+    let renderer!: ReactTestRenderer;
+    await act(async () => {
+      renderer = create(<OpenAIEditDrawer open editIndex={0} disabled={false} onClose={vi.fn()} onSaved={vi.fn()} />);
+    });
+    const label = i18n.t('ai_providers.openai_test_single_action');
+    const getButton = () => renderer.root.findAllByType('button').find((node) =>
+      node.findAllByType('span').some((span) => span.children.join('') === label));
+
+    mocks.apiCallRequest.mockResolvedValueOnce({
+      statusCode: 401,
+      hasStatusCode: true,
+      header: {},
+      body: { error: { message: 'max_completion_tokens not supported' } },
+      bodyText: '',
+    });
+    await act(async () => { await getButton()?.props.onClick(); });
+    expect(mocks.apiCallRequest).toHaveBeenCalledTimes(1);
+    expect(renderer.root.findByType(OpenAIKeyTestStatusIndicator).props.status).toBe('error');
+
+    mocks.apiCallRequest.mockClear();
+    mocks.apiCallRequest.mockResolvedValueOnce({
+      statusCode: 400,
+      hasStatusCode: true,
+      header: {},
+      body: { error: { param: 'max_completion_tokens', code: 'unsupported_value', message: 'Unsupported value' } },
+      bodyText: '',
+    });
+    await act(async () => { await getButton()?.props.onClick(); });
+    expect(mocks.apiCallRequest).toHaveBeenCalledTimes(1);
+    expect(renderer.root.findByType(OpenAIKeyTestStatusIndicator).props.status).toBe('error');
+
+    mocks.apiCallRequest.mockClear();
+    mocks.apiCallRequest.mockRejectedValueOnce(new Error('timeout'));
+    await act(async () => { await getButton()?.props.onClick(); });
+    expect(mocks.apiCallRequest).toHaveBeenCalledTimes(1);
+    expect(renderer.root.findByType(OpenAIKeyTestStatusIndicator).props.status).toBe('error');
+
+    act(() => renderer.unmount());
+  });
+
   it('tests and saves an OpenAI-compatible provider without an API key', async () => {
     mocks.getOpenAIProviders.mockResolvedValue([{
       name: 'local-anonymous',
@@ -133,6 +322,25 @@ describe('OpenAIEditDrawer model discovery', () => {
     };
     expect(request.header).toEqual({ 'Content-Type': 'application/json' });
     expect(request.authIndex).toBeUndefined();
+
+    mocks.apiCallRequest.mockClear();
+    const testAllLabel = i18n.t('ai_providers.openai_test_all_action');
+    const testAllButton = renderer!.root.findAllByType('button').find((button) =>
+      button.findAllByType('span').some((span) => span.children.join('') === testAllLabel)
+    );
+    expect(testAllButton).toBeDefined();
+    expect(testAllButton?.props.disabled).not.toBe(true);
+    await act(async () => {
+      await testAllButton?.props.onClick();
+    });
+    expect(mocks.apiCallRequest).toHaveBeenCalledWith(
+      expect.objectContaining({
+        authIndex: undefined,
+        proxyUrl: undefined,
+        header: { 'Content-Type': 'application/json' },
+      }),
+      { timeout: 30_000 }
+    );
 
     await act(async () => {
       await findSaveButton(renderer!.root)?.props.onClick();
