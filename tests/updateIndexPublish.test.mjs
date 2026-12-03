@@ -340,13 +340,13 @@ const v2Pairing = (tag) => ({
   source_commit: v2Sha,
   platforms: ['linux/amd64', 'linux/arm64'],
   cpa: {
-    version: '8.0.55',
+    version: '8.1.12',
     artifacts: {
       'linux/amd64': {
-        artifact_id: 'sha256:e48c85c75a19adae186cbee590f6e6143fd8085417d8066b545e8533877175f7',
+        artifact_id: 'sha256:7ab39886b124b7841534de2473cb56d2e06f3a645d9833b4e6587beb62f89c74',
       },
       'linux/arm64': {
-        artifact_id: 'sha256:4a5b43cc3700d36c72b7c1953e9b11eca0888c13b789ea2f99471117504a7d5d',
+        artifact_id: 'sha256:6dbfa3b75bdbf6cb7ac082e28e6c81f6824b0a6efb708ef320fe380fe866d385',
       },
     },
   },
@@ -397,7 +397,7 @@ const v2Notes = (tag) =>
       minimum_direct_upgrade_version: 'v2.0.0-beta.1',
       upgrade_guide_url: 'https://cpamp-docs.seakee.dev/next/operations/update.html',
     },
-    compatibility: { minimum_cpa_version: 'v8.0.55' },
+    compatibility: { minimum_cpa_version: 'v8.1.12' },
   }) +
   '\n-->';
 const slotBytesCache = new Map();
@@ -1167,6 +1167,8 @@ describe('v2 beta update index rehearsal', () => {
     const dualBeta3Tag = 'v2.0.0-beta.3';
     const dualBeta3Info = makeV2Info(dualBeta3Tag);
     const dualBeta3Payload = JSON.stringify(dualBeta3Info);
+    expect(legacyFixtureInfo.compatibility.minimum_cpa_version).toBe('v8.0.55');
+    expect(dualBeta3Info.compatibility.minimum_cpa_version).toBe('v8.1.12');
     const legacyImages = legacyFixtureInfo.distribution.docker.images;
     const dualImages = dualBeta3Info.distribution.docker.images;
     const legacyAssets = expectedReleaseAssetNames(v2Tag, {

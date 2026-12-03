@@ -924,7 +924,7 @@ describe('Full Web upgrade wizard', () => {
     const digest = 'sha256:' + 'd'.repeat(64);
     const makeArtifactStatus = (overrides: Partial<ArtifactStatus> = {}): ArtifactStatus => ({
       schemaVersion: 1,
-      pinned: { version: '8.0.55', artifactId: digest },
+      pinned: { version: '8.1.12', artifactId: digest },
       active: null,
       required: true,
       operation: null,
@@ -1773,7 +1773,7 @@ describe('Full Web upgrade wizard', () => {
     const artifactTransport: ArtifactTransport = {
       readStatus: vi.fn<ArtifactTransport['readStatus']>(async () => ({
         schemaVersion: 1,
-        pinned: { version: '8.0.55', artifactId: digest },
+        pinned: { version: '8.1.12', artifactId: digest },
         active: null,
         required: true,
         operation: null,
@@ -2033,7 +2033,7 @@ describe('Full Web upgrade wizard', () => {
     const artifact: ArtifactTransport = {
       readStatus: vi.fn<ArtifactTransport['readStatus']>(async () => ({
         schemaVersion: 1,
-        pinned: { version: '8.0.55', artifactId: digest },
+        pinned: { version: '8.1.12', artifactId: digest },
         active: { artifactId: digest, origin: 'acquired' },
         required: false,
         operation: null,
@@ -2202,7 +2202,7 @@ describe('Full Web upgrade wizard', () => {
     const artifact: ArtifactTransport = {
       readStatus: vi.fn<ArtifactTransport['readStatus']>(async () => ({
         schemaVersion: 1,
-        pinned: { version: '8.0.55', artifactId: digest },
+        pinned: { version: '8.1.12', artifactId: digest },
         active: null,
         required: true,
         operation: null,
@@ -2437,7 +2437,7 @@ describe('Full Web upgrade wizard', () => {
     const digest = 'sha256:' + 'c'.repeat(64);
     const unreadyArtifact: ArtifactStatus = {
       schemaVersion: 1,
-      pinned: { version: '8.0.55', artifactId: digest },
+      pinned: { version: '8.1.12', artifactId: digest },
       active: null,
       required: true,
       operation: null,
@@ -2445,7 +2445,7 @@ describe('Full Web upgrade wizard', () => {
     };
     const readyArtifact: ArtifactStatus = {
       schemaVersion: 1,
-      pinned: { version: '8.0.55', artifactId: digest },
+      pinned: { version: '8.1.12', artifactId: digest },
       active: { artifactId: digest, origin: 'acquired' },
       required: false,
       operation: null,
@@ -3034,7 +3034,7 @@ describe('Full Web upgrade wizard', () => {
     const artifactTransport: ArtifactTransport = {
       readStatus: vi.fn<ArtifactTransport['readStatus']>(async () => ({
         schemaVersion: 1,
-        pinned: { version: '8.0.55', artifactId: digest },
+        pinned: { version: '8.1.12', artifactId: digest },
         active: null,
         required: true,
         operation: null,

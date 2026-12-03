@@ -12,8 +12,8 @@ import sys
 from unittest.mock import patch
 
 REPO = Path(__file__).resolve().parents[1]
-OFFICIAL_SHA = "e48c85c75a19adae186cbee590f6e6143fd8085417d8066b545e8533877175f7"
-OFFICIAL_ARM64_SHA = "4a5b43cc3700d36c72b7c1953e9b11eca0888c13b789ea2f99471117504a7d5d"
+OFFICIAL_SHA = "7ab39886b124b7841534de2473cb56d2e06f3a645d9833b4e6587beb62f89c74"
+OFFICIAL_ARM64_SHA = "6dbfa3b75bdbf6cb7ac082e28e6c81f6824b0a6efb708ef320fe380fe866d385"
 
 
 def stage_renderer(root, fixture_sha, fixture_arm64_sha=None):

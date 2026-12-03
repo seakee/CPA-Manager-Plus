@@ -1,4 +1,4 @@
-# Official v8 pin shared by the default bundle and private amd64 proofs.
+# Official v8 pin shared by the default bundle and private amd64/arm64 proofs.
 # No version/hash override is accepted for this pin.
 FROM --platform=$BUILDPLATFORM alpine:3.21 AS cpa-v8-download
 
@@ -19,16 +19,16 @@ RUN set -eu; \
     test "$TARGETOS" = "linux"; \
     case "$TARGETARCH" in \
       amd64) asset_arch="amd64"; \
-        archive_sha256="4cd593251db85e50c820f42e6ea5cecdd05f902201d3dbdb025671d4f306a123"; \
-        executable_sha256="e48c85c75a19adae186cbee590f6e6143fd8085417d8066b545e8533877175f7" ;; \
+        archive_sha256="0632a5ddb077b2ed2e8be4545a555407d2117da2e976dd80ec200116817e42ec"; \
+        executable_sha256="7ab39886b124b7841534de2473cb56d2e06f3a645d9833b4e6587beb62f89c74" ;; \
       arm64) asset_arch="aarch64"; \
-        archive_sha256="62c136d7c6ee03cedebaad4be3e7fb9bcf14d095c96597fd92e68554c2a785c5"; \
-        executable_sha256="4a5b43cc3700d36c72b7c1953e9b11eca0888c13b789ea2f99471117504a7d5d" ;; \
+        archive_sha256="365bf58cf027b94e4d29dc478932bbd1e4ee909beba00c7c39ad04d922d534ab"; \
+        executable_sha256="6dbfa3b75bdbf6cb7ac082e28e6c81f6824b0a6efb708ef320fe380fe866d385" ;; \
       *) echo "unsupported official CPA v8 target: $TARGETOS/$TARGETARCH (no v7 fallback)" >&2; exit 1 ;; \
     esac; \
-    asset_name="CLIProxyAPI_8.0.55_linux_${asset_arch}.tar.gz"; \
+    asset_name="CLIProxyAPI_8.1.12_linux_${asset_arch}.tar.gz"; \
     apk add --no-cache ca-certificates wget; \
-    wget -qO "/tmp/${asset_name}" "https://github.com/router-for-me/CLIProxyAPI/releases/download/v8.0.55/${asset_name}"; \
+    wget -qO "/tmp/${asset_name}" "https://github.com/router-for-me/CLIProxyAPI/releases/download/v8.1.12/${asset_name}"; \
     printf '%s  %s\n' "$archive_sha256" "/tmp/${asset_name}" | sha256sum -c -; \
     mkdir -p /out; \
     tar -xOzf "/tmp/${asset_name}" cli-proxy-api > /out/cli-proxy-api; \
@@ -36,7 +36,7 @@ RUN set -eu; \
     tar -xOzf "/tmp/${asset_name}" LICENSE > /out/CPA-LICENSE; \
     test -s /out/CPA-LICENSE; \
     chmod 0755 /out/cli-proxy-api; \
-    printf '{"schemaVersion":1,"engine":"cpa","version":"8.0.55","artifactId":"sha256:%s"}\n' \
+    printf '{"schemaVersion":1,"engine":"cpa","version":"8.1.12","artifactId":"sha256:%s"}\n' \
       "$executable_sha256" > /out/cpa-artifact.json; \
     chmod 0444 /out/cpa-artifact.json /out/CPA-LICENSE
 
@@ -304,7 +304,7 @@ EXPOSE 18317
 HEALTHCHECK --interval=5s --timeout=3s --retries=3 CMD ["sh", "-c", "nc -z 127.0.0.1 18317 && nc -z 127.0.0.1 18319 && nc -z 127.0.0.1 9081"]
 ENTRYPOINT ["/usr/local/bin/cpamp-launcher"]
 
-# Default v2 full bundle: slim + official pinned CPA v8.0.55.
+# Default v2 full bundle: slim + official pinned CPA v8.1.12.
 FROM slim AS full
 COPY --from=cpa-v8-download /out/cli-proxy-api /usr/local/bin/cli-proxy-api
 COPY --from=full-evidence /image/usr/local/share/licenses/cli-proxy-api/LICENSE /usr/local/share/licenses/cli-proxy-api/LICENSE

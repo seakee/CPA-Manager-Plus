@@ -442,7 +442,7 @@ describe('upgrade authentication lifecycle', () => {
         if (url.endsWith('/installation/upgrade/runtime/artifact')) {
           return Response.json({
             schemaVersion: 1,
-            pinned: { version: '8.0.55', artifactId: digest },
+            pinned: { version: '8.1.12', artifactId: digest },
             active: null,
             required: true,
             operation: null,
@@ -521,7 +521,7 @@ describe('upgrade authentication lifecycle', () => {
       };
       const artifact = {
         schemaVersion: 1,
-        pinned: { version: '8.0.55', artifactId: digest },
+        pinned: { version: '8.1.12', artifactId: digest },
         active: null,
         required: true,
         operation: null,

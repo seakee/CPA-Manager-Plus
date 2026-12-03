@@ -514,7 +514,7 @@ async function adoptServer(
       return Response.json({
         schemaVersion: 1,
         pinned: {
-          version: '8.0.55',
+          version: '8.1.12',
           artifactId: runtime.activeGatewayArtifact.artifactId,
         },
         active: {

@@ -17,6 +17,7 @@ import {
   v2EmbeddedComposeFilename,
   v2PairingFilename,
   v2MinimumCPAVersion,
+  v2LegacyMinimumCPAVersions,
   v2SupportedModes,
   v2Platforms,
   v2ImageRegistries,
@@ -483,7 +484,9 @@ const contentFor = (tag, metadata, repositoryUrl = repository, languages = ['zh'
   ),
 });
 
-const validateV2NotesMetadata = (metadata) => {
+const v2LegacySingleArchTags = new Set(['v2.0.0-beta.1', 'v2.0.0-beta.2']);
+
+const validateV2NotesMetadata = (metadata, tag) => {
   for (const language of v2ReleaseLanguages) {
     const summary = metadata.summary?.[language];
     if (typeof summary !== 'string' || !summary.trim() || Buffer.byteLength(summary, 'utf8') > 4096)
@@ -505,7 +508,11 @@ const validateV2NotesMetadata = (metadata) => {
       throw new Error('Invalid v2 minimum_direct_upgrade_version');
     parseVersion(metadata.update.minimum_direct_upgrade_version);
   }
-  if (metadata.compatibility?.minimum_cpa_version !== v2MinimumCPAVersion)
+  const actualMinimumCPAVersion = metadata.compatibility?.minimum_cpa_version;
+  const allowLegacyMinimumCPA =
+    v2LegacySingleArchTags.has(tag) &&
+    v2LegacyMinimumCPAVersions.includes(actualMinimumCPAVersion);
+  if (actualMinimumCPAVersion !== v2MinimumCPAVersion && !allowLegacyMinimumCPA)
     throw new Error(
       `v2 beta release notes must declare minimum_cpa_version ${v2MinimumCPAVersion}`
     );
@@ -517,7 +524,7 @@ export function validateReleaseMetadata(tag, chineseNotes, options = {}) {
   assertBooleanOption(options, 'dryRun');
   const version = assertSupportedVersion(tag, options);
   const metadata = parseUpdateMetadata(chineseNotes);
-  if (version.core[0] === '2') validateV2NotesMetadata(metadata);
+  if (version.core[0] === '2') validateV2NotesMetadata(metadata, tag);
   return metadata;
 }
 

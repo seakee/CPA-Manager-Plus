@@ -276,7 +276,7 @@ describe('Immutable v2 Embedded compose and pairing contracts', () => {
     const canonical = {
       schemaVersion: 1,
       engine: 'cpa',
-      version: '8.0.55',
+      version: '8.1.12',
       artifactId: EXPECTED_CPA_ARTIFACT_ID,
     };
     expect(() =>
@@ -284,8 +284,8 @@ describe('Immutable v2 Embedded compose and pairing contracts', () => {
     ).not.toThrow();
     for (const artifact of [
       { ...canonical, note: 'extra' },
-      { schemaVersion: 1, engine: 'cpa', version: '8.0.55' },
-      { ...canonical, version: '8.0.54' },
+      { schemaVersion: 1, engine: 'cpa', version: '8.1.12' },
+      { ...canonical, version: '8.0.55' },
     ]) {
       expect(() =>
         assertCanonicalCpaArtifact(artifact, EXPECTED_CPA_ARTIFACT_ID, EXPECTED_CPA_ARTIFACT_ID)
@@ -315,7 +315,7 @@ describe('Immutable v2 Embedded compose and pairing contracts', () => {
       source_commit: sourceCommit,
       platforms: ['linux/amd64', 'linux/arm64'],
       cpa: {
-        version: '8.0.55',
+        version: '8.1.12',
         artifacts: {
           'linux/amd64': { artifact_id: `sha256:${fixture.sha}` },
           'linux/arm64': { artifact_id: `sha256:${fixture.arm64Sha}` },
@@ -813,16 +813,16 @@ describe('Immutable v2 Embedded compose and pairing contracts', () => {
       )
     ).toEqual([]);
     expect(EXPECTED_CPA_SHA256).toBe(
-      'e48c85c75a19adae186cbee590f6e6143fd8085417d8066b545e8533877175f7'
+      '7ab39886b124b7841534de2473cb56d2e06f3a645d9833b4e6587beb62f89c74'
     );
     expect(EXPECTED_CPA_ARTIFACT_ID).toBe(
-      'sha256:e48c85c75a19adae186cbee590f6e6143fd8085417d8066b545e8533877175f7'
+      'sha256:7ab39886b124b7841534de2473cb56d2e06f3a645d9833b4e6587beb62f89c74'
     );
     expect(EXPECTED_CPA_ARM64_SHA256).toBe(
-      '4a5b43cc3700d36c72b7c1953e9b11eca0888c13b789ea2f99471117504a7d5d'
+      '6dbfa3b75bdbf6cb7ac082e28e6c81f6824b0a6efb708ef320fe380fe866d385'
     );
     expect(EXPECTED_CPA_ARM64_ARTIFACT_ID).toBe(
-      'sha256:4a5b43cc3700d36c72b7c1953e9b11eca0888c13b789ea2f99471117504a7d5d'
+      'sha256:6dbfa3b75bdbf6cb7ac082e28e6c81f6824b0a6efb708ef320fe380fe866d385'
     );
 
     // (b) After synthetic fixture rendering, every public production check still uses the constant official pin
@@ -889,7 +889,7 @@ describe('Immutable v2 Embedded compose and pairing contracts', () => {
 
       expect(() =>
         mod.verifyOciArchiveAgainstRoleEvidence(fullTar, 'full', evidence)
-      ).toThrow(/official CPA v8\.0\.55 executable hash mismatch/);
+      ).toThrow(/official CPA v8\.1\.12 executable hash mismatch/);
       expect(() =>
         mod.resolveFullWebAndApiMetadata(evidence, { evidenceDir: fixtureDir })
       ).toThrow(/OCI archive CPA artifact manifest mismatch/);

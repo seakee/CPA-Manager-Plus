@@ -25,6 +25,7 @@ describe('accountModelRules', () => {
     ['8.0.33', 'override'],
     ['v8.0.45', 'override'],
     ['v8.0.55', 'override'],
+    ['v8.1.12', 'override'],
     ['v8.1.0', 'override'],
     ['v8.0.31-12-gabc1234', 'merge'],
     ['v8.0.32-0-gabc1234', 'merge'],
@@ -62,8 +63,8 @@ describe('accountModelRules', () => {
     ]);
   });
 
-  it('applies override precedence on the embedded CPA v8.0.55 baseline', () => {
-    const priority = getAccountModelExclusionPriority('v8.0.55');
+  it('applies override precedence on the embedded CPA v8.1.12 baseline', () => {
+    const priority = getAccountModelExclusionPriority('v8.1.12');
     expect(priority).toBe('override');
     const projection = buildAccountModelRuleProjection({
       provider: 'codex',

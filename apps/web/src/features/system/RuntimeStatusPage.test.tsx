@@ -88,7 +88,7 @@ describe('RuntimeStatusPage artifact origin display', () => {
       'bundled',
       {
         schemaVersion: 1,
-        pinned: { version: '8.0.55', artifactId: DIGEST },
+        pinned: { version: '8.1.12', artifactId: DIGEST },
         active: { artifactId: DIGEST, origin: 'bundled' },
         required: false,
         operation: null,
@@ -100,7 +100,7 @@ describe('RuntimeStatusPage artifact origin display', () => {
       'acquired',
       {
         schemaVersion: 1,
-        pinned: { version: '8.0.55', artifactId: DIGEST },
+        pinned: { version: '8.1.12', artifactId: DIGEST },
         active: { artifactId: DIGEST, origin: 'acquired' },
         required: false,
         operation: null,
@@ -112,7 +112,7 @@ describe('RuntimeStatusPage artifact origin display', () => {
       'required',
       {
         schemaVersion: 1,
-        pinned: { version: '8.0.55', artifactId: DIGEST },
+        pinned: { version: '8.1.12', artifactId: DIGEST },
         active: null,
         required: true,
         operation: null,
