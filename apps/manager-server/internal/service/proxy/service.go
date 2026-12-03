@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/seakee/cpa-manager-plus/apps/manager-server/internal/model"
+	"github.com/seakee/cpa-manager-plus/apps/manager-server/internal/service/cpa"
 	"github.com/seakee/cpa-manager-plus/apps/manager-server/internal/service/cpaauthfiles"
 	"github.com/seakee/cpa-manager-plus/apps/manager-server/internal/service/managerconfig"
 	"github.com/seakee/cpa-manager-plus/apps/manager-server/internal/store"
@@ -213,6 +214,10 @@ func (s *Service) proxyToSavedSetup(w http.ResponseWriter, r *http.Request, writ
 	target, err := url.Parse(setup.CPAUpstreamURL)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err)
+		return
+	}
+	if err := cpa.ValidateUpstreamHost(target.String()); err != nil {
+		writeError(w, http.StatusBadRequest, err)
 		return
 	}
 	if rewritePluginOrigin {
@@ -1403,6 +1408,10 @@ func (s *Service) ProxyModelList(w http.ResponseWriter, r *http.Request, writeEr
 	target, err := url.Parse(setup.CPAUpstreamURL)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err)
+		return
+	}
+	if err := cpa.ValidateUpstreamHost(target.String()); err != nil {
+		writeError(w, http.StatusBadRequest, err)
 		return
 	}
 	proxy := httputil.NewSingleHostReverseProxy(target)
