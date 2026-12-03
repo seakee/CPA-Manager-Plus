@@ -15,10 +15,19 @@ import (
 	"github.com/seakee/cpa-manager-plus/apps/runtime-supervisor/internal/readiness"
 )
 
+func isSupportedPrivateRuntimePlatform(goos, goarch string) bool {
+	return goos == "linux" && (goarch == "amd64" || goarch == "arm64")
+}
+
+func isValidPrivateRuntimeObservation(goarch string, o *artifact.Observation) bool {
+	expectedArtifact, ok := privateconfig.ExpectedArtifactForArch(goarch)
+	return ok && o != nil && string(o.ArtifactID) == expectedArtifact && o.Version == privateconfig.Version
+}
+
 // This private profile deliberately has no update, selection or adoption path.
 // The ordinary qualified Runtime composition remains byte-for-byte unchanged.
 func newPrivateRuntimeHandler(ctx context.Context, cfg config) (*runtimeHandler, error) {
-	if !cfg.privateConfiguration || os.Geteuid() != 0 || runtime.GOOS != "linux" || runtime.GOARCH != "amd64" ||
+	if !cfg.privateConfiguration || os.Geteuid() != 0 || !isSupportedPrivateRuntimePlatform(runtime.GOOS, runtime.GOARCH) ||
 		cfg.addr != "127.0.0.1:9081" || cfg.runtimeIdentity != "embedded-auth-proof" ||
 		cfg.cpaAddr != "127.0.0.1:8317" || cfg.journalPath != "/runtime/supervisor/operations.sqlite" ||
 		cfg.cpaExecutable != "/usr/local/bin/cli-proxy-api" ||
@@ -39,8 +48,7 @@ func newPrivateRuntimeHandler(ctx context.Context, cfg config) (*runtimeHandler,
 		if e := observed.RefreshFrom(cfg.cpaExecutable, cfg.cpaArtifactManifest); e != nil {
 			return e
 		}
-		o := observed.Observation()
-		if o == nil || string(o.ArtifactID) != privateconfig.Artifact || o.Version != "8.0.55" {
+		if !isValidPrivateRuntimeObservation(runtime.GOARCH, observed.Observation()) {
 			return privateconfig.ErrStop
 		}
 		return nil

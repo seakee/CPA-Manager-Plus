@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"path"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -19,11 +20,23 @@ import (
 )
 
 const (
-	privateCPAArtifact     = "sha256:e48c85c75a19adae186cbee590f6e6143fd8085417d8066b545e8533877175f7"
-	privateRuntimeIdentity = "embedded-auth-proof"
-	privateCPAAddress      = "127.0.0.1:8317"
-	maxResponseBytes       = 1 << 20
+	privateCPAArtifactAMD64 = "sha256:" + AcceptedLegacyManagedBinarySHA256
+	privateCPAArtifactARM64 = "sha256:" + AcceptedLegacyManagedARM64BinarySHA256
+	privateRuntimeIdentity  = "embedded-auth-proof"
+	privateCPAAddress       = "127.0.0.1:8317"
+	maxResponseBytes        = 1 << 20
 )
+
+func privateCPAArtifactForArch(goarch string) string {
+	switch goarch {
+	case "amd64":
+		return privateCPAArtifactAMD64
+	case "arm64":
+		return privateCPAArtifactARM64
+	default:
+		return ""
+	}
+}
 
 var (
 	ErrProofUnavailable = errors.New("private key application proof unavailable")
@@ -168,7 +181,7 @@ func (t *Transport) InstallOne(ctx context.Context, proof TargetProof, managemen
 		if proof.ArtifactID == "" {
 			return unknown, ErrProofUnavailable
 		}
-	} else if !proof.Disposable || !proof.SourceExclusive || proof.Identity != privateRuntimeIdentity || proof.ArtifactID != privateCPAArtifact {
+	} else if expected := privateCPAArtifactForArch(runtime.GOARCH); expected == "" || !proof.Disposable || !proof.SourceExclusive || proof.Identity != privateRuntimeIdentity || proof.ArtifactID != expected {
 		return unknown, ErrProofUnavailable
 	}
 	if t.client == nil || !proof.Ready || proof.ExpiresAtMS <= time.Now().UnixMilli() || proof.Generation == 0 || len(managementKey) < 32 || len(managementKey) > 72 || len(stagedSecret) != 73 || stagedSecret[:9] != "cpamp_sk_" || !validHex(stagedSecret[9:]) || !printable(managementKey) {

@@ -37,3 +37,16 @@ func TestPermitSeparatesS2AAndS2BHostSource(t *testing.T) {
 		t.Fatal("S2-B fell back to blank or synthetic seed")
 	}
 }
+
+func TestHostPermitPlatformSupportsDualArchLinuxOnly(t *testing.T) {
+	for _, allowed := range [][2]string{{"linux", "amd64"}, {"linux", "arm64"}} {
+		if !isSupportedHostPermitPlatform(allowed[0], allowed[1]) {
+			t.Fatalf("expected %s/%s host permit platform to be supported", allowed[0], allowed[1])
+		}
+	}
+	for _, denied := range [][2]string{{"linux", "386"}, {"linux", "riscv64"}, {"darwin", "amd64"}, {"darwin", "arm64"}, {"windows", "amd64"}} {
+		if isSupportedHostPermitPlatform(denied[0], denied[1]) {
+			t.Fatalf("expected %s/%s host permit platform to be rejected", denied[0], denied[1])
+		}
+	}
+}

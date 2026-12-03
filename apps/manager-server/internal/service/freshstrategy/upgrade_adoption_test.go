@@ -183,3 +183,48 @@ func TestAdmittedCompletedUpgradeAdoptionArtifactIDAcceptsCurrentAndRetiredLinea
 		}
 	})
 }
+
+// TestUpgradeAdoptionAuthorityDualArchSynthetic validates upgrade adoption
+// derivation and retired-artifact admission across both linux/amd64 and
+// linux/arm64 using synthetic schemaVersion 2 records, independent of the
+// checked-in consumer.json snapshot.
+func TestUpgradeAdoptionAuthorityDualArchSynthetic(t *testing.T) {
+	_, files := allAcceptedConsumerFixture(t)
+	retiredV8055 := model.RuntimeArtifactID("sha256:e48c85c75a19adae186cbee590f6e6143fd8085417d8066b545e8533877175f7")
+	unqualified := model.RuntimeArtifactID("sha256:" + strings.Repeat("ab", 32))
+	for _, platform := range requiredQualificationPlatforms {
+		t.Run(platform, func(t *testing.T) {
+			_, _, wantBinary, _ := realCPA8PlatformProfile(t, platform)
+			wantArtifact := model.RuntimeArtifactID("sha256:" + wantBinary)
+			consumers, err := loadProductionQualificationForPlatform(files, platform)
+			if err != nil {
+				t.Fatalf("load %s: %v", platform, err)
+			}
+			artifact, decisions, err := qualifiedUpgradeAdoptionAuthorityFrom(consumers)
+			if err != nil || artifact != wantArtifact {
+				t.Fatalf("%s authority = (%q, %v), want %q", platform, artifact, err, wantArtifact)
+			}
+			gotRefs := make([]bootstrap.ResourceRef, 0, len(decisions))
+			for _, d := range decisions {
+				gotRefs = append(gotRefs, d.ResourceRef)
+			}
+			if !slices.Equal(gotRefs, upgradeAdoptionRefs) {
+				t.Fatalf("%s refs = %v, want %v", platform, gotRefs, upgradeAdoptionRefs)
+			}
+			if ok, err := admittedCompletedUpgradeAdoptionArtifactIDFrom(consumers, retiredUpgradeAdoptionArtifacts, wantArtifact); err != nil || !ok {
+				t.Fatalf("%s current artifact admission = (%v, %v), want (true, nil)", platform, ok, err)
+			}
+			if ok, err := admittedCompletedUpgradeAdoptionArtifactIDFrom(consumers, retiredUpgradeAdoptionArtifacts, retiredV8055); err != nil || !ok {
+				t.Fatalf("%s retired v8.0.55 artifact admission = (%v, %v), want (true, nil)", platform, ok, err)
+			}
+			if ok, err := admittedCompletedUpgradeAdoptionArtifactIDFrom(consumers, retiredUpgradeAdoptionArtifacts, unqualified); err != nil || ok {
+				t.Fatalf("%s unqualified artifact admission = (%v, %v), want (false, nil)", platform, ok, err)
+			}
+			// Missing network consumer must fail closed.
+			delete(consumers, consumerKey{Strategy: bootstrap.AdoptExisting, Class: bootstrap.AdoptNetworkExisting})
+			if _, _, err := qualifiedUpgradeAdoptionAuthorityFrom(consumers); !errors.Is(err, errProductionQualification) {
+				t.Fatalf("%s missing network consumer produced %v, want opaque refusal", platform, err)
+			}
+		})
+	}
+}

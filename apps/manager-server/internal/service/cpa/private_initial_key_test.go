@@ -15,7 +15,7 @@ import (
 const proofConfig = `{"config-version":8,"server":{"host":"127.0.0.1","port":8317},"management":{"allow-remote":false,"secret-key":"protected","disable-control-panel":true,"disable-auto-update-panel":true},"access":{"api-keys":[]},"oauth":{"auth-dir":"/runtime/gateway/auth"},"plugins":{"enabled":false,"dir":"/runtime/gateway/plugins"},"observability":{"logs":{"logging-to-file":false},"usage":{"usage-statistics-enabled":false}}}`
 
 func goodProof() TargetProof {
-	return TargetProof{Identity: privateRuntimeIdentity, Generation: 1, ArtifactID: privateCPAArtifact, Ready: true, Disposable: true, SourceExclusive: true, ExpiresAtMS: time.Now().Add(time.Minute).UnixMilli()}
+	return TargetProof{Identity: privateRuntimeIdentity, Generation: 1, ArtifactID: PrivateKeyArtifact, Ready: true, Disposable: true, SourceExclusive: true, ExpiresAtMS: time.Now().Add(time.Minute).UnixMilli()}
 }
 func testSecret() string     { return "cpamp_sk_" + strings.Repeat("a", 64) }
 func testManagement() string { return strings.Repeat("m", 32) }

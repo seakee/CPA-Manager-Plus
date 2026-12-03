@@ -412,3 +412,22 @@ func TestFullFileValidationPreservesSecretsOpaqueDataAndPresence(t *testing.T) {
 		})
 	}
 }
+
+func TestExpectedArtifactForArchSupportsDualArchAndFailsClosed(t *testing.T) {
+	amd64ID, ok := ExpectedArtifactForArch("amd64")
+	if !ok || amd64ID != ArtifactAMD64 {
+		t.Fatalf("unexpected amd64 artifact: %q ok=%v", amd64ID, ok)
+	}
+	arm64ID, ok := ExpectedArtifactForArch("arm64")
+	if !ok || arm64ID != ArtifactARM64 {
+		t.Fatalf("unexpected arm64 artifact: %q ok=%v", arm64ID, ok)
+	}
+	if amd64ID == arm64ID {
+		t.Fatal("amd64 and arm64 artifact IDs must be distinct")
+	}
+	for _, unsupported := range []string{"", "386", "arm", "riscv64"} {
+		if id, ok := ExpectedArtifactForArch(unsupported); ok || id != "" {
+			t.Fatalf("unsupported arch %q admitted: %q ok=%v", unsupported, id, ok)
+		}
+	}
+}

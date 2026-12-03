@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"mime"
 	"net/http"
+	"runtime"
 	"strings"
 	"time"
 )
@@ -44,17 +45,39 @@ const (
 // accepted by the Fresh legacy transition. CPAMP v2 does not support CPA below
 // v8; this is deliberately an exact v8 profile, not a version range: pre-v8
 // releases (v6/v7) and unpinned v8 releases are refused fail-closed.
-const AcceptedLegacyManagedVersion = "v8.0.55"
+const AcceptedLegacyManagedVersion = "v8.1.12"
 
 // acceptedLegacyManagedHeaderVersion is the value the pinned official CPA
-// v8.0.55 release reports in X-CPA-VERSION (the release tag without its "v"
-// prefix). The exact pinned Linux amd64 release bytes are bound below.
-const acceptedLegacyManagedHeaderVersion = "8.0.55"
+// v8.1.12 release reports in X-CPA-VERSION (the release tag without its "v"
+// prefix). The exact pinned Linux amd64 and arm64 release bytes are bound below.
+const acceptedLegacyManagedHeaderVersion = "8.1.12"
 
 const (
-	AcceptedLegacyManagedArchiveSHA256 = "4cd593251db85e50c820f42e6ea5cecdd05f902201d3dbdb025671d4f306a123"
-	AcceptedLegacyManagedBinarySHA256  = "e48c85c75a19adae186cbee590f6e6143fd8085417d8066b545e8533877175f7"
+	AcceptedLegacyManagedArchiveSHA256      = "0632a5ddb077b2ed2e8be4545a555407d2117da2e976dd80ec200116817e42ec"
+	AcceptedLegacyManagedBinarySHA256       = "7ab39886b124b7841534de2473cb56d2e06f3a645d9833b4e6587beb62f89c74"
+	AcceptedLegacyManagedARM64ArchiveSHA256 = "365bf58cf027b94e4d29dc478932bbd1e4ee909beba00c7c39ad04d922d534ab"
+	AcceptedLegacyManagedARM64BinarySHA256  = "6dbfa3b75bdbf6cb7ac082e28e6c81f6824b0a6efb708ef320fe380fe866d385"
 )
+
+// AcceptedLegacyManagedProfile returns the pinned official CPA v8.1.12 release
+// hashes for a supported Linux target platform ("linux/amd64" or
+// "linux/arm64"), failing closed on any unsupported platform.
+func AcceptedLegacyManagedProfile(platform string) (version, archiveSHA256, binarySHA256 string, ok bool) {
+	switch platform {
+	case "linux/amd64":
+		return AcceptedLegacyManagedVersion, AcceptedLegacyManagedArchiveSHA256, AcceptedLegacyManagedBinarySHA256, true
+	case "linux/arm64":
+		return AcceptedLegacyManagedVersion, AcceptedLegacyManagedARM64ArchiveSHA256, AcceptedLegacyManagedARM64BinarySHA256, true
+	default:
+		return "", "", "", false
+	}
+}
+
+// CurrentAcceptedLegacyManagedProfile returns the accepted legacy-managed CPA
+// profile for the current build architecture ("linux/" + runtime.GOARCH).
+func CurrentAcceptedLegacyManagedProfile() (version, archiveSHA256, binarySHA256 string, ok bool) {
+	return AcceptedLegacyManagedProfile("linux/" + runtime.GOARCH)
+}
 
 // legacySectionFields classifies only the top-level keys of the legacy-shaped
 // v0 config projection into stable bounded categories. Values are ignored;

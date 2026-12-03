@@ -8,10 +8,14 @@ import (
 	"syscall"
 )
 
+func isSupportedPrivateFreshExternalArch(goarch string) bool {
+	return goarch == "amd64" || goarch == "arm64"
+}
+
 // The private Host issuer provides a regular 0600 root-owned, read-only bind
 // mount. A flag or file manufactured by the browser has no authority.
 func loadPrivateFreshExternalPermit(path string) (freshExternalPermit, bool) {
-	if runtime.GOARCH != "amd64" {
+	if !isSupportedPrivateFreshExternalArch(runtime.GOARCH) {
 		return freshExternalPermit{}, false
 	}
 	f, err := os.Open(path)

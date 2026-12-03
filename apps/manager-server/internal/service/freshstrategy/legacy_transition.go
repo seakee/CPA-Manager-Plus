@@ -46,8 +46,17 @@ type legacyTransitionManifest struct {
 
 type evidenceCandidate struct {
 	ID             string `json:"id"`
+	OS             string `json:"os,omitempty"`
+	Arch           string `json:"arch,omitempty"`
+	Platform       string `json:"platform,omitempty"`
+	AssetName      string `json:"assetName,omitempty"`
 	DeclaredSHA256 string `json:"declaredSha256"`
 	ArtifactID     string `json:"artifactId"`
+}
+
+type evidenceRuntime struct {
+	Platform string `json:"platform,omitempty"`
+	Arch     string `json:"arch,omitempty"`
 }
 
 type evidenceProfile struct {
@@ -73,6 +82,7 @@ type evidenceReport struct {
 	ContractID          string                      `json:"contractId"`
 	ManifestRevision    string                      `json:"manifestRevision"`
 	ManifestSHA256      string                      `json:"manifestSha256"`
+	Runtime             *evidenceRuntime            `json:"runtime,omitempty"`
 	Run                 evidenceRun                 `json:"run"`
 	ArtifactObservation evidenceArtifactObservation `json:"artifactObservation"`
 	Results             []evidenceResult            `json:"results"`
@@ -130,7 +140,11 @@ type legacyTransitionBinding struct {
 // verifyLegacyTransition requires the separately pinned manifest/report/
 // observation chain. Accepted source/profile evidence cannot substitute for it,
 // and the pinned case refs remain independent of the original profile report.
-func verifyLegacyTransition(files fs.FS, record productionRecord, consumer consumerRecord) error {
+func verifyLegacyTransition(files fs.FS, platform string, set platformQualificationSet, consumer consumerRecord) error {
+	legacyVersion, legacyArchive, legacyBinary, ok := cpa.AcceptedLegacyManagedProfile(platform)
+	if !ok {
+		return errProductionQualification
+	}
 	binding := consumer.LegacyTransition
 	if binding == nil || binding.Profile != acceptedLegacyTransitionProfile || binding.CaseRef != acceptedLegacyTransitionCaseRef ||
 		!hexDigest(binding.ManifestSHA256, 64) || !hexDigest(binding.ReportSHA256, 64) ||
@@ -141,10 +155,10 @@ func verifyLegacyTransition(files fs.FS, record productionRecord, consumer consu
 		return errProductionQualification
 	}
 	// The consumer binding must name exactly the legacy source profile this
-	// build accepts. This is an exact profile, not a version range.
-	if binding.LegacyVersion != cpa.AcceptedLegacyManagedVersion ||
-		binding.LegacyArchiveSHA256 != cpa.AcceptedLegacyManagedArchiveSHA256 ||
-		binding.LegacyBinarySHA256 != cpa.AcceptedLegacyManagedBinarySHA256 {
+	// build accepts for this platform. This is an exact profile, not a version range.
+	if binding.LegacyVersion != legacyVersion ||
+		binding.LegacyArchiveSHA256 != legacyArchive ||
+		binding.LegacyBinarySHA256 != legacyBinary {
 		return errProductionQualification
 	}
 	manifestData, err := pinnedEvidence(files, binding.ManifestSHA256, ".json")
@@ -154,8 +168,9 @@ func verifyLegacyTransition(files fs.FS, record productionRecord, consumer consu
 	var manifest legacyTransitionManifest
 	if json.Unmarshal(manifestData, &manifest) != nil || manifest.SchemaVersion != 1 ||
 		manifest.ContractID != "cpamp-cpa-v8-qualification" || manifest.Revision == "" ||
-		manifest.Candidate.DeclaredSHA256 != record.ArchiveSHA256 ||
-		manifest.Candidate.ArtifactID != string(record.ArtifactID) ||
+		!validCandidatePlatform(platform, manifest.Candidate.OS, manifest.Candidate.Arch, manifest.Candidate.Platform, manifest.Candidate.AssetName) ||
+		manifest.Candidate.DeclaredSHA256 != set.ArchiveSHA256 ||
+		manifest.Candidate.ArtifactID != string(set.ArtifactID) ||
 		manifest.LegacySource.Version != binding.LegacyVersion ||
 		manifest.LegacySource.ArchiveSHA256 != binding.LegacyArchiveSHA256 ||
 		manifest.LegacySource.BinarySHA256 != binding.LegacyBinarySHA256 ||
@@ -193,10 +208,11 @@ func verifyLegacyTransition(files fs.FS, record productionRecord, consumer consu
 		report.ContractID != manifest.ContractID || report.ManifestRevision != manifest.Revision ||
 		report.ManifestSHA256 != binding.ManifestSHA256 || report.Run.ID == "" ||
 		report.Run.RunnerCommit != binding.ImplementationHead ||
+		!validReportRuntime(platform, report.Runtime) ||
 		report.ArtifactObservation.CandidateRef != manifest.Candidate.ID ||
 		report.ArtifactObservation.Provenance != "locally-verified" ||
-		report.ArtifactObservation.ObservedArchiveSHA256 != record.ArchiveSHA256 ||
-		report.ArtifactObservation.ObservedBinarySHA256 != record.BinarySHA256 {
+		report.ArtifactObservation.ObservedArchiveSHA256 != set.ArchiveSHA256 ||
+		report.ArtifactObservation.ObservedBinarySHA256 != set.BinarySHA256 {
 		return errProductionQualification
 	}
 	resultMatches := 0
@@ -234,9 +250,9 @@ func verifyLegacyTransition(files fs.FS, record productionRecord, consumer consu
 		observation.LegacyVersion != binding.LegacyVersion ||
 		observation.LegacyArchiveSHA256 != binding.LegacyArchiveSHA256 ||
 		observation.LegacyBinarySHA256 != binding.LegacyBinarySHA256 ||
-		observation.TargetArtifactID != string(record.ArtifactID) ||
-		observation.TargetArchiveSHA256 != record.ArchiveSHA256 ||
-		observation.TargetBinarySHA256 != record.BinarySHA256 ||
+		observation.TargetArtifactID != string(set.ArtifactID) ||
+		observation.TargetArchiveSHA256 != set.ArchiveSHA256 ||
+		observation.TargetBinarySHA256 != set.BinarySHA256 ||
 		observation.ConsumerImplementationSHA256 != consumerImplementationSHA256() ||
 		!observation.SourcePreserved || !observation.LegacyReadVerified || !observation.StagingV8Verified ||
 		!observation.DestinationVerified || !observation.GatewayPending {
