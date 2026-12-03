@@ -59,6 +59,7 @@ import {
   XAI_OFFICIAL_API_BASE_URL,
   XAI_OFFICIAL_API_ME_URL,
   XAI_REQUEST_HEADERS,
+  normalizeXaiInferenceUserAgent,
 } from './constants';
 import { parseDevinQuotaPayload } from './devinQuota';
 import { buildAntigravityQuotaGroups, buildKimiQuotaRows } from './builders';
@@ -99,7 +100,13 @@ import {
   normalizeCodexResetCreditsPayload,
   resolveCodexResetCreditsObservationCount,
 } from './resetCredits';
-import { classifyXaiProbe, parseXaiErrorEnvelope, XaiProbeError } from './xaiErrors';
+import {
+  buildXaiClientOutdatedContext,
+  classifyXaiProbe,
+  formatXaiClientOutdatedDetail,
+  parseXaiErrorEnvelope,
+  XaiProbeError,
+} from './xaiErrors';
 
 const DEFAULT_ANTIGRAVITY_PROJECT_ID = 'bamboo-precept-lgxtn';
 const CODEX_RESET_CREDITS_REQUEST_TIMEOUT_MS = 8000;
@@ -1749,7 +1756,10 @@ const resolveXaiInferenceRequest = (
     Authorization: 'Bearer $TOKEN$',
     Accept: 'application/json',
     'Content-Type': 'application/json',
-    'User-Agent': normalizeStringValue(userAgent) || XAI_INFERENCE_USER_AGENT,
+    'User-Agent': normalizeXaiInferenceUserAgent(
+      normalizeStringValue(userAgent),
+      XAI_INFERENCE_USER_AGENT
+    ),
   };
   const targetsCliChatProxy =
     usesCliChatProxy || sameXaiBaseUrl(baseUrl, XAI_CLI_CHAT_PROXY_BASE_URL);
@@ -1759,13 +1769,15 @@ const resolveXaiInferenceRequest = (
     const userId = resolveXaiUserId(file);
     if (userId) header['x-userid'] = userId;
   }
-  return { url: `${baseUrl}/responses`, header };
+  return { url: `${baseUrl}/responses`, header, targetsCliChatProxy };
 };
 
 const requestXaiBilling = async (
   authIndex: string,
   url: string,
   header: Record<string, string>,
+  stage: 'billing_weekly' | 'billing_monthly',
+  file: AuthFileItem,
   requestConfig?: AxiosRequestConfig
 ): Promise<{ summary: XaiBillingSummary; statusCode: number | null } | null> => {
   const result = await apiCallApi.request(
@@ -1786,7 +1798,11 @@ const requestXaiBilling = async (
       headers: result.header,
     });
     const decision = classifyXaiProbe({ surface: 'billing', envelope });
-    throw new XaiProbeError(getApiCallErrorMessage(result), envelope, decision);
+    const clientContext =
+      decision.classification === 'client_outdated'
+        ? buildXaiClientOutdatedContext({ stage, file, envelope })
+        : undefined;
+    throw new XaiProbeError(getApiCallErrorMessage(result), envelope, decision, clientContext);
   }
 
   const payload = parseXaiBillingPayload(result.body ?? result.bodyText);
@@ -1809,6 +1825,7 @@ const requestXaiBilling = async (
 
 const requestXaiOfficialApiHealth = async (
   authIndex: string,
+  file: AuthFileItem,
   requestConfig?: AxiosRequestConfig
 ): Promise<{ health: XaiOfficialApiHealth; statusCode: number | null }> => {
   const result = await apiCallApi.request(
@@ -1833,7 +1850,11 @@ const requestXaiOfficialApiHealth = async (
       headers: result.header,
     });
     const decision = classifyXaiProbe({ surface: 'oauth', envelope });
-    throw new XaiProbeError(getApiCallErrorMessage(result), envelope, decision);
+    const clientContext =
+      decision.classification === 'client_outdated'
+        ? buildXaiClientOutdatedContext({ stage: 'official_api', file, envelope })
+        : undefined;
+    throw new XaiProbeError(getApiCallErrorMessage(result), envelope, decision, clientContext);
   }
 
   const userId = normalizeStringValue(payload?.user_id ?? payload?.userId);
@@ -1991,7 +2012,11 @@ export const probeXaiInference = async (
   options?: XaiInferenceProbeOptions
 ): Promise<XaiInferenceProbeResult> => {
   const authIndex = resolveXaiProbeAuthIndex(file, t);
-  const { url, header } = resolveXaiInferenceRequest(file, options?.userAgent, options?.routeMode);
+  const { url, header, targetsCliChatProxy } = resolveXaiInferenceRequest(
+    file,
+    options?.userAgent,
+    options?.routeMode
+  );
   const result = await apiCallApi.request(
     {
       authIndex,
@@ -2025,7 +2050,16 @@ export const probeXaiInference = async (
   }
   if (result.statusCode < 200 || result.statusCode >= 300) {
     const decision = classifyXaiProbe({ surface: 'inference', envelope });
-    throw new XaiProbeError(getApiCallErrorMessage(result), envelope, decision);
+    const clientContext =
+      decision.classification === 'client_outdated'
+        ? buildXaiClientOutdatedContext({
+            stage: targetsCliChatProxy ? 'inference' : 'official_api_inference',
+            file,
+            envelope,
+            effectiveUserAgent: header['User-Agent'],
+          })
+        : undefined;
+    throw new XaiProbeError(getApiCallErrorMessage(result), envelope, decision, clientContext);
   }
   if (!hasCompletedXaiInferenceOutput(result.body)) {
     const classified = classifyXaiProbe({ surface: 'inference', envelope, hasPayload: false });
@@ -2066,8 +2100,22 @@ const requestXaiBillingProbe = async (
         : XAI_LEGACY_BILLING_REQUEST_TIMEOUT_MS,
   };
   const [weeklyResult, monthlyResult] = await Promise.allSettled([
-    requestXaiBilling(authIndex, XAI_BILLING_WEEKLY_URL, requestHeader, requestConfig),
-    requestXaiBilling(authIndex, XAI_BILLING_MONTHLY_URL, requestHeader, legacyRequestConfig),
+    requestXaiBilling(
+      authIndex,
+      XAI_BILLING_WEEKLY_URL,
+      requestHeader,
+      'billing_weekly',
+      file,
+      requestConfig
+    ),
+    requestXaiBilling(
+      authIndex,
+      XAI_BILLING_MONTHLY_URL,
+      requestHeader,
+      'billing_monthly',
+      file,
+      legacyRequestConfig
+    ),
   ]);
   const weeklyProbe = weeklyResult.status === 'fulfilled' ? weeklyResult.value : null;
   const monthlyProbe = monthlyResult.status === 'fulfilled' ? monthlyResult.value : null;
@@ -2084,7 +2132,11 @@ const requestXaiBillingProbe = async (
     monthlyResult.status === 'rejected' && isXaiRateLimitFailure(monthlyResult.reason)
       ? monthlyResult.reason
       : null;
-  const rateLimitFailure = weeklyRateLimitFailure ?? monthlyRateLimitFailure;
+  const weeklyClientOutdated =
+    weeklyFailure instanceof XaiProbeError &&
+    weeklyFailure.decision.classification === 'client_outdated';
+  const rateLimitFailure =
+    weeklyRateLimitFailure ?? (weeklyClientOutdated ? null : monthlyRateLimitFailure);
   const failures = weeklySummary ? [] : weeklyFailure ? [weeklyFailure] : monthlyFailures;
 
   return {
@@ -2161,7 +2213,7 @@ export const probeXaiQuota = async (
   }
 
   try {
-    const officialApiResult = await requestXaiOfficialApiHealth(authIndex, requestConfig);
+    const officialApiResult = await requestXaiOfficialApiHealth(authIndex, file, requestConfig);
     return {
       summary: { ...emptyXaiBillingSummary(), officialApiHealth: officialApiResult.health },
       failures: [],
@@ -2194,7 +2246,10 @@ export const fetchXaiQuota = async (
           return {
             classification: failure.decision.classification,
             statusCode: failure.envelope.statusCode,
-            message: failure.message,
+            message:
+              failure.decision.classification === 'client_outdated' && failure.clientContext
+                ? formatXaiClientOutdatedDetail(failure.clientContext, failure.message)
+                : failure.message,
           };
         }
         return {
