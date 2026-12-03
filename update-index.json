@@ -1,16 +1,16 @@
 {
   "schema_version": 1,
-  "revision": 18,
-  "generated_at": "2026-10-29T04:46:34.366Z",
+  "revision": 19,
+  "generated_at": "2026-12-03T13:11:36.891Z",
   "channels": {
     "stable": {
-      "version": "v1.14.10"
+      "version": "v1.14.11"
     },
     "rc": {
-      "version": "v1.14.10"
+      "version": "v1.14.11"
     },
     "beta": {
-      "version": "v1.14.10"
+      "version": "v1.14.11"
     }
   }
 }

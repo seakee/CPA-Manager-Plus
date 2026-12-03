@@ -1058,5 +1058,51 @@
       }
     },
     "digest": "sha256:b5f235534fade27f79f30fd514cb334cc36ea327221b50e9ffe7fafb401617c2"
+  },
+  "v1.14.11": {
+    "info": {
+      "schema_version": 1,
+      "release": {
+        "version": "v1.14.11",
+        "stage": "stable",
+        "source_commit": "25742824a612662c358db3ec440897d7037f158c"
+      },
+      "content": {
+        "summary": {
+          "zh": "修复 Codex 重置卡选择及冷却恢复、凭证刷新与编辑、OpenAI 连通性测试、Fast 计费与每日监控统计，以及 Grok HTTP 426 兼容问题，并更新安全依赖。",
+          "en": "Fixes Codex reset-credit selection and cooldown recovery, credential refresh and editing, OpenAI connectivity tests, Fast billing and daily monitoring rollups, Grok HTTP 426 compatibility, and vulnerable dependencies."
+        },
+        "notes": {
+          "zh": "https://github.com/seakee/CPA-Manager-Plus/blob/v1.14.11/docs/release-notes/v1.14.11-zh.md",
+          "en": "https://github.com/seakee/CPA-Manager-Plus/blob/v1.14.11/docs/release-notes/v1.14.11-en.md"
+        }
+      },
+      "update": {
+        "breaking": false,
+        "migration_required": false,
+        "minimum_direct_upgrade_version": null,
+        "upgrade_guide_url": "https://github.com/seakee/CPA-Manager-Plus/releases/tag/v1.14.11"
+      },
+      "distribution": {
+        "docker": {
+          "image": "seakee/cpa-manager-plus",
+          "version_tag": "v1.14.11"
+        },
+        "native": {
+          "assets": [
+            "cpa-manager-plus_v1.14.11_darwin_amd64.tar.gz",
+            "cpa-manager-plus_v1.14.11_darwin_arm64.tar.gz",
+            "cpa-manager-plus_v1.14.11_linux_amd64.tar.gz",
+            "cpa-manager-plus_v1.14.11_linux_arm64.tar.gz",
+            "cpa-manager-plus_v1.14.11_windows_amd64.zip",
+            "cpa-manager-plus_v1.14.11_windows_arm64.zip"
+          ]
+        }
+      },
+      "compatibility": {
+        "minimum_cpa_version": "v7.3.4"
+      }
+    },
+    "digest": "sha256:6c2e2f91c5d7ca9be705263f6481c1fbf0206fee8abd8d21b1f012bacf667f96"
   }
 }
