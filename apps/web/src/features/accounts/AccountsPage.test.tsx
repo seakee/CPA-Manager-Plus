@@ -391,6 +391,17 @@ const { mocks } = vi.hoisted(() => {
   return {
     mocks: {
       files: [codexFile] as AuthFileItem[],
+      useRealAuthFilesData: false,
+      authFilesList: vi.fn<() => Promise<{ files: AuthFileItem[] }>>(),
+      authFilesLookup: vi.fn<() => Promise<AuthFileItem[]>>(async () => []),
+      authFilesSetStatus: vi.fn<
+        (...args: unknown[]) => Promise<{ status: string; disabled: boolean; mutationScope?: 'credential' | 'source-file' }>
+      >(async () => {
+        throw new Error('Unexpected status mutation in read-only test');
+      }),
+      authFilesPatchFields: vi.fn(async () => {
+        throw new Error('Unexpected field patch in read-only test');
+      }),
       authFilesLoading: false,
       selectedFiles: new Set<string>(),
       selectionCount: 0,
@@ -411,12 +422,16 @@ const { mocks } = vi.hoisted(() => {
       },
       location: { pathname: '/accounts', search: '' },
       apiBase: 'http://cpa-a.local:8317',
+      connectionStatus: 'connected' as 'connected' | 'disconnected' | 'connecting' | 'error',
       managementKey: 'manager-key',
       navigate: vi.fn(),
       showNotification: vi.fn(),
       showConfirmation: vi.fn(),
       loadFiles: vi.fn<
-        (options?: { throwOnError?: boolean }) => Promise<AuthFileItem[] | undefined>
+        (options?: {
+          throwOnError?: boolean;
+          silent?: boolean;
+        }) => Promise<AuthFileItem[] | undefined>
       >(async () => undefined),
       lastAuthFilesDataOptions: null as null | {
         connectionFingerprint?: string | null;
@@ -637,8 +652,9 @@ vi.mock('@/hooks/useUnsavedChangesGuard', () => ({
     };
   },
 }));
-vi.mock('@/features/authFiles/hooks/useAuthFilesData', () => ({
-  useAuthFilesData: (
+vi.mock('@/features/authFiles/hooks/useAuthFilesData', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/features/authFiles/hooks/useAuthFilesData')>();
+  const useMockAuthFilesData = (
     options: {
       connectionFingerprint?: string | null;
       onCredentialMutation?: (mutation: AuthFilesCredentialMutation) => void;
@@ -675,8 +691,12 @@ vi.mock('@/features/authFiles/hooks/useAuthFilesData', () => ({
       batchPatchFields: mocks.batchPatchFields,
       batchDelete: mocks.batchDelete,
     };
-  },
-}));
+  };
+  return {
+    useAuthFilesData: (options: Parameters<typeof actual.useAuthFilesData>[0]) =>
+      (mocks.useRealAuthFilesData ? actual.useAuthFilesData : useMockAuthFilesData)(options),
+  };
+});
 
 vi.mock('@/features/authFiles/hooks/useAuthFilesOauth', () => ({
   useAuthFilesOauth: () => ({
@@ -922,6 +942,15 @@ vi.mock('@/services/api', () => ({
     listAccountActionCandidates: mocks.listAccountActionCandidates,
   },
   authFilesApi: {
+    list: mocks.authFilesList,
+    lookup: mocks.authFilesLookup,
+    setStatus: mocks.authFilesSetStatus,
+    setStatusWithFallback: mocks.authFilesSetStatus,
+    setStatusWithPluginSourceFallback: mocks.authFilesSetStatus,
+    setVerifiedSourceFileStatus: mocks.authFilesSetStatus,
+    patchFields: mocks.authFilesPatchFields,
+    patchFieldsWithPluginSourceFallback: mocks.authFilesPatchFields,
+    patchFieldsForAuthIndexes: mocks.authFilesPatchFields,
     resetQuota: mocks.resetQuota,
   },
   consumeCodexRateLimitResetCredit: mocks.consumeResetCredit,
@@ -961,13 +990,13 @@ vi.mock('@/stores', () => ({
   useAuthStore: (
     selector: (state: {
       apiBase: string;
-      connectionStatus: 'connected';
+      connectionStatus: 'connected' | 'disconnected' | 'connecting' | 'error';
       managementKey: string;
     }) => unknown
   ) =>
     selector({
       apiBase: mocks.apiBase,
-      connectionStatus: 'connected',
+      connectionStatus: mocks.connectionStatus,
       managementKey: mocks.managementKey,
     }),
   useQuotaStore: (
@@ -1315,6 +1344,18 @@ describe('AccountsPage replacement flows', () => {
       window.location.hash = '';
     }
     mocks.files = [makeCodexFile('codex.json', 'auth-1', 'codex@example.com')];
+    mocks.useRealAuthFilesData = false;
+    mocks.authFilesList.mockReset();
+    mocks.authFilesLookup.mockReset();
+    mocks.authFilesLookup.mockResolvedValue([]);
+    mocks.authFilesSetStatus.mockReset();
+    mocks.authFilesSetStatus.mockImplementation(async () => {
+      throw new Error('Unexpected status mutation in read-only test');
+    });
+    mocks.authFilesPatchFields.mockReset();
+    mocks.authFilesPatchFields.mockImplementation(async () => {
+      throw new Error('Unexpected field patch in read-only test');
+    });
     mocks.authFilesLoading = false;
     useUsageHeaderSnapshotStore.setState({
       scopeKey: '',
@@ -1339,6 +1380,7 @@ describe('AccountsPage replacement flows', () => {
     mocks.lastUnsavedGuardOptions = null;
     mocks.location = { pathname: '/accounts', search: '' };
     mocks.apiBase = 'http://cpa-a.local:8317';
+    mocks.connectionStatus = 'connected';
     mocks.managementKey = 'manager-key';
     mocks.panelFeatureAvailability = {
       checking: false,
@@ -16980,6 +17022,485 @@ describe('AccountsPage replacement flows', () => {
     expect(mocks.getHeaderSnapshots).toHaveBeenCalledTimes(3);
     expect(mocks.listCodexInspectionRuns).toHaveBeenCalledTimes(3);
   });
+  it('reflects externally enabled account state on 60s passive refresh and visibility return without status writes or quota probes', async () => {
+    vi.useFakeTimers();
+    let visibilityState: DocumentVisibilityState = 'visible';
+    const documentEvents = new EventTarget();
+    vi.stubGlobal('document', {
+      get visibilityState() {
+        return visibilityState;
+      },
+      addEventListener: documentEvents.addEventListener.bind(documentEvents),
+      removeEventListener: documentEvents.removeEventListener.bind(documentEvents),
+    });
+    mocks.useRealAuthFilesData = true;
+    mocks.location = { pathname: '/accounts', search: '?layout=grid' };
+    mocks.panelFeatureAvailability = {
+      checking: false,
+      managerServiceBase: 'http://manager.local:18317',
+      requestMonitoringAvailable: true,
+      serverCodexInspectionAvailable: true,
+    };
+    const file = makeCodexFile('repro-codex.json', 'repro-auth', 'synthetic-account');
+    let backendDisabled = true;
+    mocks.authFilesList.mockImplementation(async () => ({
+      files: [{ ...file, disabled: backendDisabled, unavailable: false, status: 'active' }],
+    }));
+    mocks.quotaState.codexQuota = buildCredentialScopedQuotaRecord(file, {
+      status: 'success',
+      windows: [makeCodexQuotaWindow({ usedPercent: 20 })],
+      planType: 'plus',
+      updatedAt: Date.now(),
+    });
+    mocks.listCodexInspectionRuns.mockResolvedValue({ items: [] });
+    mocks.getActiveQuotaCooldowns.mockResolvedValue([]);
+
+    const renderer = await renderAccountsPage();
+    await flushPromises();
+    const selectionKey = getAuthFileSelectionKey(file);
+    const readCardState = () => {
+      const card = findAccountCardByKey(renderer, selectionKey);
+      const toggle = card.findByType(ToggleSwitch);
+      const input = toggle.findByType('input');
+      return {
+        checked: input.props.checked as boolean,
+        grey: String(card.props.className).includes('accountGridCardDisabled'),
+        listCalls: mocks.authFilesList.mock.calls.length,
+        headerCalls: mocks.getHeaderSnapshots.mock.calls.length,
+        inspectionCalls: mocks.listCodexInspectionRuns.mock.calls.length,
+      };
+    };
+
+    expect(readCardState()).toMatchObject({
+      checked: false,
+      grey: true,
+      listCalls: 1,
+      headerCalls: 1,
+      inspectionCalls: 1,
+    });
+
+    backendDisabled = false;
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(60_000);
+    });
+    await flushPromises();
+    expect(readCardState()).toMatchObject({
+      checked: true,
+      grey: false,
+      listCalls: 2,
+      headerCalls: 2,
+      inspectionCalls: 2,
+    });
+
+    backendDisabled = true;
+    visibilityState = 'hidden';
+    await act(async () => {
+      documentEvents.dispatchEvent(new Event('visibilitychange'));
+    });
+    visibilityState = 'visible';
+    await act(async () => {
+      documentEvents.dispatchEvent(new Event('visibilitychange'));
+    });
+    await flushPromises();
+    expect(readCardState()).toMatchObject({
+      checked: false,
+      grey: true,
+      listCalls: 3,
+      headerCalls: 3,
+      inspectionCalls: 3,
+    });
+    expect(mocks.authFilesSetStatus).not.toHaveBeenCalled();
+    expect(mocks.authFilesPatchFields).not.toHaveBeenCalled();
+    expect(mocks.apiRequest).not.toHaveBeenCalled();
+    expect(mocks.resetQuota).not.toHaveBeenCalled();
+  });
+  it('silently refreshes auth files in pure CPA Panel mode without calling Manager endpoints and pauses when disconnected', async () => {
+    vi.useFakeTimers();
+    let visibilityState: DocumentVisibilityState = 'visible';
+    const documentEvents = new EventTarget();
+    vi.stubGlobal('document', {
+      get visibilityState() {
+        return visibilityState;
+      },
+      addEventListener: documentEvents.addEventListener.bind(documentEvents),
+      removeEventListener: documentEvents.removeEventListener.bind(documentEvents),
+    });
+    mocks.useRealAuthFilesData = true;
+    mocks.location = { pathname: '/accounts', search: '?layout=grid' };
+    mocks.panelFeatureAvailability = {
+      checking: false,
+      managerServiceBase: '',
+      requestMonitoringAvailable: false,
+      serverCodexInspectionAvailable: false,
+    };
+    const file = makeCodexFile('panel-only-codex.json', 'panel-auth', 'panel@example.com');
+    let backendDisabled = true;
+    mocks.authFilesList.mockImplementation(async () => ({
+      files: [{ ...file, disabled: backendDisabled, unavailable: false, status: 'active' }],
+    }));
+
+    const renderer = await renderAccountsPage();
+    await flushPromises();
+    const selectionKey = getAuthFileSelectionKey(file);
+    const readChecked = () =>
+      findAccountCardByKey(renderer, selectionKey).findByType(ToggleSwitch).findByType('input')
+        .props.checked as boolean;
+
+    expect(readChecked()).toBe(false);
+    expect(mocks.authFilesList).toHaveBeenCalledTimes(1);
+
+    // 60s passive poll syncs disabled -> enabled in pure CPA Panel mode.
+    backendDisabled = false;
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(60_000);
+    });
+    await flushPromises();
+    expect(readChecked()).toBe(true);
+    expect(mocks.authFilesList).toHaveBeenCalledTimes(2);
+
+    // Visibility return syncs enabled -> disabled in pure CPA Panel mode.
+    backendDisabled = true;
+    visibilityState = 'hidden';
+    await act(async () => {
+      documentEvents.dispatchEvent(new Event('visibilitychange'));
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(60_000);
+    });
+    expect(mocks.authFilesList).toHaveBeenCalledTimes(2);
+
+    visibilityState = 'visible';
+    await act(async () => {
+      documentEvents.dispatchEvent(new Event('visibilitychange'));
+    });
+    await flushPromises();
+    expect(readChecked()).toBe(false);
+    expect(mocks.authFilesList).toHaveBeenCalledTimes(3);
+
+    // Disconnected state must not poll auth-file list passively.
+    mocks.connectionStatus = 'disconnected';
+    await act(async () => {
+      renderer.update(<AccountsPage />);
+      await Promise.resolve();
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(60_000);
+    });
+    visibilityState = 'hidden';
+    await act(async () => {
+      documentEvents.dispatchEvent(new Event('visibilitychange'));
+    });
+    visibilityState = 'visible';
+    await act(async () => {
+      documentEvents.dispatchEvent(new Event('visibilitychange'));
+    });
+    await flushPromises();
+    expect(mocks.authFilesList).toHaveBeenCalledTimes(3);
+
+    // Zero Manager Server API calls, zero status writes, zero upstream quota probes.
+    expect(mocks.getHeaderSnapshots).not.toHaveBeenCalled();
+    expect(mocks.listCodexInspectionRuns).not.toHaveBeenCalled();
+    expect(mocks.getCodexInspectionRun).not.toHaveBeenCalled();
+    expect(mocks.getActiveQuotaCooldowns).not.toHaveBeenCalled();
+    expect(mocks.listAccountActionCandidates).not.toHaveBeenCalled();
+    expect(mocks.getAccountHistory).not.toHaveBeenCalled();
+    expect(mocks.getAccountWindowUsage).not.toHaveBeenCalled();
+    expect(mocks.authFilesSetStatus).not.toHaveBeenCalled();
+    expect(mocks.authFilesPatchFields).not.toHaveBeenCalled();
+    expect(mocks.apiRequest).not.toHaveBeenCalled();
+    expect(mocks.resetQuota).not.toHaveBeenCalled();
+  });
+  it('preserves rendered accounts on passive refresh failure, avoids request piling, and keeps manual refresh and local status toggles authoritative', async () => {
+    vi.useFakeTimers();
+    let visibilityState: DocumentVisibilityState = 'visible';
+    const documentEvents = new EventTarget();
+    vi.stubGlobal('document', {
+      get visibilityState() {
+        return visibilityState;
+      },
+      addEventListener: documentEvents.addEventListener.bind(documentEvents),
+      removeEventListener: documentEvents.removeEventListener.bind(documentEvents),
+    });
+    mocks.useRealAuthFilesData = true;
+    mocks.location = { pathname: '/accounts', search: '?layout=grid' };
+    mocks.panelFeatureAvailability = {
+      checking: false,
+      managerServiceBase: '',
+      requestMonitoringAvailable: false,
+      serverCodexInspectionAvailable: false,
+    };
+    const file = {
+      ...makeCodexFile('resilient-codex.json', 'resilient-auth', 'resilient@example.com'),
+      id: 'resilient-codex.json',
+    };
+    const selectionKey = getAuthFileSelectionKey(file);
+    const initialItem = { ...file, disabled: true, unavailable: false, status: 'active' };
+    mocks.authFilesList.mockResolvedValueOnce({ files: [initialItem] });
+
+    const renderer = await renderAccountsPage();
+    await flushPromises();
+    const readCard = () => findAccountCardByKey(renderer, selectionKey);
+    const readChecked = () =>
+      readCard().findByType(ToggleSwitch).findByType('input').props.checked as boolean;
+
+    expect(readChecked()).toBe(false);
+    expect(findButtonByText(renderer, 'common.refresh').props.disabled).toBe(false);
+
+    // 1. Passive refresh failure preserves loaded cards, emits no error notification, and never strands loading.
+    mocks.authFilesList.mockRejectedValueOnce(new Error('temporary cpa failure'));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(60_000);
+    });
+    await flushPromises();
+    expect(readChecked()).toBe(false);
+    expect(findLoadingSpinners(renderer.root)).toHaveLength(0);
+    expect(findButtonByText(renderer, 'common.refresh').props.disabled).toBe(false);
+    expect(mocks.showNotification).not.toHaveBeenCalled();
+
+    // 2. Repeated passive triggers while one silent refresh is in flight do not pile up authFilesApi.list calls.
+    const slowSilent = createDeferred<{ files: AuthFileItem[] }>();
+    mocks.authFilesList.mockReturnValueOnce(slowSilent.promise);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(60_000);
+    });
+    expect(mocks.authFilesList).toHaveBeenCalledTimes(3);
+    expect(findButtonByText(renderer, 'common.refresh').props.disabled).toBe(false);
+
+    visibilityState = 'hidden';
+    await act(async () => {
+      documentEvents.dispatchEvent(new Event('visibilitychange'));
+    });
+    visibilityState = 'visible';
+    await act(async () => {
+      documentEvents.dispatchEvent(new Event('visibilitychange'));
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(60_000);
+    });
+    expect(mocks.authFilesList).toHaveBeenCalledTimes(3);
+
+    // 3. Clicking manual Refresh while a silent refresh is in flight supersedes the silent response and clears loading cleanly.
+    const manualRefresh = createDeferred<{ files: AuthFileItem[] }>();
+    const enabledItem = { ...file, disabled: false, unavailable: false, status: 'active' };
+    mocks.authFilesList.mockReturnValueOnce(manualRefresh.promise);
+    await act(async () => {
+      findButtonByText(renderer, 'common.refresh').props.onClick();
+      await Promise.resolve();
+    });
+    expect(mocks.authFilesList).toHaveBeenCalledTimes(4);
+    expect(findButtonByText(renderer, 'common.refresh').props.disabled).toBe(true);
+
+    await act(async () => {
+      manualRefresh.resolve({ files: [enabledItem] });
+      await Promise.resolve();
+    });
+    await flushPromises();
+    expect(findButtonByText(renderer, 'common.refresh').props.disabled).toBe(false);
+    expect(readChecked()).toBe(true);
+
+    await act(async () => {
+      slowSilent.resolve({ files: [initialItem] });
+      await Promise.resolve();
+    });
+    await flushPromises();
+    expect(readChecked()).toBe(true);
+
+    // 4. Local status toggle committed while a silent refresh is in flight must not be overwritten by the stale passive response.
+    const staleBeforeToggle = createDeferred<{ files: AuthFileItem[] }>();
+    const disabledItem = { ...file, disabled: true, unavailable: false, status: 'active' };
+    mocks.authFilesList.mockReturnValueOnce(staleBeforeToggle.promise);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(60_000);
+    });
+    expect(mocks.authFilesList).toHaveBeenCalledTimes(5);
+
+    let currentBackendItem = enabledItem;
+    mocks.authFilesLookup.mockImplementation(async () => [currentBackendItem]);
+    mocks.authFilesSetStatus.mockImplementationOnce(async () => {
+      currentBackendItem = disabledItem;
+      return {
+        status: 'ok',
+        disabled: true,
+        mutationScope: 'credential',
+      };
+    });
+    await act(async () => {
+      readCard().findByType(ToggleSwitch).props.onChange(false);
+      await Promise.resolve();
+    });
+    await flushPromises();
+    await flushPromises();
+    expect(readChecked()).toBe(false);
+    expect(mocks.authFilesSetStatus).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      staleBeforeToggle.resolve({ files: [enabledItem] });
+      await Promise.resolve();
+    });
+    await flushPromises();
+    expect(readChecked()).toBe(false);
+    expect(mocks.apiRequest).not.toHaveBeenCalled();
+  });
+  it('keeps manual loading clean during overlapping passive triggers and rejects stale passive responses after switching CPA connection', async () => {
+    vi.useFakeTimers();
+    mocks.useRealAuthFilesData = true;
+    mocks.location = { pathname: '/accounts', search: '?layout=grid' };
+    mocks.panelFeatureAvailability = {
+      checking: false,
+      managerServiceBase: '',
+      requestMonitoringAvailable: false,
+      serverCodexInspectionAvailable: false,
+    };
+    const connAFile = {
+      ...makeCodexFile('conn-a.json', 'auth-a', 'conn-a@example.com'),
+      id: 'conn-a.json',
+      disabled: true,
+    };
+    const connBFile = {
+      ...makeCodexFile('conn-b.json', 'auth-b', 'conn-b@example.com'),
+      id: 'conn-b.json',
+      disabled: false,
+    };
+    mocks.authFilesList.mockResolvedValueOnce({ files: [connAFile] });
+
+    const renderer = await renderAccountsPage();
+    await flushPromises();
+
+    // 1. Trigger manual Refresh, then fire 60s passive poll while manual Refresh is still pending.
+    const manualRefresh = createDeferred<{ files: AuthFileItem[] }>();
+    const enabledConnA = { ...connAFile, disabled: false };
+    mocks.authFilesList.mockReturnValueOnce(manualRefresh.promise);
+    await act(async () => {
+      findButtonByText(renderer, 'common.refresh').props.onClick();
+      await Promise.resolve();
+    });
+    expect(findButtonByText(renderer, 'common.refresh').props.disabled).toBe(true);
+    expect(mocks.authFilesList).toHaveBeenCalledTimes(2);
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(60_000);
+    });
+    expect(mocks.authFilesList).toHaveBeenCalledTimes(2);
+    expect(findButtonByText(renderer, 'common.refresh').props.disabled).toBe(true);
+
+    await act(async () => {
+      manualRefresh.resolve({ files: [enabledConnA] });
+      await Promise.resolve();
+    });
+    await flushPromises();
+    expect(findButtonByText(renderer, 'common.refresh').props.disabled).toBe(false);
+    expect(
+      findAccountCardByKey(renderer, getAuthFileSelectionKey(connAFile))
+        .findByType(ToggleSwitch)
+        .findByType('input').props.checked
+    ).toBe(true);
+
+    // 2. Start passive refresh on connection A, switch to connection B, then resolve stale A response.
+    const staleConnAPassive = createDeferred<{ files: AuthFileItem[] }>();
+    mocks.authFilesList
+      .mockReturnValueOnce(staleConnAPassive.promise)
+      .mockResolvedValueOnce({ files: [connBFile] });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(60_000);
+    });
+    expect(mocks.authFilesList).toHaveBeenCalledTimes(3);
+
+    mocks.apiBase = 'http://cpa-b.local:8317';
+    mocks.managementKey = 'manager-key-b';
+    await act(async () => {
+      renderer.update(<AccountsPage />);
+      await Promise.resolve();
+    });
+    await flushPromises();
+    expect(mocks.authFilesList).toHaveBeenCalledTimes(4);
+    expect(
+      findAccountCardByKey(renderer, getAuthFileSelectionKey(connBFile))
+        .findByType(ToggleSwitch)
+        .findByType('input').props.checked
+    ).toBe(true);
+
+    await act(async () => {
+      staleConnAPassive.resolve({ files: [connAFile] });
+      await Promise.resolve();
+    });
+    await flushPromises();
+    expect(
+      findAccountCardByKey(renderer, getAuthFileSelectionKey(connBFile))
+        .findByType(ToggleSwitch)
+        .findByType('input').props.checked
+    ).toBe(true);
+    expect(
+      renderer.root.findAllByProps({ 'data-account-card': getAuthFileSelectionKey(connAFile) })
+    ).toHaveLength(0);
+    expect(mocks.authFilesSetStatus).not.toHaveBeenCalled();
+    expect(mocks.apiRequest).not.toHaveBeenCalled();
+  });
+  it('prevents a superseded slow passive inspection cycle from triggering a duplicate auth-file refresh', async () => {
+    vi.useFakeTimers();
+    let visibilityState: DocumentVisibilityState = 'visible';
+    const documentEvents = new EventTarget();
+    vi.stubGlobal('document', {
+      get visibilityState() {
+        return visibilityState;
+      },
+      addEventListener: documentEvents.addEventListener.bind(documentEvents),
+      removeEventListener: documentEvents.removeEventListener.bind(documentEvents),
+    });
+    mocks.useRealAuthFilesData = true;
+    mocks.location = { pathname: '/accounts', search: '?layout=grid' };
+    mocks.panelFeatureAvailability = {
+      checking: false,
+      managerServiceBase: 'http://manager.local:18317',
+      requestMonitoringAvailable: true,
+      serverCodexInspectionAvailable: true,
+    };
+    const file = makeCodexFile('overlap-passive.json', 'auth-overlap', 'overlap@example.com');
+    mocks.authFilesList
+      .mockResolvedValueOnce({ files: [{ ...file, disabled: true }] })
+      .mockResolvedValueOnce({ files: [{ ...file, disabled: false }] });
+    const slowInspectionCycle1 = createDeferred<{ items: CodexInspectionRun[] }>();
+    mocks.listCodexInspectionRuns
+      .mockResolvedValueOnce({ items: [] })
+      .mockReturnValueOnce(slowInspectionCycle1.promise)
+      .mockResolvedValueOnce({ items: [] });
+    mocks.getActiveQuotaCooldowns.mockResolvedValue([]);
+
+    const renderer = await renderAccountsPage();
+    await flushPromises();
+    expect(mocks.authFilesList).toHaveBeenCalledTimes(1);
+
+    // Cycle 1 starts on 60s timer and stalls in listCodexInspectionRuns.
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(60_000);
+    });
+    expect(mocks.listCodexInspectionRuns).toHaveBeenCalledTimes(2);
+    expect(mocks.authFilesList).toHaveBeenCalledTimes(1);
+
+    // Cycle 2 runs on visibility return and finishes auth-file refresh cleanly.
+    visibilityState = 'hidden';
+    await act(async () => {
+      documentEvents.dispatchEvent(new Event('visibilitychange'));
+    });
+    visibilityState = 'visible';
+    await act(async () => {
+      documentEvents.dispatchEvent(new Event('visibilitychange'));
+    });
+    await flushPromises();
+    expect(mocks.authFilesList).toHaveBeenCalledTimes(2);
+    expect(
+      findAccountCardByKey(renderer, getAuthFileSelectionKey(file))
+        .findByType(ToggleSwitch)
+        .findByType('input').props.checked
+    ).toBe(true);
+
+    // Late resolution of superseded Cycle 1 must NOT trigger a duplicate auth-file list call.
+    await act(async () => {
+      slowInspectionCycle1.resolve({ items: [] });
+      await Promise.resolve();
+    });
+    await flushPromises();
+    expect(mocks.authFilesList).toHaveBeenCalledTimes(2);
+  });
   it('synchronizes automatic inspection credential mutations once after completion', async () => {
     vi.useFakeTimers();
     mocks.panelFeatureAvailability = {
@@ -17063,7 +17584,11 @@ describe('AccountsPage replacement flows', () => {
     });
     await flushPromises();
 
-    expect(mocks.loadFiles).toHaveBeenCalledTimes(2);
+    expect(mocks.loadFiles).toHaveBeenCalledTimes(3);
+    expect(mocks.loadFiles).toHaveBeenLastCalledWith({ silent: true });
+    expect(
+      mocks.loadFiles.mock.calls.filter(([options]) => options?.throwOnError === true)
+    ).toHaveLength(1);
     expect(mocks.getActiveQuotaCooldowns).toHaveBeenCalledTimes(1);
     expect(mocks.listAccountActionCandidates).toHaveBeenCalledTimes(1);
   });
@@ -17167,7 +17692,11 @@ describe('AccountsPage replacement flows', () => {
         await vi.advanceTimersByTimeAsync(60_000);
       });
       await flushPromises();
-      expect(mocks.loadFiles).toHaveBeenCalledTimes(3);
+      expect(mocks.loadFiles).toHaveBeenCalledTimes(4);
+      expect(mocks.loadFiles).toHaveBeenLastCalledWith({ silent: true });
+      expect(
+        mocks.loadFiles.mock.calls.filter(([options]) => options?.throwOnError === true)
+      ).toHaveLength(2);
       expect(mocks.getActiveQuotaCooldowns).toHaveBeenCalledTimes(2);
       expect(mocks.listAccountActionCandidates).toHaveBeenCalledTimes(2);
     }
