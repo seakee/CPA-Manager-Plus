@@ -1,6 +1,8 @@
 package model
 
 import (
+	"fmt"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -181,5 +183,144 @@ func TestCodexInspectionXAIInferenceDefaultsAndOverrides(t *testing.T) {
 	}
 	if custom.XAIInferenceUserAgent != "xai-custom-agent" || custom.XAIInferenceModel != "grok-custom" || custom.XAIInferencePrompt != "Reply briefly." {
 		t.Fatalf("xAI inference overrides = %q / %q / %q", custom.XAIInferenceUserAgent, custom.XAIInferenceModel, custom.XAIInferencePrompt)
+	}
+}
+
+func TestXAIGrokClientVersionConstantsMeetCompatibilityFloor(t *testing.T) {
+	if DefaultXAIGrokClientVersion != "1.0.46" {
+		t.Fatalf("DefaultXAIGrokClientVersion = %q, want %q", DefaultXAIGrokClientVersion, "1.0.46")
+	}
+	parts := strings.Split(DefaultXAIGrokClientVersion, ".")
+	if len(parts) != 3 {
+		t.Fatalf("DefaultXAIGrokClientVersion = %q, want major.minor.patch", DefaultXAIGrokClientVersion)
+	}
+	var semver [3]int
+	for i, part := range parts {
+		value, err := strconv.Atoi(part)
+		if err != nil {
+			t.Fatalf("parse semver component %q: %v", part, err)
+		}
+		semver[i] = value
+	}
+	floor := [3]int{1, 0, 13}
+	meetsFloor := semver[0] > floor[0] ||
+		(semver[0] == floor[0] && semver[1] > floor[1]) ||
+		(semver[0] == floor[0] && semver[1] == floor[1] && semver[2] >= floor[2])
+	if !meetsFloor {
+		t.Fatalf("DefaultXAIGrokClientVersion %q is below compatibility floor 1.0.13", DefaultXAIGrokClientVersion)
+	}
+
+	wantGrokUA := "grok-pager/" + DefaultXAIGrokClientVersion + " grok-shell/" + DefaultXAIGrokClientVersion + " (macos; aarch64)"
+	if DefaultXAIGrokUserAgent != wantGrokUA {
+		t.Fatalf("DefaultXAIGrokUserAgent = %q, want %q", DefaultXAIGrokUserAgent, wantGrokUA)
+	}
+	wantInferenceUA := "xai-grok-workspace/" + DefaultXAIGrokClientVersion
+	if DefaultXAIInferenceUserAgent != wantInferenceUA {
+		t.Fatalf("DefaultXAIInferenceUserAgent = %q, want %q", DefaultXAIInferenceUserAgent, wantInferenceUA)
+	}
+}
+
+func TestNormalizeXAIInferenceUserAgentUpgradesLegacyDefaultsAndPreservesCustom(t *testing.T) {
+	legacyCases := []string{
+		"xai-grok-workspace/0.2.101",
+		"  xai-grok-workspace/0.2.101  ",
+		"xai-grok-workspace/1.0.44",
+		"\txai-grok-workspace/1.0.44\n",
+	}
+	for _, value := range legacyCases {
+		if !IsLegacyDefaultXAIInferenceUserAgent(value) {
+			t.Fatalf("IsLegacyDefaultXAIInferenceUserAgent(%q) = false, want true", value)
+		}
+	}
+
+	nonLegacyCases := []string{
+		"",
+		"   ",
+		DefaultXAIInferenceUserAgent,
+		"my-custom-agent/1.0",
+		"xai-grok-workspace/0.2.101-custom",
+		"xai-grok-workspace/0.2.93",
+		"XAI-GROK-WORKSPACE/0.2.101",
+	}
+	for _, value := range nonLegacyCases {
+		if IsLegacyDefaultXAIInferenceUserAgent(value) {
+			t.Fatalf("IsLegacyDefaultXAIInferenceUserAgent(%q) = true, want false", value)
+		}
+	}
+
+	normalizeCases := []struct {
+		name     string
+		value    string
+		fallback string
+		want     string
+	}{
+		{"empty value and empty fallback", "", "", DefaultXAIInferenceUserAgent},
+		{"empty value upgrades legacy 0.2.101 fallback", "   ", "xai-grok-workspace/0.2.101", DefaultXAIInferenceUserAgent},
+		{"empty value upgrades legacy 1.0.44 fallback", "", "  xai-grok-workspace/1.0.44  ", DefaultXAIInferenceUserAgent},
+		{"empty value preserves custom fallback", "", " my-custom-agent/1.0 ", "my-custom-agent/1.0"},
+		{"legacy 0.2.101 upgrades to current default", "xai-grok-workspace/0.2.101", "my-custom-agent/1.0", DefaultXAIInferenceUserAgent},
+		{"padded legacy 0.2.101 upgrades to current default", "  xai-grok-workspace/0.2.101  ", "", DefaultXAIInferenceUserAgent},
+		{"legacy 1.0.44 upgrades to current default", "xai-grok-workspace/1.0.44", "my-custom-agent/1.0", DefaultXAIInferenceUserAgent},
+		{"padded legacy 1.0.44 upgrades to current default", "  xai-grok-workspace/1.0.44  ", "", DefaultXAIInferenceUserAgent},
+		{"current default stays current default", DefaultXAIInferenceUserAgent, "", DefaultXAIInferenceUserAgent},
+		{"custom user agent preserved verbatim", "  my-custom-agent/1.0  ", DefaultXAIInferenceUserAgent, "my-custom-agent/1.0"},
+		{"custom suffix on legacy version preserved", "xai-grok-workspace/0.2.101-custom", DefaultXAIInferenceUserAgent, "xai-grok-workspace/0.2.101-custom"},
+		{"older non-allowlisted version preserved", "xai-grok-workspace/0.2.93", DefaultXAIInferenceUserAgent, "xai-grok-workspace/0.2.93"},
+	}
+	for _, tc := range normalizeCases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := NormalizeXAIInferenceUserAgent(tc.value, tc.fallback)
+			if got != tc.want {
+				t.Fatalf("NormalizeXAIInferenceUserAgent(%q, %q) = %q, want %q", tc.value, tc.fallback, got, tc.want)
+			}
+			if again := NormalizeXAIInferenceUserAgent(got, tc.fallback); again != got {
+				t.Fatalf("NormalizeXAIInferenceUserAgent not idempotent: first=%q second=%q", got, again)
+			}
+		})
+	}
+
+	fallback := DefaultCodexInspectionConfig()
+	for _, tc := range []struct {
+		name  string
+		input string
+		want  string
+	}{
+		{"legacy 0.2.101", "xai-grok-workspace/0.2.101", DefaultXAIInferenceUserAgent},
+		{"legacy 0.2.101 with whitespace", "  xai-grok-workspace/0.2.101  ", DefaultXAIInferenceUserAgent},
+		{"legacy 1.0.44", "xai-grok-workspace/1.0.44", DefaultXAIInferenceUserAgent},
+		{"legacy 1.0.44 with whitespace", "  xai-grok-workspace/1.0.44  ", DefaultXAIInferenceUserAgent},
+		{"custom ua", "my-custom-agent/1.0", "my-custom-agent/1.0"},
+		{"custom legacy suffix", "xai-grok-workspace/0.2.101-custom", "xai-grok-workspace/0.2.101-custom"},
+		{"custom older workspace ua", "xai-grok-workspace/0.2.93", "xai-grok-workspace/0.2.93"},
+	} {
+		t.Run("config_"+tc.name, func(t *testing.T) {
+			normalized := NormalizeCodexInspectionConfig(ManagerCodexInspectionConfig{
+				XAIInferenceUserAgent: tc.input,
+			}, fallback)
+			if normalized.XAIInferenceUserAgent != tc.want {
+				t.Fatalf("NormalizeCodexInspectionConfig(%q) = %q, want %q", tc.input, normalized.XAIInferenceUserAgent, tc.want)
+			}
+			normalizedAgain := NormalizeCodexInspectionConfig(normalized, fallback)
+			if normalizedAgain.XAIInferenceUserAgent != tc.want {
+				t.Fatalf("NormalizeCodexInspectionConfig not idempotent: %q != %q", normalizedAgain.XAIInferenceUserAgent, tc.want)
+			}
+
+			rawJSON := fmt.Sprintf(`{"targetTypes":["xai"],"xaiInferenceUserAgent":%q}`, tc.input)
+			unmarshaled := UnmarshalCodexInspectionSettings(rawJSON)
+			if unmarshaled.XAIInferenceUserAgent != tc.want {
+				t.Fatalf("UnmarshalCodexInspectionSettings(%q) = %q, want %q", tc.input, unmarshaled.XAIInferenceUserAgent, tc.want)
+			}
+			roundTripped := UnmarshalCodexInspectionSettings(MarshalCodexInspectionSettings(unmarshaled))
+			if roundTripped.XAIInferenceUserAgent != tc.want {
+				t.Fatalf("UnmarshalCodexInspectionSettings round-trip = %q, want %q", roundTripped.XAIInferenceUserAgent, tc.want)
+			}
+		})
+	}
+
+	legacyFallback := DefaultCodexInspectionConfig()
+	legacyFallback.XAIInferenceUserAgent = "xai-grok-workspace/0.2.101"
+	upgradedFromFallback := NormalizeCodexInspectionConfig(ManagerCodexInspectionConfig{}, legacyFallback)
+	if upgradedFromFallback.XAIInferenceUserAgent != DefaultXAIInferenceUserAgent {
+		t.Fatalf("legacy fallback not upgraded: got %q, want %q", upgradedFromFallback.XAIInferenceUserAgent, DefaultXAIInferenceUserAgent)
 	}
 }

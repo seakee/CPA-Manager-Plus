@@ -2,9 +2,11 @@ package worker
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -259,6 +261,139 @@ func TestCodexInspectionWorkerUsesLatestScheduledRunBeyondHistoryPage(t *testing
 	runs, err := st.ListCodexInspectionRuns(context.Background(), 100)
 	if err != nil || len(runs) != 26 {
 		t.Fatalf("runs after not-due tick = %d err=%v", len(runs), err)
+	}
+}
+
+func TestCodexInspectionWorkerScheduledXAIUsesUpgradedClientHeaders(t *testing.T) {
+	type capturedCall struct {
+		Method string
+		URL    string
+		Header map[string]string
+	}
+	var mu sync.Mutex
+	var calls []capturedCall
+
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path == "/v0/management/auth-files" && r.Method == http.MethodGet:
+			_, _ = w.Write([]byte(`{"files":[{"name":"xai-scheduled.json","auth_index":"xai-worker-1","provider":"xai","auth_kind":"oauth","account":"worker@example.com","user":{"id":"worker-user-1"}}]}`))
+		case r.URL.Path == "/v0/management/api-call" && r.Method == http.MethodPost:
+			var payload struct {
+				Method string            `json:"method"`
+				URL    string            `json:"url"`
+				Header map[string]string `json:"header"`
+			}
+			if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
+				t.Fatalf("decode api-call payload: %v", err)
+			}
+			mu.Lock()
+			calls = append(calls, capturedCall{
+				Method: payload.Method,
+				URL:    payload.URL,
+				Header: payload.Header,
+			})
+			mu.Unlock()
+			switch {
+			case strings.Contains(payload.URL, "format=credits"):
+				_, _ = w.Write([]byte(`{"status_code":200,"body":{"config":{"credit_usage_percent":18,"current_period":{"end":"2026-07-22T00:00:00Z"}}}}`))
+			case strings.HasSuffix(payload.URL, "/responses"):
+				_, _ = w.Write([]byte(`{"status_code":200,"body":{"object":"response","status":"completed","error":null,"output":[{"type":"message","content":[{"type":"output_text","text":"OK"}]}]}}`))
+			case strings.Contains(payload.URL, "/billing"):
+				_, _ = w.Write([]byte(`{"status_code":200,"body":{"config":{"monthly_limit":10000,"used":2000,"billing_period_end":"2026-08-01T00:00:00Z"}}}`))
+			default:
+				t.Fatalf("unexpected xAI scheduled URL: %s", payload.URL)
+			}
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(upstream.Close)
+
+	st := newWorkerInspectionStore(t, filepath.Join(t.TempDir(), "usage.sqlite"))
+	cfg := newWorkerManagerConfig(upstream.URL, true)
+	cfg.CodexInspection.TargetTypes = []string{model.CodexInspectionTargetXAI}
+	cfg.CodexInspection.TargetType = model.CodexInspectionTargetXAI
+	cfg.CodexInspection.XAIInferenceEnabled = true
+	cfg.CodexInspection.XAIInferenceUserAgent = "xai-grok-workspace/0.2.101"
+	if err := st.SaveManagerConfig(context.Background(), cfg); err != nil {
+		t.Fatalf("save manager config: %v", err)
+	}
+
+	service := newWorkerInspectionService(t, st)
+	t.Cleanup(func() {
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		_ = service.StopAndWait(shutdownCtx)
+	})
+
+	NewCodexInspectionWorker(st, service).tick(context.Background())
+
+	var completedRun model.CodexInspectionRun
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		runs, err := st.ListCodexInspectionRuns(context.Background(), 10)
+		if err != nil {
+			t.Fatalf("list runs: %v", err)
+		}
+		if len(runs) == 1 && runs[0].Status == model.CodexInspectionStatusCompleted {
+			completedRun = runs[0]
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if completedRun.ID == 0 || completedRun.Status != model.CodexInspectionStatusCompleted {
+		runs, _ := st.ListCodexInspectionRuns(context.Background(), 10)
+		t.Fatalf("scheduled xAI run did not complete: runs=%#v", runs)
+	}
+	if completedRun.TriggerType != model.CodexInspectionTriggerScheduled {
+		t.Fatalf("triggerType = %q, want %q", completedRun.TriggerType, model.CodexInspectionTriggerScheduled)
+	}
+	if completedRun.Settings.XAIInferenceUserAgent != model.DefaultXAIInferenceUserAgent {
+		t.Fatalf("persisted run settings xaiInferenceUserAgent = %q, want %q", completedRun.Settings.XAIInferenceUserAgent, model.DefaultXAIInferenceUserAgent)
+	}
+
+	detail, err := service.GetRun(context.Background(), completedRun.ID)
+	if err != nil {
+		t.Fatalf("get scheduled run detail: %v", err)
+	}
+	if len(detail.Results) != 1 || detail.Results[0].Provider != "xai" || detail.Results[0].ErrorKind != "inference_healthy" || detail.Results[0].Action != "keep" {
+		t.Fatalf("scheduled xAI results = %#v", detail.Results)
+	}
+
+	mu.Lock()
+	recorded := append([]capturedCall(nil), calls...)
+	mu.Unlock()
+	if len(recorded) != 3 {
+		t.Fatalf("captured xAI api-call count = %d, want 3 (%#v)", len(recorded), recorded)
+	}
+	var sawWeekly, sawMonthly, sawInference bool
+	for _, call := range recorded {
+		if call.Header["x-grok-client-version"] != "1.0.46" {
+			t.Fatalf("call %s x-grok-client-version = %q, want 1.0.46", call.URL, call.Header["x-grok-client-version"])
+		}
+		if call.Header["x-xai-token-auth"] != "xai-grok-cli" {
+			t.Fatalf("call %s x-xai-token-auth = %q, want xai-grok-cli", call.URL, call.Header["x-xai-token-auth"])
+		}
+		switch {
+		case strings.Contains(call.URL, "format=credits"):
+			sawWeekly = true
+			if call.Header["User-Agent"] != model.DefaultXAIGrokUserAgent {
+				t.Fatalf("weekly billing User-Agent = %q, want %q", call.Header["User-Agent"], model.DefaultXAIGrokUserAgent)
+			}
+		case strings.HasSuffix(call.URL, "/responses"):
+			sawInference = true
+			if call.Header["User-Agent"] != "xai-grok-workspace/1.0.46" {
+				t.Fatalf("inference User-Agent = %q, want %q", call.Header["User-Agent"], "xai-grok-workspace/1.0.46")
+			}
+		case strings.Contains(call.URL, "/billing"):
+			sawMonthly = true
+			if call.Header["User-Agent"] != model.DefaultXAIGrokUserAgent {
+				t.Fatalf("monthly billing User-Agent = %q, want %q", call.Header["User-Agent"], model.DefaultXAIGrokUserAgent)
+			}
+		}
+	}
+	if !sawWeekly || !sawMonthly || !sawInference {
+		t.Fatalf("missing expected xAI calls: weekly=%v monthly=%v inference=%v", sawWeekly, sawMonthly, sawInference)
 	}
 }
 

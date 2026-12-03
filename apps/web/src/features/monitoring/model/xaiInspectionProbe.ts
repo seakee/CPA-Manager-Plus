@@ -1,9 +1,15 @@
 import type { AxiosRequestConfig } from 'axios';
 import type { TFunction } from 'i18next';
 import type { XaiBillingSummary } from '@/types';
+import { XAI_INFERENCE_USER_AGENT, normalizeXaiInferenceUserAgent } from '@/utils/quota/constants';
 import { probeXaiInference, probeXaiQuota } from '@/utils/quota/providerRequests';
 import { formatQuotaResetTime } from '@/utils/quota/formatters';
-import { XaiProbeError } from '@/utils/quota/xaiErrors';
+import {
+  XaiProbeError,
+  buildXaiClientOutdatedContext,
+  formatXaiClientOutdatedDetail,
+  formatXaiHeaderConflicts,
+} from '@/utils/quota/xaiErrors';
 import { formatXaiProbeIssue } from '@/utils/quota/xaiPresentation';
 import type {
   CodexInspectionAction,
@@ -52,6 +58,11 @@ type XaiInspectionLogDetailOptions = {
   statusCode: number | null;
   usedPercent: number | null;
   inferenceHealthy?: boolean;
+  requestStage?: string;
+  clientVersion?: string;
+  requiredMinVersion?: string | null;
+  customInferenceUserAgent?: string | null;
+  customHeaderConflict?: string;
 };
 
 const buildXaiInspectionLogDetail = ({
@@ -65,6 +76,11 @@ const buildXaiInspectionLogDetail = ({
   statusCode,
   usedPercent,
   inferenceHealthy,
+  requestStage,
+  clientVersion,
+  requiredMinVersion,
+  customInferenceUserAgent,
+  customHeaderConflict,
 }: XaiInspectionLogDetailOptions) => ({
   provider: 'xai',
   fileName: account.fileName,
@@ -78,6 +94,11 @@ const buildXaiInspectionLogDetail = ({
   ...(statusCode !== null ? { statusCode } : {}),
   ...(usedPercent !== null ? { usedPercent } : {}),
   ...(typeof inferenceHealthy === 'boolean' ? { inferenceHealthy } : {}),
+  ...(requestStage ? { requestStage } : {}),
+  ...(clientVersion ? { clientVersion } : {}),
+  ...(requiredMinVersion ? { requiredMinVersion } : {}),
+  ...(customInferenceUserAgent ? { customInferenceUserAgent } : {}),
+  ...(customHeaderConflict ? { customHeaderConflict } : {}),
 });
 
 const truncateDetail = (value: unknown) => {
@@ -448,9 +469,38 @@ export const inspectSingleXaiAccount = async (
           ? 'keep'
           : decision.suggestedAction;
       const issueSurface = settings.xaiInferenceEnabled ? 'inference' : 'billing';
+      const rawDetail =
+        Array.from(new Set([envelope.code, envelope.type, envelope.message].filter(Boolean))).join(
+          ' · '
+        ) || error.message;
+      const isClientOutdated = decision.classification === 'client_outdated';
+      const clientOutdatedContext = isClientOutdated
+        ? (error.clientContext ??
+            buildXaiClientOutdatedContext({
+              stage: settings.xaiInferenceEnabled
+                ? billingSource === 'official-api'
+                  ? 'official_api_inference'
+                  : 'inference'
+                : billingSource === 'official-api'
+                  ? 'official_api'
+                  : 'billing_weekly',
+              file: account.raw,
+              envelope,
+              effectiveUserAgent: settings.xaiInferenceEnabled
+                ? normalizeXaiInferenceUserAgent(
+                    settings.xaiInferenceUserAgent,
+                    XAI_INFERENCE_USER_AGENT
+                  )
+                : undefined,
+            }))
+        : undefined;
+      const customHeaderConflict = clientOutdatedContext
+        ? formatXaiHeaderConflicts(clientOutdatedContext.headerConflicts)
+        : '';
       const detail = truncateDetail(
-        [envelope.code, envelope.type, envelope.message].filter(Boolean).join(' · ') ||
-          error.message
+        clientOutdatedContext
+          ? formatXaiClientOutdatedDetail(clientOutdatedContext, rawDetail)
+          : rawDetail
       );
       const level: CodexInspectionLogLevel =
         action === 'delete' || action === 'reauth' ? 'error' : 'warning';
@@ -476,6 +526,19 @@ export const inspectSingleXaiAccount = async (
           statusCode: envelope.statusCode ?? null,
           usedPercent,
           ...(settings.xaiInferenceEnabled ? { inferenceHealthy: false } : {}),
+          ...(clientOutdatedContext
+            ? {
+                requestStage: clientOutdatedContext.stage,
+                clientVersion: clientOutdatedContext.clientVersion,
+                ...(clientOutdatedContext.minimumVersion
+                  ? { requiredMinVersion: clientOutdatedContext.minimumVersion }
+                  : {}),
+                ...(clientOutdatedContext.customInferenceUserAgent
+                  ? { customInferenceUserAgent: clientOutdatedContext.customInferenceUserAgent }
+                  : {}),
+                ...(customHeaderConflict ? { customHeaderConflict } : {}),
+              }
+            : {}),
         })
       );
       return {
@@ -500,7 +563,6 @@ export const inspectSingleXaiAccount = async (
         errorDetail: detail,
       };
     }
-
     const message =
       error instanceof Error ? error.message : String(error || t('xai_quota.load_failed'));
     const inferenceRequestFailed = settings.xaiInferenceEnabled;

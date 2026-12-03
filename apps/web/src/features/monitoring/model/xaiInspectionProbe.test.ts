@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { TFunction } from 'i18next';
 import en from '@/i18n/locales/en.json';
 import { probeXaiInference, probeXaiQuota } from '@/utils/quota/providerRequests';
+import { buildXaiClientOutdatedContext } from '@/utils/quota/xaiErrors';
 import { XaiProbeError, classifyXaiProbe, parseXaiErrorEnvelope } from '@/utils/quota/xaiErrors';
 import type {
   CodexInspectionLogDetail,
@@ -667,4 +668,210 @@ describe('inspectSingleXaiAccount', () => {
       errorKind: 'protocol_changed',
     });
   });
+  it('fails closed without retries on billing-only HTTP 426 and records sanitized client_outdated diagnostics', async () => {
+    const rawAccount = Object.freeze({
+      name: 'xai-billing-426.json',
+      type: 'xai',
+      authIndex: 'xai-billing-426',
+      headers: Object.freeze({
+        Authorization: 'Bearer top-secret-token',
+        'x-grok-client-version': '0.2.93',
+      }),
+    });
+    const envelope = parseXaiErrorEnvelope({
+      statusCode: 426,
+      body: {
+        error:
+          'Your client version 0.2.93 is too old. Please update to version 1.0.13 or later. Bearer leak-123 sk-secret999 xai-1234567890abcdefghij',
+      },
+    });
+    const clientContext = buildXaiClientOutdatedContext({
+      stage: 'billing_weekly',
+      file: rawAccount,
+      envelope,
+    });
+    mockProbeXaiQuota.mockRejectedValue(
+      new XaiProbeError(
+        '426 Your client version 0.2.93 is too old. Please update to version 1.0.13 or later. Bearer leak-123 sk-secret999',
+        envelope,
+        classifyXaiProbe({ surface: 'billing', envelope }),
+        clientContext
+      )
+    );
+    const { logs, onLog } = captureLogs();
+
+    const result = await inspectSingleXaiAccount(
+      { ...baseAccount, raw: rawAccount as never },
+      { ...settings, xaiInferenceEnabled: false, retries: 2 },
+      onLog,
+      inspectionT
+    );
+
+    expect(mockProbeXaiQuota).toHaveBeenCalledTimes(1);
+    expect(mockProbeXaiInference).not.toHaveBeenCalled();
+    expect(result).toMatchObject({
+      action: 'keep',
+      isQuota: false,
+      autoRecoverEligible: false,
+      errorKind: 'client_outdated',
+      statusCode: 426,
+    });
+    expect(result.errorDetail).toBe(
+      'stage=billing_weekly, clientVersion=1.0.46, requiredMinVersion=1.0.13, customAuthHeaders=x-grok-client-version:0.2.93 | Your client version 0.2.93 is too old. Please update to version 1.0.13 or later. Bearer [redacted] [redacted] [redacted]'
+    );
+    expect(result.error).not.toContain('leak-123');
+    expect(result.error).not.toContain('sk-secret999');
+    expect(result.errorDetail).not.toContain('top-secret-token');
+    expect(result.errorDetail).not.toContain('leak-123');
+    expect(result.errorDetail).not.toContain('sk-secret999');
+    expect(result.errorDetail).not.toContain('xai-1234567890abcdefghij');
+    expect(logs[0]?.detail).toMatchObject({
+      requestStage: 'billing_weekly',
+      clientVersion: '1.0.46',
+      requiredMinVersion: '1.0.13',
+      customHeaderConflict: 'x-grok-client-version:0.2.93',
+    });
+    expect(logs[0]?.detail).not.toHaveProperty('customInferenceUserAgent');
+  });
+
+  it('fails closed without retries on inference HTTP 426 even when XaiProbeError omits clientContext', async () => {
+    const rawAccount = Object.freeze({
+      name: 'xai-inference-426.json',
+      type: 'xai',
+      authIndex: 'xai-inference-426',
+      metadata: Object.freeze({
+        headers: Object.freeze({
+          'user-agent': 'Bearer secret-auth-ua',
+        }),
+      }),
+    });
+    mockProbeXaiQuota.mockResolvedValue({
+      summary: healthySummary,
+      failures: [],
+      partial: false,
+      rateLimited: false,
+      source: 'billing',
+      statusCode: 200,
+    });
+    const envelope = parseXaiErrorEnvelope({
+      statusCode: 426,
+      body: {
+        error: 'Client version 0.2.93 rejected; upgrade to 1.0.13. sk-secretkey',
+      },
+    });
+    mockProbeXaiInference.mockRejectedValue(
+      new XaiProbeError(
+        '426 Client version 0.2.93 rejected; upgrade to 1.0.13. sk-secretkey',
+        envelope,
+        classifyXaiProbe({ surface: 'inference', envelope })
+      )
+    );
+    const { logs, onLog } = captureLogs();
+
+    const result = await inspectSingleXaiAccount(
+      { ...baseAccount, raw: rawAccount as never },
+      {
+        ...settings,
+        xaiInferenceEnabled: true,
+        xaiInferenceUserAgent: 'my-custom-agent/1.0',
+        retries: 2,
+      },
+      onLog,
+      inspectionT
+    );
+
+    expect(mockProbeXaiInference).toHaveBeenCalledTimes(1);
+    expect(result).toMatchObject({
+      action: 'keep',
+      isQuota: false,
+      autoRecoverEligible: false,
+      errorKind: 'client_outdated',
+      statusCode: 426,
+    });
+    expect(result.errorDetail).toBe(
+      'stage=inference, clientVersion=1.0.46, requiredMinVersion=1.0.13, customInferenceUserAgent=my-custom-agent/1.0, customAuthHeaders=user-agent:[redacted] | Client version 0.2.93 rejected; upgrade to 1.0.13. [redacted]'
+    );
+    expect(result.error).not.toContain('sk-secretkey');
+    expect(result.errorDetail).not.toContain('secret-auth-ua');
+    expect(result.errorDetail).not.toContain('sk-secretkey');
+    expect(logs[0]?.detail).toMatchObject({
+      requestStage: 'inference',
+      clientVersion: '1.0.46',
+      requiredMinVersion: '1.0.13',
+      customInferenceUserAgent: 'my-custom-agent/1.0',
+      customHeaderConflict: 'user-agent:[redacted]',
+    });
+  });
+
+  it('scrubs JSON credentials, auth headers, JWTs, and xai keys in 426 probe errors and detects array/spaced header conflicts', async () => {
+    const rawAccountWithArrayConflict = Object.freeze({
+      name: 'xai-array-426.json',
+      type: 'xai',
+      authIndex: 'xai-array-426',
+      Headers: Object.freeze({
+        'X-Grok-Client-Version': ['1.0.46', '0.2.93'],
+      }),
+      metadata: Object.freeze({
+        'header: user-agent': 'my-spaced-agent/1.0',
+      }),
+    });
+    const rawUpstream =
+      '426 {"access_token":"raw-access","cookie":"sid=raw-cookie","error":"Authorization: Basic dXNlcjpwYXNz; x-api-key: sec-key; Bearer: colon-tok; Bearer \\"quoted-tok\\"; Bearer abc:def; eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ1c2VyMSJ9.sig_nature_1234; xai-secret-api-key-123456789012; Please update to version 1.0.13 via xai-grok-workspace/1.0.46"}';
+    const envelope = parseXaiErrorEnvelope({
+      statusCode: 426,
+      bodyText: rawUpstream.slice(4),
+    });
+    const clientContext = buildXaiClientOutdatedContext({
+      stage: 'billing_weekly',
+      file: rawAccountWithArrayConflict,
+      envelope,
+    });
+    mockProbeXaiQuota.mockRejectedValue(
+      new XaiProbeError(
+        rawUpstream,
+        envelope,
+        classifyXaiProbe({ surface: 'billing', envelope }),
+        clientContext
+      )
+    );
+    const { logs, onLog } = captureLogs();
+
+    const result = await inspectSingleXaiAccount(
+      { ...baseAccount, raw: rawAccountWithArrayConflict as never },
+      { ...settings, xaiInferenceEnabled: false, retries: 2 },
+      onLog,
+      inspectionT
+    );
+
+    expect(mockProbeXaiQuota).toHaveBeenCalledTimes(1);
+    expect(result).toMatchObject({
+      action: 'keep',
+      errorKind: 'client_outdated',
+      statusCode: 426,
+    });
+    for (const secret of [
+      'raw-access',
+      'raw-cookie',
+      'dXNlcjpwYXNz',
+      'sec-key',
+      'colon-tok',
+      'quoted-tok',
+      'abc:def',
+      'eyJhbGciOiJIUzI1NiJ9',
+      'xai-secret-api-key-123456789012',
+    ]) {
+      expect(result.error).not.toContain(secret);
+      expect(result.errorDetail).not.toContain(secret);
+    }
+    expect(result.error).toContain('xai-grok-workspace/1.0.46');
+    expect(result.errorDetail).toContain(
+      'customAuthHeaders=x-grok-client-version:0.2.93;user-agent:my-spaced-agent/1.0'
+    );
+    expect(logs[0]?.detail).toMatchObject({
+      requestStage: 'billing_weekly',
+      requiredMinVersion: '1.0.13',
+      customHeaderConflict: 'x-grok-client-version:0.2.93;user-agent:my-spaced-agent/1.0',
+    });
+  });
+
 });
