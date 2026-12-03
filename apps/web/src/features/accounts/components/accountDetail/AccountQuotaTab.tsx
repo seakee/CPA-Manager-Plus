@@ -102,6 +102,8 @@ interface AccountQuotaTabProps {
   onRefreshHistory: () => void;
   onResetQuota: () => void;
   resetQuotaDisabled: boolean;
+  clearCooldown?: { onClick: () => void; loading: boolean; disabled: boolean; disabledReason?: string };
+  gatewayCooldown?: { recoverAtMs?: number };
 }
 
 const renderResetCreditRemainingText = (
@@ -140,6 +142,8 @@ export function AccountQuotaTab({
   onRefreshHistory,
   onResetQuota,
   resetQuotaDisabled,
+  clearCooldown,
+  gatewayCooldown,
 }: AccountQuotaTabProps) {
   const { t, i18n } = useTranslation();
   const history = detailView.history;
@@ -317,6 +321,65 @@ export function AccountQuotaTab({
         </section>
       ) : null}
 
+      {detailView.quota.cooldown || gatewayCooldown || clearCooldown ? (
+        <section className={styles.quotaSection}>
+          <div className={styles.quotaResetCard}>
+            <div className={styles.quotaResetHeader}>
+              <div className={styles.quotaResetTitle}>
+                <h3>{t('accounts.detail_cooldown')}</h3>
+                {clearCooldown ? <span>{t('codex_quota.cooldown_clear_description')}</span> : null}
+                {clearCooldown?.disabledReason ? <span>{clearCooldown.disabledReason}</span> : null}
+              </div>
+              {clearCooldown ? (
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  data-quota-clear-cooldown="true"
+                  onClick={clearCooldown.onClick}
+                  disabled={clearCooldown.disabled}
+                  loading={clearCooldown.loading}
+                >
+                  {t('codex_quota.cooldown_clear_action')}
+                </Button>
+              ) : null}
+            </div>
+            {detailView.quota.cooldown ? (
+              <div className={styles.quotaResetCooldown}>
+                <span>{t('codex_quota.cooldown_source_manager')}</span>
+                {detailView.quota.cooldown.reasonCode ? (
+                  <span>{detailView.quota.cooldown.reasonCode === 'codex_usage_limit_reached'
+                    ? t('codex_quota.cooldown_reason_quota')
+                    : t('codex_quota.cooldown_reason', { reason: detailView.quota.cooldown.reasonCode })}</span>
+                ) : null}
+                {detailView.quota.cooldown.recoverAtMs > 0 ? (
+                  <strong
+                    data-quota-cooldown-recover-at="true"
+                    aria-label={t('accounts.health_detail_cooldown', {
+                      recoverAt: formatQuotaResetTimestamp(detailView.quota.cooldown.recoverAtMs, i18n.language),
+                    })}
+                  >
+                    {formatQuotaResetTimestamp(detailView.quota.cooldown.recoverAtMs, i18n.language)}
+                  </strong>
+                ) : null}
+              </div>
+            ) : null}
+            {gatewayCooldown ? (
+              <div className={styles.quotaResetCooldown}>
+                <span>{t('codex_quota.cooldown_source_gateway')}</span>
+                <span>{t('codex_quota.cooldown_reason_quota')}</span>
+                {gatewayCooldown.recoverAtMs ? (
+                  <strong>
+                    {t('accounts.health_detail_cooldown', {
+                      recoverAt: formatQuotaResetTimestamp(gatewayCooldown.recoverAtMs, i18n.language),
+                    })}
+                  </strong>
+                ) : null}
+              </div>
+            ) : null}
+          </div>
+        </section>
+      ) : null}
+
       {shouldShowResetRecords ? (
         <section
           id="quota-reset-records"
@@ -386,14 +449,6 @@ export function AccountQuotaTab({
                     </div>
                   ))}
                 </div>
-              </div>
-            ) : null}
-            {detailView.quota.cooldown ? (
-              <div className={styles.quotaResetCooldown}>
-                <span>{t('accounts.detail_cooldown')}</span>
-                <strong data-quota-cooldown-recover-at="true">
-                  {formatQuotaResetTimestamp(detailView.quota.cooldown.recoverAtMs, i18n.language)}
-                </strong>
               </div>
             ) : null}
           </div>

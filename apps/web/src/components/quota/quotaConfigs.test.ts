@@ -331,6 +331,68 @@ describe('getSortedCodexResetCreditExpiries', () => {
       new Date('2026-07-19T00:42:09Z').getTime(),
     ]);
   });
+
+  it('rejects missing/empty ids and applies deterministic FEFO tie-breakers while preserving metadata', () => {
+    const expiries = getSortedCodexResetCreditExpiries(
+      [
+        {
+          id: '   ',
+          status: 'available',
+          grantedAt: '2026-06-01T00:00:00Z',
+          expiresAt: '2026-07-18T08:00:00Z',
+        },
+        {
+          id: 'missing-granted',
+          status: 'available',
+          grantedAt: '',
+          expiresAt: '2026-07-19T00:00:00Z',
+        },
+        {
+          id: 'a-id',
+          status: 'available',
+          grantedAt: '2026-06-10T00:00:00Z',
+          expiresAt: '2026-07-19T00:00:00Z',
+          title: 'Second code-point',
+          description: 'Desc a',
+        },
+        {
+          id: 'B-id',
+          status: 'available',
+          grantedAt: '2026-06-10T00:00:00Z',
+          expiresAt: '2026-07-19T00:00:00Z',
+          title: 'First code-point',
+          description: 'Desc B',
+        },
+        {
+          id: 'earlier-granted',
+          status: 'available',
+          grantedAt: '2026-06-01T00:00:00Z',
+          expiresAt: '2026-07-19T00:00:00Z',
+        },
+        {
+          id: 'bad-granted',
+          status: 'available',
+          grantedAt: 'not-a-date',
+          expiresAt: '2026-07-19T00:00:00Z',
+        },
+      ],
+      new Date('2026-07-18T00:00:00Z').getTime()
+    );
+
+    expect(expiries.map((item) => item.id)).toEqual([
+      'earlier-granted',
+      'B-id',
+      'a-id',
+      'missing-granted',
+    ]);
+    expect(expiries[1]).toMatchObject({
+      id: 'B-id',
+      grantedAtMs: Date.parse('2026-06-10T00:00:00Z'),
+      title: 'First code-point',
+      description: 'Desc B',
+    });
+    expect(expiries[3]?.grantedAtMs).toBeNull();
+  });
 });
 
 describe('resolveQuotaDisplayState', () => {

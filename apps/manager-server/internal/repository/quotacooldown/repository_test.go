@@ -10,6 +10,42 @@ import (
 	"github.com/seakee/cpa-manager-plus/apps/manager-server/internal/store"
 )
 
+func TestUpsertActiveAdvancesGenerationAtSameClockTick(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "usage.sqlite")
+	st, err := store.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	ctx := context.Background()
+	upsert := model.QuotaCooldownUpsert{
+		AuthFileName: "codex.json", AuthIndex: "auth-1", Provider: "codex",
+		Owner: model.QuotaCooldownOwnerUsage429, RecoverAtMS: 10_000,
+	}
+	item, err := st.QuotaCooldowns.UpsertActive(ctx, upsert)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Pin the stored generation ahead of the wall clock to exercise the same
+	// monotonic branch deterministically, independent of machine/SQLite speed.
+	raw, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = raw.Close() })
+	const version = int64(9_000_000_000_000)
+	if _, err := raw.Exec(`update quota_cooldowns set updated_at_ms = ? where id = ?`, version, item.ID); err != nil {
+		t.Fatal(err)
+	}
+	for i := int64(1); i <= 3; i++ {
+		upsert.RecoverAtMS++
+		updated, err := st.QuotaCooldowns.UpsertActive(ctx, upsert)
+		if err != nil || updated.ID != item.ID || updated.UpdatedAtMS != version+i {
+			t.Fatalf("update %d: %#v, error %v", i, updated, err)
+		}
+	}
+}
+
 func TestUpsertActiveUsesCredentialIdentity(t *testing.T) {
 	st, err := store.Open(filepath.Join(t.TempDir(), "usage.sqlite"))
 	if err != nil {
