@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -118,5 +119,50 @@ func TestFetchModelsAnonymous(t *testing.T) {
 	expected := []string{"anon-model-1", "anon-model-2"}
 	if !reflect.DeepEqual(models, expected) {
 		t.Errorf("expected models %v, got %v", expected, models)
+	}
+}
+
+func TestValidateUpstreamHost(t *testing.T) {
+	allowed := []string{
+		"http://127.0.0.1:8080",
+		"https://127.0.0.1:8080",
+		"http://localhost:8080",
+		"https://example.com",
+		"http://1.2.3.4",
+	}
+	for _, base := range allowed {
+		if err := ValidateUpstreamHost(base); err != nil {
+			t.Errorf("expected %q to be allowed, got %v", base, err)
+		}
+	}
+
+	blocked := []string{
+		"http://169.254.169.254",   // cloud metadata
+		"http://169.254.0.1",
+		"http://10.0.0.1",
+		"http://172.16.0.1",
+		"http://172.31.255.255",
+		"http://192.168.1.1",
+		"ftp://169.254.169.254",    // non-http scheme
+		"http://[fe80::1]",         // IPv6 link-local
+	}
+	for _, base := range blocked {
+		if err := ValidateUpstreamHost(base); err == nil {
+			t.Errorf("expected %q to be blocked, got nil", base)
+		}
+	}
+}
+
+func TestFetchAPIKeysRejectsPrivateUpstream(t *testing.T) {
+	// No httptest server: the address must be rejected before any network call.
+	keys, err := FetchAPIKeys(context.Background(), "http://169.254.169.254", "test-key")
+	if err == nil {
+		t.Fatal("expected FetchAPIKeys to reject link-local metadata address")
+	}
+	if !strings.Contains(err.Error(), "not allowed") {
+		t.Errorf("expected upstream-validation error, got: %v", err)
+	}
+	if keys != nil {
+		t.Errorf("expected no keys, got %v", keys)
 	}
 }

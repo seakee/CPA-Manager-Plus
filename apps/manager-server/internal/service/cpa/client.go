@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
+	"net/url"
 	"sort"
 	"strconv"
 	"strings"
@@ -24,7 +26,11 @@ type ManagementConfig struct {
 }
 
 func ValidateManagementAPI(ctx context.Context, baseURL string, key string) error {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, NormalizeBaseURL(baseURL)+"/v0/management/config", nil)
+	normalized := NormalizeBaseURL(baseURL)
+	if err := ValidateUpstreamHost(normalized); err != nil {
+		return err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, normalized+"/v0/management/config", nil)
 	if err != nil {
 		return err
 	}
@@ -50,7 +56,11 @@ func FetchUsageConfig(ctx context.Context, baseURL string, key string) (UsageCon
 }
 
 func FetchManagementConfig(ctx context.Context, baseURL string, key string) (ManagementConfig, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, NormalizeBaseURL(baseURL)+"/v0/management/config", nil)
+	normalized := NormalizeBaseURL(baseURL)
+	if err := ValidateUpstreamHost(normalized); err != nil {
+		return ManagementConfig{}, err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, normalized+"/v0/management/config", nil)
 	if err != nil {
 		return ManagementConfig{}, err
 	}
@@ -145,6 +155,43 @@ func NormalizeBaseURL(raw string) string {
 	return value
 }
 
+// ValidateUpstreamHost rejects CPA upstream addresses that would reach
+// link-local metadata services (169.254.0.0/16) or RFC 1918 private networks
+// (10/8, 172.16/12, 192.168/16). Loopback is allowed so local development and
+// test upstreams keep working.
+// Shortcut: hostnames are not DNS-resolved here; only IP literals and the
+// literal "localhost" are checked. Upgrade: add full DNS resolution plus an
+// allowlist if internal-hostname SSRF becomes a concern.
+func ValidateUpstreamHost(baseURL string) error {
+	if !strings.HasPrefix(baseURL, "http://") && !strings.HasPrefix(baseURL, "https://") {
+		return errors.New("CPA upstream must use http or https")
+	}
+	u, err := url.Parse(baseURL)
+	if err != nil {
+		return err
+	}
+	host := u.Hostname()
+	if host == "localhost" {
+		return nil
+	}
+	if ip := net.ParseIP(host); ip != nil {
+		if ip4 := ip.To4(); ip4 != nil {
+			// 169.254/16 link-local (cloud metadata), 10/8, 172.16/12, 192.168/16 (RFC 1918)
+			if (ip4[0] == 169 && ip4[1] == 254) ||
+				ip4[0] == 10 ||
+				(ip4[0] == 172 && ip4[1] >= 16 && ip4[1] <= 31) ||
+				(ip4[0] == 192 && ip4[1] == 168) {
+				return fmt.Errorf("CPA upstream address %s is not allowed", host)
+			}
+		}
+		// IPv6 link-local (fe80::/10) and unique local (fc00::/7)
+		if ip.IsLinkLocalUnicast() || (len(ip) > 0 && ip[0]&0xfe == 0xfc) {
+			return fmt.Errorf("CPA upstream address %s is not allowed", host)
+		}
+	}
+	return nil
+}
+
 func readBoolField(raw map[string]any, keys ...string) bool {
 	for _, key := range keys {
 		value, ok := raw[key]
@@ -200,6 +247,9 @@ func FetchAPIKeys(ctx context.Context, baseURL string, managementKey string) ([]
 	if normalizedURL == "" {
 		return nil, errors.New("CPA base URL cannot be empty")
 	}
+	if err := ValidateUpstreamHost(normalizedURL); err != nil {
+		return nil, err
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, normalizedURL+"/v0/management/api-keys", nil)
 	if err != nil {
 		return nil, err
@@ -242,6 +292,9 @@ func FetchModels(ctx context.Context, baseURL string, apiKey string) ([]string, 
 	normalizedURL := NormalizeBaseURL(baseURL)
 	if normalizedURL == "" {
 		return nil, errors.New("CPA base URL cannot be empty")
+	}
+	if err := ValidateUpstreamHost(normalizedURL); err != nil {
+		return nil, err
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, normalizedURL+"/v1/models", nil)
 	if err != nil {
