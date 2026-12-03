@@ -221,6 +221,169 @@ describe('AiProvidersOpenAIEditPage keyless connectivity', () => {
     vi.unstubAllGlobals();
   });
 
+  it.each([
+    'gpt-6.1-terra',
+    'gpt-6.1-sol',
+    'openai:gpt-5.4',
+    'ft:gpt-5-mini:org:custom:id',
+    'o3-mini@latest',
+  ])('tests %s without a legacy model', async (model) => {
+    const context = buildContext([{ apiKey: 'test-key' }]);
+    context.form.modelEntries = [{ name: model, alias: '' }];
+    context.availableModels = [model];
+    context.testModel = model;
+    mocks.context = context;
+    const renderer = renderPage();
+    await act(async () => { await findSingleTestButton(renderer)?.props.onClick(); });
+    expect(mocks.apiCallRequest).toHaveBeenCalledTimes(1);
+    expect(mocks.apiCallRequest.mock.calls[0][1]).toEqual({ timeout: 30_000 });
+    const body = JSON.parse(mocks.apiCallRequest.mock.calls[0][0].data);
+    expect(body).toMatchObject({ model, max_completion_tokens: 128 });
+    expect(body).not.toHaveProperty('max_tokens');
+    expect(mocks.setDraftKeyTestStatus).toHaveBeenLastCalledWith(0, { status: 'success', message: '' });
+    act(() => renderer.unmount());
+  });
+
+  it.each(['gpt-4o', 'gpt-4.1'])('preserves max_tokens: 5 for legacy model %s', async (model) => {
+    const context = buildContext([{ apiKey: 'test-key' }]);
+    context.form.modelEntries = [{ name: model, alias: '' }];
+    context.availableModels = [model];
+    context.testModel = model;
+    mocks.context = context;
+    const renderer = renderPage();
+    await act(async () => { await findSingleTestButton(renderer)?.props.onClick(); });
+    expect(mocks.apiCallRequest).toHaveBeenCalledTimes(1);
+    expect(mocks.apiCallRequest.mock.calls[0][1]).toEqual({ timeout: 30_000 });
+    const body = JSON.parse(mocks.apiCallRequest.mock.calls[0][0].data);
+    expect(body).toMatchObject({ model, max_tokens: 5 });
+    expect(body).not.toHaveProperty('max_completion_tokens');
+    expect(mocks.setDraftKeyTestStatus).toHaveBeenLastCalledWith(0, { status: 'success', message: '' });
+    act(() => renderer.unmount());
+  });
+
+  it('retries a modern model with max_tokens: 5 when the provider rejects max_completion_tokens', async () => {
+    const context = buildContext([{ apiKey: 'test-key' }]);
+    context.form.modelEntries = [{ name: 'gpt-6.1-sol', alias: '' }];
+    context.availableModels = ['gpt-6.1-sol'];
+    context.testModel = 'gpt-6.1-sol';
+    mocks.context = context;
+    mocks.apiCallRequest
+      .mockResolvedValueOnce({
+        statusCode: 400,
+        hasStatusCode: true,
+        header: {},
+        body: { error: { message: "Unknown parameter 'max_completion_tokens'" } },
+        bodyText: '',
+      })
+      .mockResolvedValueOnce({ statusCode: 200, hasStatusCode: true, header: {}, body: {}, bodyText: '{}' });
+    const renderer = renderPage();
+    await act(async () => { await findSingleTestButton(renderer)?.props.onClick(); });
+    expect(mocks.apiCallRequest).toHaveBeenCalledTimes(2);
+    expect(JSON.parse(mocks.apiCallRequest.mock.calls[0][0].data)).toMatchObject({
+      model: 'gpt-6.1-sol',
+      max_completion_tokens: 128,
+    });
+    expect(JSON.parse(mocks.apiCallRequest.mock.calls[1][0].data)).toMatchObject({
+      model: 'gpt-6.1-sol',
+      max_tokens: 5,
+    });
+    expect(JSON.parse(mocks.apiCallRequest.mock.calls[1][0].data)).not.toHaveProperty('max_completion_tokens');
+    expect(mocks.setDraftKeyTestStatus).toHaveBeenLastCalledWith(0, { status: 'success', message: '' });
+    act(() => renderer.unmount());
+  });
+
+  it('tests all keys on a modern model and retries aliased models with 128 completion tokens', async () => {
+    const context = buildContext([
+      { apiKey: 'k1', proxyUrl: 'http://p1:8080' },
+      { apiKey: '', authIndex: 'idx-2', proxyUrl: 'socks5://p2:1080' },
+    ]);
+    context.form.headers = [{ key: 'X-Org', value: 'org-1' }];
+    context.form.modelEntries = [{ name: 'my-terra', alias: 'fast-terra' }];
+    context.availableModels = ['my-terra'];
+    context.testModel = 'my-terra';
+    mocks.context = context;
+    mocks.apiCallRequest
+      .mockResolvedValueOnce({
+        statusCode: 400,
+        hasStatusCode: true,
+        header: {},
+        body: { error: { param: 'max_tokens', code: 'unsupported_parameter', message: 'Use max_completion_tokens instead.' } },
+        bodyText: '',
+      })
+      .mockResolvedValueOnce({
+        statusCode: 400,
+        hasStatusCode: true,
+        header: {},
+        body: { error: { param: 'max_tokens', code: 'unsupported_parameter', message: 'Use max_completion_tokens instead.' } },
+        bodyText: '',
+      })
+      .mockResolvedValue({ statusCode: 200, hasStatusCode: true, header: {}, body: {}, bodyText: '{}' });
+    const renderer = renderPage();
+    await act(async () => { await findTestAllButton(renderer)?.props.onClick(); });
+    expect(mocks.apiCallRequest).toHaveBeenCalledTimes(4);
+    expect(JSON.parse(mocks.apiCallRequest.mock.calls[0][0].data)).toMatchObject({
+      model: 'my-terra',
+      max_tokens: 5,
+    });
+    expect(JSON.parse(mocks.apiCallRequest.mock.calls[2][0].data)).toMatchObject({
+      model: 'my-terra',
+      max_completion_tokens: 128,
+    });
+    expect(mocks.apiCallRequest.mock.calls[2][0]).toMatchObject({
+      proxyUrl: 'http://p1:8080',
+      header: { 'Content-Type': 'application/json', 'X-Org': 'org-1', Authorization: 'Bearer k1' },
+    });
+    expect(mocks.apiCallRequest.mock.calls[2][1]).toEqual({ timeout: 30_000 });
+    expect(mocks.apiCallRequest.mock.calls[3][0]).toMatchObject({
+      authIndex: 'idx-2',
+      proxyUrl: 'socks5://p2:1080',
+      header: { 'Content-Type': 'application/json', 'X-Org': 'org-1' },
+    });
+    expect(mocks.apiCallRequest.mock.calls[3][1]).toEqual({ timeout: 30_000 });
+    expect(mocks.setTestStatus).toHaveBeenLastCalledWith('success');
+    act(() => renderer.unmount());
+  });
+
+  it('does not retry forbidden HTTP 401, unsupported_value, or timeout errors', async () => {
+    const context = buildContext([{ apiKey: 'test-key' }]);
+    context.form.modelEntries = [{ name: 'gpt-5.4', alias: '' }];
+    context.availableModels = ['gpt-5.4'];
+    context.testModel = 'gpt-5.4';
+    mocks.context = context;
+    const renderer = renderPage();
+
+    mocks.apiCallRequest.mockResolvedValueOnce({
+      statusCode: 401,
+      hasStatusCode: true,
+      header: {},
+      body: { error: { message: 'max_completion_tokens not supported' } },
+      bodyText: '',
+    });
+    await act(async () => { await findSingleTestButton(renderer)?.props.onClick(); });
+    expect(mocks.apiCallRequest).toHaveBeenCalledTimes(1);
+    expect(mocks.setDraftKeyTestStatus).toHaveBeenLastCalledWith(0, expect.objectContaining({ status: 'error' }));
+
+    mocks.apiCallRequest.mockClear();
+    mocks.apiCallRequest.mockResolvedValueOnce({
+      statusCode: 400,
+      hasStatusCode: true,
+      header: {},
+      body: { error: { param: 'max_completion_tokens', code: 'unsupported_value', message: 'Unsupported value' } },
+      bodyText: '',
+    });
+    await act(async () => { await findSingleTestButton(renderer)?.props.onClick(); });
+    expect(mocks.apiCallRequest).toHaveBeenCalledTimes(1);
+    expect(mocks.setDraftKeyTestStatus).toHaveBeenLastCalledWith(0, expect.objectContaining({ status: 'error' }));
+
+    mocks.apiCallRequest.mockClear();
+    mocks.apiCallRequest.mockRejectedValueOnce(new Error('timeout'));
+    await act(async () => { await findSingleTestButton(renderer)?.props.onClick(); });
+    expect(mocks.apiCallRequest).toHaveBeenCalledTimes(1);
+    expect(mocks.setDraftKeyTestStatus).toHaveBeenLastCalledWith(0, expect.objectContaining({ status: 'error' }));
+
+    act(() => renderer.unmount());
+  });
+
   it('tests a pure keyless provider without Authorization or auth-index', async () => {
     const renderer = renderPage();
     const button = findSingleTestButton(renderer);
