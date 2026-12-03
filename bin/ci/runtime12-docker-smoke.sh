@@ -226,12 +226,12 @@ retry 30 "${compose[@]}" exec -T cpamp sh -ec '
 "${compose[@]}" down --volumes --remove-orphans >/dev/null
 # Verify the one-shot Fresh admission/handoff contract, then seed the disposable
 # Manager compatibility-reconciler volume while /data/runtime stays empty for
-# CPA v8.0.55 initialization. Fresh itself must not select Embedded Runtime or
+# CPA v8.1.12 initialization. Fresh itself must not select Embedded Runtime or
 # create runtime_desired_v1.
 "${repo_root}/bin/ci/runtime-lifecycle-manager-baseline.sh" "${project}" "${initializer_name}"
 
 # Normal Manager compatibility startup must create the desired state and start
-# CPA v8.0.55 without a direct Supervisor mutation from the smoke test.
+# CPA v8.1.12 without a direct Supervisor mutation from the smoke test.
 "${compose[@]}" up -d
 public_origin="http://127.0.0.1:${public_port}"
 retry 90 curl --fail --silent "${public_origin}/health" >/dev/null
@@ -249,20 +249,20 @@ if [[ ! "$active_artifact_id" =~ ^sha256:[0-9a-f]{64}$ ]]; then
   exit 1
 fi
 if [ "$(printf '%s' "$ready_status" | json_field activeGatewayArtifact.engine)" != "cpa" ] ||
-  [ "$(printf '%s' "$ready_status" | json_field activeGatewayArtifact.version)" != "8.0.55" ] ||
-  [ "$(printf '%s' "$ready_status" | json_field cpaObservedVersion)" != "8.0.55" ]; then
-  echo "Runtime status did not expose the trusted bundled CPA v8.0.55 artifact" >&2
+  [ "$(printf '%s' "$ready_status" | json_field activeGatewayArtifact.version)" != "8.1.12" ] ||
+  [ "$(printf '%s' "$ready_status" | json_field cpaObservedVersion)" != "8.1.12" ]; then
+  echo "Runtime status did not expose the trusted bundled CPA v8.1.12 artifact" >&2
   exit 1
 fi
 manifest_json="$("${compose[@]}" exec -T cpamp cat /usr/local/share/cpamp/runtime/cpa-artifact.json)"
-if [ "$(printf '%s' "$manifest_json" | json_field version)" != "8.0.55" ] ||
+if [ "$(printf '%s' "$manifest_json" | json_field version)" != "8.1.12" ] ||
   [ "$(printf '%s' "$manifest_json" | json_field artifactId)" != "$active_artifact_id" ]; then
   echo "Runtime status does not match /usr/local/share/cpamp/runtime/cpa-artifact.json" >&2
   exit 1
 fi
 executable_artifact_id="sha256:$("${compose[@]}" exec -T cpamp sha256sum /usr/local/bin/cli-proxy-api | awk '{print $1}')"
 if [ "$active_artifact_id" != "$executable_artifact_id" ]; then
-  echo "Runtime active artifact ID does not match exact CPA v8.0.55 executable bytes" >&2
+  echo "Runtime active artifact ID does not match exact CPA v8.1.12 executable bytes" >&2
   exit 1
 fi
 

@@ -204,7 +204,7 @@ wait_offline_new_generation() {
 
 # Negative rollback fault-injection only: stages a non-CPA binary (such as
 # /bin/true) under a non-v8 legacy version directory strictly to exercise
-# ActivateUpdate failure and rollback to the genuine pinned CPA 8.0.55 stage.
+# ActivateUpdate failure and rollback to the genuine pinned CPA 8.1.12 stage.
 seed_negative_fault_stage() {
   local version="$1"
   local source="$2"
@@ -250,7 +250,7 @@ if [ "${skip_build}" != "true" ]; then
   "${compose[@]}" build
 fi
 # Seed the disposable Manager reconciler baseline while /data/runtime starts
-# empty on the default CPA v8.0.55 full bundle.
+# empty on the default CPA v8.1.12 full bundle.
 "${repo_root}/bin/ci/runtime-lifecycle-manager-baseline.sh" "${project}" "${initializer_name}"
 "${compose[@]}" up "${up_args[@]}"
 bound_port="${public_port##*:}"
@@ -265,18 +265,18 @@ retry 120 curl --fail --silent --show-error "${public_origin}/v1/models" >/dev/n
 rt_root="$(runtime_root)"
 status_a="$(runtime_get /v1/runtime/status)"
 artifact_a="$(printf '%s' "${status_a}" | json_field activeGatewayArtifact.artifactId)"
-[ "$(printf '%s' "${status_a}" | json_field activeGatewayArtifact.version)" = "8.0.55" ] || fail "bundled A version is not 8.0.55"
-[ "$(printf '%s' "${status_a}" | json_field cpaObservedVersion)" = "8.0.55" ] || fail "bundled A cpaObservedVersion is not 8.0.55"
+[ "$(printf '%s' "${status_a}" | json_field activeGatewayArtifact.version)" = "8.1.12" ] || fail "bundled A version is not 8.1.12"
+[ "$(printf '%s' "${status_a}" | json_field cpaObservedVersion)" = "8.1.12" ] || fail "bundled A cpaObservedVersion is not 8.1.12"
 generation_a="$(printf '%s' "${status_a}" | json_uint_field runtimeGeneration)"
 pid_a="$(runtime_cpa_pid)"
 [[ "${artifact_a}" =~ ^sha256:[0-9a-f]{64}$ ]] || fail "bundled A artifact is not canonical"
 [ "$(cpa_exe_path "${pid_a}")" = "/usr/local/bin/cli-proxy-api" ] || fail "initial CPA did not execute bundled binary"
 "${compose[@]}" exec -T cpamp test ! -e "${rt_root}/supervisor/active/cpa/selection.json"
 
-# Pre-stage admission guard: activate-update before 8.0.55 is staged fails closed with 409 target_stage_unavailable.
+# Pre-stage admission guard: activate-update before 8.1.12 is staged fails closed with 409 target_stage_unavailable.
 cid="$(container_id)"
 missing_stage_resp="$(
-  printf '{"operationId":"runtime17-missing-stage","expectedRuntimeIdentity":"embedded-default","expectedRuntimeGeneration":%s,"expectedActiveArtifactId":"%s","targetVersion":"8.0.55"}' \
+  printf '{"operationId":"runtime17-missing-stage","expectedRuntimeIdentity":"embedded-default","expectedRuntimeGeneration":%s,"expectedActiveArtifactId":"%s","targetVersion":"8.1.12"}' \
     "${generation_a}" "${artifact_a}" |
     post_runtime_json "${cid}" "/v1/runtime/operations/activate-update"
 )"
@@ -286,7 +286,7 @@ missing_stage_resp="$(
 
 # Note: positive A -> B activate-update requires two distinct valid CPA binaries
 # (activate_update.go enforces candidate.ArtifactID != prior.ArtifactID). Under
-# the single pinned CPA 8.0.55 binary without downloading or forging binaries,
+# the single pinned CPA 8.1.12 binary without downloading or forging binaries,
 # transition to finalized_stage + selection.json via the real Supervisor
 # PUT /v1/runtime/artifact/upload API, verify finalized stage execution overrides
 # the restored bundled binary, and verify same-artifact activate-update returns
@@ -314,36 +314,36 @@ paused_manager_pid=""
 
 status_selected="$(wait_ready "${artifact_a}" 120)"
 [ "$(printf '%s' "${status_selected}" | json_uint_field runtimeGeneration)" = "${generation_selected}" ] || fail "selected stage start changed RuntimeGeneration"
-[ "$(printf '%s' "${status_selected}" | json_field activeGatewayArtifact.version)" = "8.0.55" ] || fail "selected stage version is not 8.0.55"
-[ "$(printf '%s' "${status_selected}" | json_field recovery.state)" = "armed" ] || fail "selected 8.0.55 recovery is not armed"
+[ "$(printf '%s' "${status_selected}" | json_field activeGatewayArtifact.version)" = "8.1.12" ] || fail "selected stage version is not 8.1.12"
+[ "$(printf '%s' "${status_selected}" | json_field recovery.state)" = "armed" ] || fail "selected 8.1.12 recovery is not armed"
 pid_selected="$(runtime_cpa_pid)"
 [ "${pid_selected}" != "${pid_a}" ] || fail "selected stage start did not spawn a new CPA process"
-[ "$(cpa_exe_path "${pid_selected}")" = "${rt_root}/supervisor/artifacts/cpa/8.0.55/cli-proxy-api" ] || fail "selected CPA did not execute finalized 8.0.55 stage"
+[ "$(cpa_exe_path "${pid_selected}")" = "${rt_root}/supervisor/artifacts/cpa/8.1.12/cli-proxy-api" ] || fail "selected CPA did not execute finalized 8.1.12 stage"
 retry 30 curl --fail --silent --show-error "${public_origin}/v1/models" >/dev/null
-assert_selection 8.0.55 "${artifact_a}"
+assert_selection 8.1.12 "${artifact_a}"
 
-# Same-artifact conflict guard: activate-update to 8.0.55 when 8.0.55 is already active returns 409 operation_state_conflict.
+# Same-artifact conflict guard: activate-update to 8.1.12 when 8.1.12 is already active returns 409 operation_state_conflict.
 same_artifact_resp="$(
-  printf '{"operationId":"runtime17-same-artifact","expectedRuntimeIdentity":"embedded-default","expectedRuntimeGeneration":%s,"expectedActiveArtifactId":"%s","targetVersion":"8.0.55"}' \
+  printf '{"operationId":"runtime17-same-artifact","expectedRuntimeIdentity":"embedded-default","expectedRuntimeGeneration":%s,"expectedActiveArtifactId":"%s","targetVersion":"8.1.12"}' \
     "${generation_selected}" "${artifact_a}" |
     post_runtime_json "${cid}" "/v1/runtime/operations/activate-update"
 )"
 [ "$(printf '%s' "${same_artifact_resp}" | json_field status)" = "409" ] || fail "same-artifact activate-update did not return 409"
 [ "$(printf '%s' "${same_artifact_resp}" | json_field body.error.code)" = "operation_state_conflict" ] || fail "same-artifact error code mismatch"
 [ "$(runtime_cpa_pid)" = "${pid_selected}" ] || fail "same-artifact conflict disturbed running CPA child"
-assert_selection 8.0.55 "${artifact_a}"
+assert_selection 8.1.12 "${artifact_a}"
 
 "${compose[@]}" exec -T cpamp sh -ec 'kill -TERM $(pidof cpamp-runtime-supervisor)'
 status_b_recreated="$(wait_ready "${artifact_a}" 120)"
 generation_b="$(printf '%s' "${status_b_recreated}" | json_uint_field runtimeGeneration)"
 [ "${generation_b}" != "${generation_selected}" ] || fail "Runtime recreation did not rotate generation"
 pid_b_recreated="$(runtime_cpa_pid)"
-[ "$(cpa_exe_path "${pid_b_recreated}")" = "${rt_root}/supervisor/artifacts/cpa/8.0.55/cli-proxy-api" ] || fail "recreated Supervisor did not retain finalized 8.0.55 stage"
+[ "$(cpa_exe_path "${pid_b_recreated}")" = "${rt_root}/supervisor/artifacts/cpa/8.1.12/cli-proxy-api" ] || fail "recreated Supervisor did not retain finalized 8.1.12 stage"
 retry 30 curl --fail --silent --show-error "${public_origin}/v1/models" >/dev/null
-assert_selection 8.0.55 "${artifact_a}"
+assert_selection 8.1.12 "${artifact_a}"
 
 artifact_c="$(seed_negative_fault_stage 7.3.5 /bin/true)"
-[ "${artifact_c}" != "${artifact_a}" ] || fail "fault stage C unexpectedly matched CPA 8.0.55 digest"
+[ "${artifact_c}" != "${artifact_a}" ] || fail "fault stage C unexpectedly matched CPA 8.1.12 digest"
 activate_c_payload="$(printf '{"operationId":"runtime17-activate-c","expectedRuntimeIdentity":"embedded-default","expectedRuntimeGeneration":%s,"expectedActiveArtifactId":"%s","targetVersion":"7.3.5"}' "${generation_b}" "${artifact_a}")"
 activate_c="$(runtime_activate "${activate_c_payload}")"
 [ "$(printf '%s' "${activate_c}" | json_field state)" = "failed" ] || fail "unready C activation did not fail (state=$(printf '%s' "${activate_c}" | json_field state))"
@@ -354,11 +354,11 @@ case "${failure_code}" in
 esac
 "${compose[@]}" exec -T cpamp sh -ec 'chmod 700 "$1" && rm -rf "$1"' sh "${rt_root}/supervisor/artifacts/cpa/7.3.5"
 status_after_rollback="$(wait_ready "${artifact_a}" 120)"
-[ "$(printf '%s' "${status_after_rollback}" | json_field recovery.state)" = "armed" ] || fail "rollback 8.0.55 recovery is not armed"
+[ "$(printf '%s' "${status_after_rollback}" | json_field recovery.state)" = "armed" ] || fail "rollback 8.1.12 recovery is not armed"
 pid_after_rollback="$(runtime_cpa_pid)"
-[ "$(cpa_exe_path "${pid_after_rollback}")" = "${rt_root}/supervisor/artifacts/cpa/8.0.55/cli-proxy-api" ] || fail "rollback did not respawn finalized 8.0.55 stage"
+[ "$(cpa_exe_path "${pid_after_rollback}")" = "${rt_root}/supervisor/artifacts/cpa/8.1.12/cli-proxy-api" ] || fail "rollback did not respawn finalized 8.1.12 stage"
 retry 30 curl --fail --silent --show-error "${public_origin}/v1/models" >/dev/null
-assert_selection 8.0.55 "${artifact_a}"
+assert_selection 8.1.12 "${artifact_a}"
 
 generation_before_second_recreate="$(printf '%s' "${status_after_rollback}" | json_uint_field runtimeGeneration)"
 "${compose[@]}" exec -T cpamp sh -ec 'kill -TERM $(pidof cpamp-runtime-supervisor)'
@@ -366,8 +366,8 @@ status_after_second_recreate="$(wait_ready "${artifact_a}" 120)"
 generation_after_second_recreate="$(printf '%s' "${status_after_second_recreate}" | json_uint_field runtimeGeneration)"
 [ "${generation_after_second_recreate}" != "${generation_before_second_recreate}" ] || fail "second Runtime recreation did not rotate generation"
 pid_after_second_recreate="$(runtime_cpa_pid)"
-[ "$(cpa_exe_path "${pid_after_second_recreate}")" = "${rt_root}/supervisor/artifacts/cpa/8.0.55/cli-proxy-api" ] || fail "second recreation did not retain finalized 8.0.55 stage"
+[ "$(cpa_exe_path "${pid_after_second_recreate}")" = "${rt_root}/supervisor/artifacts/cpa/8.1.12/cli-proxy-api" ] || fail "second recreation did not retain finalized 8.1.12 stage"
 retry 30 curl --fail --silent --show-error "${public_origin}/v1/models" >/dev/null
-assert_selection 8.0.55 "${artifact_a}"
+assert_selection 8.1.12 "${artifact_a}"
 
-echo "Runtime17 activation E2E passed: pinned=8.0.55(${artifact_a}) stageUpload=acquired samePinGuard=operation_state_conflict rollback=${failure_code}"
+echo "Runtime17 activation E2E passed: pinned=8.1.12(${artifact_a}) stageUpload=acquired samePinGuard=operation_state_conflict rollback=${failure_code}"

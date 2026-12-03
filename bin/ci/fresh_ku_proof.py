@@ -12,9 +12,15 @@ import secrets
 import time
 
 from fresh_s2a_proof import BODY, counts
-
+PINS = {
+    "amd64": "7ab39886b124b7841534de2473cb56d2e06f3a645d9833b4e6587beb62f89c74",
+    "arm64": "6dbfa3b75bdbf6cb7ac082e28e6c81f6824b0a6efb708ef320fe380fe866d385",
+}
 
 def exercise(command,http,record,evidence,name,probe,runtime,old,old_id,admin,api,permit,volumes,containers,images,namespace_owner,out):
+    runtime_meta=json.loads(command("docker","image","inspect",images["runtime"]))[0]
+    assert runtime_meta["Os"]=="linux" and runtime_meta["Architecture"] in PINS
+    expected_pin=PINS[runtime_meta["Architecture"]]
     def call(resource,method="GET",body=None,key=admin):
         return http(28471,api+resource,method,body,key)
 
@@ -40,7 +46,7 @@ def exercise(command,http,record,evidence,name,probe,runtime,old,old_id,admin,ap
         assert json.loads(command("docker","network","inspect",name))[0]["Internal"]
         code,status=http(9081,"/v1/runtime/status",key=runtime_token[0])
         assert code==200 and str(status["runtimeGeneration"])==permit["generation"] and status["state"]=="ready"
-        assert command("docker","exec",runtime,"sha256sum","/usr/local/bin/cli-proxy-api").split()[0]=="e48c85c75a19adae186cbee590f6e6143fd8085417d8066b545e8533877175f7"
+        assert command("docker","exec",runtime,"sha256sum","/usr/local/bin/cli-proxy-api").split()[0]==expected_pin
         # No other HTTP/file/reload writer is launched. The original S1 writer
         # is spent; the journal prevents reinstallation. Manager is sole writer.
         source=command("docker","exec","--user","10001:10001",runtime,"sha256sum","/runtime/gateway/config.yaml").split()[0]

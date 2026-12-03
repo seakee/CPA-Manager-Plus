@@ -88,10 +88,15 @@ const tempDir = (t) => {
 
 // ---------------------------------------------------------------- pin
 
-test('the pin is read from the cpa-v8-download stage of Dockerfile.runtime, amd64 only', () => {
-  const pin = loadCpaV8Pin();
-  assert.match(pin.version, /^\d+\.\d+\.\d+$/);
-  assert.match(pin.executableSha256, /^[0-9a-f]{64}$/);
+test('the pin is read from the cpa-v8-download stage of Dockerfile for amd64 and arm64', () => {
+  const amd64Pin = loadCpaV8Pin(ROOT, 'amd64');
+  assert.equal(amd64Pin.version, '8.1.12');
+  assert.equal(amd64Pin.executableSha256, '7ab39886b124b7841534de2473cb56d2e06f3a645d9833b4e6587beb62f89c74');
+  assert.deepEqual(loadCpaV8Pin(), amd64Pin);
+
+  const arm64Pin = loadCpaV8Pin(ROOT, 'arm64');
+  assert.equal(arm64Pin.version, '8.1.12');
+  assert.equal(arm64Pin.executableSha256, '6dbfa3b75bdbf6cb7ac082e28e6c81f6824b0a6efb708ef320fe380fe866d385');
 
   const dockerfile = [
     'FROM alpine AS cpa-download',
@@ -104,12 +109,13 @@ test('the pin is read from the cpa-v8-download stage of Dockerfile.runtime, amd6
     '      arm64) asset_arch="aarch64"; \\',
     '        executable_sha256="' + 'c'.repeat(64) + '" ;; \\',
     '    esac; \\',
-    '    asset_name="CLIProxyAPI_8.0.55_linux_${asset_arch}.tar.gz"; \\',
+    '    asset_name="CLIProxyAPI_8.1.12_linux_${asset_arch}.tar.gz"; \\',
     'FROM alpine AS next',
     '  amd64) executable_sha256="' + 'd'.repeat(64) + '" ;;',
   ].join('\n');
-  assert.deepEqual(readCpaV8Pin(dockerfile), { version: '8.0.55', executableSha256: 'b'.repeat(64) });
-  assert.equal(defaultImageTag(pin), `cpampd-lite-cpa-v8:${pin.version}-${pin.executableSha256.slice(0, 12)}`);
+  assert.deepEqual(readCpaV8Pin(dockerfile), { version: '8.1.12', executableSha256: 'b'.repeat(64) });
+  assert.deepEqual(readCpaV8Pin(dockerfile, 'arm64'), { version: '8.1.12', executableSha256: 'c'.repeat(64) });
+  assert.equal(defaultImageTag(amd64Pin), `cpampd-lite-cpa-v8:${amd64Pin.version}-${amd64Pin.executableSha256.slice(0, 12)}`);
 });
 
 test('a Dockerfile without a usable v8 pin is refused', () => {
@@ -122,6 +128,17 @@ test('a Dockerfile without a usable v8 pin is refused', () => {
     () => readCpaV8Pin('FROM alpine AS cpa-v8-download\nRUN echo CLIProxyAPI_8.0.1_linux_x\n'),
     /no amd64 executable_sha256/
   );
+  assert.throws(
+    () =>
+      readCpaV8Pin(
+        'FROM alpine AS cpa-v8-download\nRUN echo CLIProxyAPI_8.1.12_linux_amd64 && amd64) executable_sha256="' +
+          'b'.repeat(64) +
+          '" ;;\n',
+        'arm64'
+      ),
+    /no arm64 executable_sha256/
+  );
+  assert.throws(() => readCpaV8Pin('FROM alpine AS cpa-v8-download\n', 'riscv64'), /unsupported CPA v8 architecture/);
 });
 
 // ---------------------------------------------------------------- bundle
@@ -488,6 +505,40 @@ test('the identity probe is a throw-away container carrying the run label', () =
   );
   assert.throws(() => identityProbeArgs({ name: 'cpamp-probe', runToken: TOKEN, image: 'img' }), /refusing container name/);
   assert.throws(() => identityProbeArgs({ name: `${CONTAINER_PREFIX}${RUN}-image-probe`, runToken: 'short', image: 'img' }), /CSPRNG/);
+});
+
+test('docker run, release server, and identity probe honor linux/arm64 when requested', () => {
+  const name = `cpampd-lite-${RUN}-v8-explicit-enabled`;
+  const runArgs = dockerRunArgs({
+    name,
+    runId: RUN,
+    runToken: TOKEN,
+    image: 'img:arm64',
+    network: NETWORK,
+    configDir: '/tmp/cpampd-lite-x/v8',
+    releaseAddress: '172.19.0.2',
+    caPath: '/tmp/cpampd-lite-x/ca.pem',
+    platform: 'linux/arm64',
+  });
+  assert.equal(runArgs[runArgs.indexOf('--platform') + 1], 'linux/arm64');
+  const srvArgs = releaseServerArgs({
+    name: `cpampd-lite-${RUN}-release-server`,
+    runToken: TOKEN,
+    image: 'img:arm64',
+    network: NETWORK,
+    docRoot: '/tmp/cpampd-lite-x/release',
+    certDir: '/tmp/cpampd-lite-x/certs',
+    platform: 'linux/arm64',
+  });
+  assert.equal(srvArgs[srvArgs.indexOf('--platform') + 1], 'linux/arm64');
+  const probeArgs = identityProbeArgs({
+    name: `${CONTAINER_PREFIX}${RUN}-image-probe`,
+    runToken: TOKEN,
+    image: 'img:arm64',
+    platform: 'linux/arm64',
+  });
+  assert.equal(probeArgs[probeArgs.indexOf('--platform') + 1], 'linux/arm64');
+  assert.throws(() => dockerRunArgs({ name, runId: RUN, runToken: TOKEN, image: 'img', network: NETWORK, configDir: '/tmp/x', releaseAddress: '172.19.0.2', caPath: '/tmp/ca.pem', platform: 'linux/riscv64' }), /unsupported platform/);
 });
 
 test('a run token is a per-run CSPRNG value, not the name prefix', () => {
@@ -1119,15 +1170,15 @@ test('arguments: defaults, every flag, and usage errors', () => {
   const parsed = parseArgs([
     '--bundle-only', '--skip-build', '--build-cpa-image', '--cpa-image', 'img:1', '--panel', 'x/management.html',
     '--panel-source', 'mounted', '--layouts', 'v8', '--static-path-modes', 'explicit-management-static-path',
-    '--repository', 'o/r', '--report', 'out.json',
+    '--arch', 'arm64', '--repository', 'o/r', '--report', 'out.json',
   ]);
   assert.equal(parsed.cpaImage, 'img:1');
   assert.deepEqual(parsed.layouts, ['v8']);
   assert.deepEqual(parsed.staticPathModes, ['explicit-management-static-path']);
   assert.equal(parsed.panelSource, 'mounted');
+  assert.equal(parsed.arch, 'arm64');
   assert.equal(parsed.repository, 'o/r');
   assert(path.isAbsolute(parsed.panel) && path.isAbsolute(parsed.report));
-
   for (const bad of [
     ['--nope'],
     ['--cpa-image'],
@@ -1138,6 +1189,7 @@ test('arguments: defaults, every flag, and usage errors', () => {
     ['--static-path-modes', 'config-sibling-static,other'],
     ['--static-path-modes', ','],
     ['--repository', 'not-a-repo'],
+    ['--arch', 'riscv64'],
   ]) {
     assert.throws(() => parseArgs(bad), UsageError, bad.join(' '));
   }
@@ -1251,6 +1303,38 @@ test('an image passes identity only when it matches the Dockerfile.runtime pin, 
   );
 });
 
+test('verifyImageIdentity accepts linux/arm64 pin and rejects mismatched arch', () => {
+  const arm64Pin = loadCpaV8Pin(ROOT, 'arm64');
+  const arm64Docker = identityDocker({
+    info: { id: 'sha256:armgood', os: 'linux', architecture: 'arm64' },
+    output: identityProbeOutput({ sha: arm64Pin.executableSha256, version: arm64Pin.version }),
+  });
+  const result = verifyImageIdentity({
+    docker: arm64Docker,
+    image: 'cpampd-lite-cpa-v8:arm64',
+    pin: arm64Pin,
+    runId: RUN,
+    arch: 'arm64',
+  });
+  assert.deepEqual(result, {
+    image: 'cpampd-lite-cpa-v8:arm64',
+    imageId: 'sha256:armgood',
+    version: arm64Pin.version,
+    executableSha256: arm64Pin.executableSha256,
+  });
+  assert.deepEqual(arm64Docker.probeCalls, [
+    { name: `${CONTAINER_PREFIX}${RUN}-image-probe`, image: 'sha256:armgood', platform: 'linux/arm64' },
+  ]);
+  const amd64Docker = identityDocker({
+    info: { id: 'sha256:amd', os: 'linux', architecture: 'amd64' },
+    output: identityProbeOutput({ sha: arm64Pin.executableSha256, version: arm64Pin.version }),
+  });
+  assert.throws(
+    () => verifyImageIdentity({ docker: amd64Docker, image: 'img', pin: arm64Pin, runId: RUN, arch: 'arm64' }),
+    /is linux\/amd64, want linux\/arm64/
+  );
+});
+
 test('an image that differs from the pin in any probed field is refused', () => {
   const verify = (docker) => () => verifyImageIdentity({ docker, image: 'cpampd-lite-cpa-v8:tag', pin: PIN, runId: RUN });
   const sha = 'f'.repeat(64);
@@ -1336,7 +1420,7 @@ const configDirOf = (args) => {
 const roleOf = (name) => name.split('-').at(-1);
 
 /** A Docker double that records what a real container would have been asked to run. */
-function fakeAcceptanceDocker({ releaseAddress = '172.19.0.2', onStart = () => {}, releaseFailures = [], logsOf = () => '' } = {}) {
+function fakeAcceptanceDocker({ releaseAddress = '172.19.0.2', arch = 'amd64', onStart = () => {}, releaseFailures = [], logsOf = () => '' } = {}) {
   const starts = [];
   const probeCalls = [];
   const rm = [];
@@ -1353,11 +1437,12 @@ function fakeAcceptanceDocker({ releaseAddress = '172.19.0.2', onStart = () => {
     get releaseAllCalls() {
       return releaseAllCalls;
     },
-    available: () => 'linux/amd64',
-    imageInfo: () => ({ id: 'sha256:good', os: 'linux', architecture: 'amd64' }),
+    available: () => `linux/${arch}`,
+    imageInfo: () => ({ id: `sha256:good-${arch}`, os: 'linux', architecture: arch }),
     probeImage: (spec) => {
       probeCalls.push(spec);
-      return identityProbeOutput();
+      const pin = loadCpaV8Pin(ROOT, arch);
+      return identityProbeOutput({ sha: pin.executableSha256, version: pin.version });
     },
     createNetwork(name) {
       networks.push(name);
@@ -1582,6 +1667,44 @@ test('stub mode accepts the served download and records the two release-server r
   assert.equal(entry.disabled.status, 404);
   assert.equal(entry.disabled.releaseServerRequests, 0);
   assert.equal(report.cleanup.ok, true);
+});
+
+test('runAcceptance auto-detects linux/arm64 images and propagates --platform linux/arm64 to all containers', async (t) => {
+  const panelPath = path.join(tempDir(t), 'management.html');
+  fs.writeFileSync(panelPath, GOOD_HTML);
+  const tmpBase = fs.mkdtempSync(path.join(os.tmpdir(), 'cpampd-lite-test-base-'));
+  t.after(() => fs.rmSync(tmpBase, { recursive: true, force: true }));
+
+  const servers = new Map();
+  const docker = fakeAcceptanceDocker({
+    arch: 'arm64',
+    onStart: (spec) => {
+      if (roleOf(spec.name) === 'server') return;
+      const dir = configDirOf(spec.args);
+      servers.set(spec.name, startContainerStandIn(t, { configDir: dir, disabled: roleOf(spec.name) !== 'enabled' }));
+    },
+  });
+  const run = capture();
+  const code = await runAcceptance(
+    mountedArgs(panelPath, 'config-sibling-static', 'v8'),
+    {
+      dockerFactory: () => docker,
+      requestFactory: requestFactoryFor(servers),
+      certificateFactory: () => ({ key: 'k', cert: 'c' }),
+      stdout: run.stdout,
+      stderr: run.stderr,
+      tmpBase,
+      signals: new EventEmitter(),
+    }
+  );
+  assert.equal(code, 0, `${run.streams.err}\n${run.streams.out}`);
+  const report = JSON.parse(run.streams.out);
+  assert.equal(report.verdict, 'pass');
+  assert.deepEqual(report.cpaPin, loadCpaV8Pin(ROOT, 'arm64'));
+  assert.equal(docker.probeCalls[0].platform, 'linux/arm64');
+  for (const spec of docker.starts) {
+    assert.equal(spec.args[spec.args.indexOf('--platform') + 1], 'linux/arm64', spec.name);
+  }
 });
 
 // ---------------------------------------------------------------- failure and signal cleanup

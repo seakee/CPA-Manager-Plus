@@ -131,7 +131,7 @@ const OWNERSHIP_HELPER_IMAGE = 'alpine:3.21';
 // The management and client keys the harness's synthetic v8 CPA accepts. They
 // are this run's own secrets, registered with the redactor beside the two
 // administrator keys.
-const CPA_V8_FIXTURE_VERSION = '8.0.55';
+const CPA_V8_FIXTURE_VERSION = '8.1.12';
 const EXTERNAL_CONTROL_PREFIX = '/ext-console';
 const INGRESS_DIR = path.join(ROOT, 'apps', 'ingress');
 const SYNTHETIC_CPA_MANAGEMENT_KEY = 'Cpamp_U1D_Harness_CPA_Management_Key_0001';

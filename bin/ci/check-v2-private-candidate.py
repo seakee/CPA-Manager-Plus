@@ -17,12 +17,12 @@ import uuid
 from pathlib import Path
 
 CPA_EXECUTABLE_SHA256 = {
-    "amd64": "e48c85c75a19adae186cbee590f6e6143fd8085417d8066b545e8533877175f7",
-    "arm64": "4a5b43cc3700d36c72b7c1953e9b11eca0888c13b789ea2f99471117504a7d5d",
+    "amd64": "7ab39886b124b7841534de2473cb56d2e06f3a645d9833b4e6587beb62f89c74",
+    "arm64": "6dbfa3b75bdbf6cb7ac082e28e6c81f6824b0a6efb708ef320fe380fe866d385",
 }
-CPA_VERSION = "8.0.55"
+CPA_VERSION = "8.1.12"
 CPA_LICENSE_PATH = "/usr/local/share/licenses/cli-proxy-api/LICENSE"
-# Original LICENSE bytes from the checksum-verified official v8.0.55 archive.
+# Original LICENSE bytes from the checksum-verified official v8.1.12 archive.
 CPA_LICENSE_SHA256 = "879792e89cf1bdd6a8d446033ec87e30496f97dcafc4656dc53f641509b346a6"
 EXTRACT = {
     "manager": ("/usr/local/bin/cpamp",),
@@ -71,7 +71,7 @@ def check_artifact(content, architecture):
             value.get("schemaVersion") != 1 or
             value.get("engine") != "cpa" or value.get("version") != CPA_VERSION or
             value.get("artifactId") != "sha256:" + CPA_EXECUTABLE_SHA256[architecture]):
-        raise ValueError("CPA artifact manifest does not identify pinned official v8.0.55")
+        raise ValueError("CPA artifact manifest does not identify pinned official v8.1.12")
     return value
 
 
@@ -81,7 +81,7 @@ def check_cpa_license(path):
     if path.stat().st_mode & 0o222:
         raise ValueError("packaged CPA LICENSE must be read-only")
     if hashlib.sha256(path.read_bytes()).hexdigest() != CPA_LICENSE_SHA256:
-        raise ValueError("packaged CPA LICENSE differs from official v8.0.55")
+        raise ValueError("packaged CPA LICENSE differs from official v8.1.12")
 
 
 def audit_one(role, image, tmpdir):
@@ -104,7 +104,7 @@ def audit_one(role, image, tmpdir):
                 check_cpa_license(destination)
         record["files"] = files
         if role == "runtime" and files["/usr/local/bin/cli-proxy-api"] != CPA_EXECUTABLE_SHA256[record["architecture"]]:
-            raise ValueError("actual bundled CPA executable differs from pinned v8.0.55")
+            raise ValueError("actual bundled CPA executable differs from pinned v8.1.12")
         return record
     finally:
         if created:

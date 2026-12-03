@@ -11,9 +11,26 @@ import sys
 import tarfile
 import time
 
-ASSET = "CLIProxyAPI_8.0.55_linux_amd64.tar.gz"
-SHA256 = "4cd593251db85e50c820f42e6ea5cecdd05f902201d3dbdb025671d4f306a123"
-SIZE = 25229124
+ARCH_PROFILES = {
+    "amd64": {
+        "asset": "CLIProxyAPI_8.1.12_linux_amd64.tar.gz",
+        "sha256": "0632a5ddb077b2ed2e8be4545a555407d2117da2e976dd80ec200116817e42ec",
+        "size": 28525224,
+        "binary_sha256": "7ab39886b124b7841534de2473cb56d2e06f3a645d9833b4e6587beb62f89c74",
+        "elf_machine": b"\x3e\x00",
+    },
+    "arm64": {
+        "asset": "CLIProxyAPI_8.1.12_linux_aarch64.tar.gz",
+        "sha256": "365bf58cf027b94e4d29dc478932bbd1e4ee909beba00c7c39ad04d922d534ab",
+        "size": 25649290,
+        "binary_sha256": "6dbfa3b75bdbf6cb7ac082e28e6c81f6824b0a6efb708ef320fe380fe866d385",
+        "elf_machine": b"\xb7\x00",
+    },
+}
+ASSET = ARCH_PROFILES["amd64"]["asset"]
+SHA256 = ARCH_PROFILES["amd64"]["sha256"]
+SIZE = ARCH_PROFILES["amd64"]["size"]
+BINARY_SHA256 = ARCH_PROFILES["amd64"]["binary_sha256"]
 MEMBERS = {"cli-proxy-api", "LICENSE", "README.md", "README_CN.md", "config.example.yaml"}
 CHUNK = 65536
 LIMIT = 512 * 1024 * 1024
@@ -66,12 +83,35 @@ class BoundedTarInfo(tarfile.TarInfo):
         return super()._proc_member(archive)
 
 
-def stage(archive, destination, *, expected_sha=SHA256, expected_size=SIZE):
+def _resolve_arch(archive_name, arch=None):
+    if arch is not None:
+        require(arch in ARCH_PROFILES)
+        return arch
+    for candidate_arch, profile in ARCH_PROFILES.items():
+        if archive_name == profile["asset"]:
+            return candidate_arch
+    return "amd64"
+
+
+def stage(archive, destination, *, expected_sha=None, expected_size=None,
+          expected_binary_sha=None, arch=None):
     """Expected values are test injection only; the CLI always uses constants."""
     archive, destination = Path(archive), Path(destination)
-    require(archive.name == ASSET and 0 < expected_size <= 128 * 1024 * 1024)
+    target_arch = _resolve_arch(archive.name, arch)
+    profile = ARCH_PROFILES[target_arch]
+    sha_expected = profile["sha256"] if expected_sha is None else expected_sha
+    size_expected = profile["size"] if expected_size is None else expected_size
+    if expected_binary_sha is not None:
+        binary_sha_expected = expected_binary_sha
+    elif expected_sha is None and expected_size is None:
+        binary_sha_expected = profile["binary_sha256"]
+    else:
+        binary_sha_expected = None
+    require(archive.name == profile["asset"]
+            and isinstance(size_expected, int)
+            and 0 < size_expected <= 128 * 1024 * 1024)
     before = owned(archive)
-    require(before.st_size == expected_size)
+    require(before.st_size == size_expected)
     owned(destination.parent, directory=True)
     require(not destination.exists() and not destination.is_symlink())
     deadline = time.monotonic() + 120
@@ -81,14 +121,14 @@ def stage(archive, destination, *, expected_sha=SHA256, expected_size=SIZE):
         with os.fdopen(fd, "rb") as source:
             require(identity(before) == identity(os.fstat(source.fileno())))
             hasher = hashlib.sha256()
-            remaining = expected_size
+            remaining = size_expected
             while remaining:
                 require(time.monotonic() < deadline)
                 data = source.read(min(CHUNK, remaining))
                 require(data)
                 hasher.update(data)
                 remaining -= len(data)
-            require(not source.read(1) and hasher.hexdigest() == expected_sha)
+            require(not source.read(1) and hasher.hexdigest() == sha_expected)
             require(identity(before) == identity(os.fstat(source.fileno())))
             source.seek(0)
             destination.mkdir(mode=0o700)
@@ -119,8 +159,10 @@ def stage(archive, destination, *, expected_sha=SHA256, expected_size=SIZE):
                                 remaining -= len(data)
                         if member.name == "cli-proxy-api":
                             require(len(prefix) >= 64 and prefix[:7] == b"\x7fELF\x02\x01\x01"
-                                    and prefix[18:20] == b"\x3e\x00")
+                                    and prefix[18:20] == profile["elf_machine"])
                             binary_sha = digest.hexdigest()
+                            if binary_sha_expected is not None:
+                                require(binary_sha == binary_sha_expected)
                 # Consume the gzip trailer too. Corrupt CRC / truncated streams
                 # cannot become accepted merely because tar reached its EOF.
                 while True:
@@ -133,25 +175,60 @@ def stage(archive, destination, *, expected_sha=SHA256, expected_size=SIZE):
                     == identity(owned(archive)))
         for name in seen:
             os.chmod(destination / name, 0o500 if name == "cli-proxy-api" else 0o400)
-        return {"observedArchiveSha256": expected_sha, "observedBinarySha256": binary_sha}
+        return {
+            "observedArchiveSha256": sha_expected,
+            "observedBinarySha256": binary_sha,
+            "architecture": target_arch,
+        }
     except BaseException:
         if created:
             shutil.rmtree(destination)
         raise
 
 
+def _parse_args(argv):
+    arch = None
+    positional = []
+    i = 0
+    while i < len(argv):
+        arg = argv[i]
+        if arg == "--arch":
+            if arch is not None or i + 1 >= len(argv):
+                return None
+            arch = argv[i + 1]
+            if arch not in ARCH_PROFILES:
+                return None
+            i += 2
+        elif arg.startswith("--arch="):
+            if arch is not None:
+                return None
+            arch = arg.split("=", 1)[1]
+            if arch not in ARCH_PROFILES:
+                return None
+            i += 1
+        elif arg.startswith("-"):
+            return None
+        else:
+            positional.append(arg)
+            i += 1
+    if len(positional) != 2:
+        return None
+    return positional[0], positional[1], arch
+
+
 def main(argv):
-    if len(argv) != 2:
+    parsed = _parse_args(argv)
+    if parsed is None:
         print('{"errorCode":"USAGE"}')
         return 2
+    archive, destination, arch = parsed
     try:
         require(sys.version_info >= (3, 11))
-        print(json.dumps(stage(*argv), separators=(",", ":")))
+        print(json.dumps(stage(archive, destination, arch=arch), separators=(",", ":")))
         return 0
     except (Exception, KeyboardInterrupt):
         print('{"errorCode":"ARTIFACT_INVALID"}')
         return 1
-
 
 if __name__ == "__main__":
     sys.exit(main(sys.argv[1:]))

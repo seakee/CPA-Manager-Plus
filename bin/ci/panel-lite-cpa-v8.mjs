@@ -57,8 +57,8 @@
 // that creates them, so a daemon that acted before the CLI failed is still
 // released, and only after its label proves this run created it.
 //
-// The CPA executable is the one `Dockerfile.runtime` pins (`cpa-v8-download`
-// stage): the harness reads the version and amd64 executable sha256 from that
+// The CPA executable is the one `Dockerfile` pins (`cpa-v8-download`
+// stage): the harness reads the version and amd64 or arm64 executable sha256 from that
 // file, refuses any image whose `/usr/local/bin/cli-proxy-api` differs, and so
 // follows a re-pin without edits. That identity probe runs with `--network none`,
 // so an unverified image can reach nothing while it is being read.
@@ -76,7 +76,7 @@
 //   node bin/ci/panel-lite-cpa-v8.mjs [--cpa-image REF | --build-cpa-image]
 //        [--skip-build] [--panel-source stub|mounted] [--layouts legacy,v8]
 //        [--static-path-modes config-sibling-static,explicit-management-static-path]
-//        [--repository owner/name] [--report FILE]
+//        [--arch amd64|arm64] [--repository owner/name] [--report FILE]
 //
 // `--cpa-image` falls back to `CPAMP_LITE_CPA_IMAGE`, then to the local image
 // `cpampd-lite-cpa-v8:<version>-<sha12>` that `--build-cpa-image` produces from
@@ -108,6 +108,13 @@ export const STATIC_PATH_MODES = ['config-sibling-static', 'explicit-management-
 export const PANEL_SOURCES = ['stub', 'mounted'];
 export const DEFAULT_REPOSITORY = 'cpamp-hq/cpamp';
 
+export const SUPPORTED_ARCHES = ['amd64', 'arm64'];
+const PLATFORMS = SUPPORTED_ARCHES.map((arch) => `linux/${arch}`);
+const normalizeArch = (arch) => {
+  if (arch === 'amd64' || arch === 'x86_64') return 'amd64';
+  if (arch === 'arm64' || arch === 'aarch64') return 'arm64';
+  return undefined;
+};
 export const CONTAINER_PREFIX = 'cpampd-lite-';
 const OWNED_NAME = /^cpampd-lite-[0-9a-f]{8}-[a-z0-9-]{1,40}$/;
 const RUN_TOKEN = /^[0-9a-f]{32}$/;
@@ -196,10 +203,11 @@ export class UsageError extends Error {}
 // --------------------------------------------------------------------------
 
 /**
- * The CPA v8 pin of `Dockerfile.runtime`: the version and the amd64 executable
+ * The CPA v8 pin of `Dockerfile`: the version and the amd64 or arm64 executable
  * sha256 of its `cpa-v8-download` stage. Nothing here is a second copy of the pin.
  */
-export function readCpaV8Pin(dockerfile) {
+export function readCpaV8Pin(dockerfile, arch = 'amd64') {
+  assert(SUPPORTED_ARCHES.includes(arch), `unsupported CPA v8 architecture: ${arch}`);
   const start = dockerfile.search(/^FROM\b[^\n]*\sAS\s+cpa-v8-download\s*$/m);
   assert(start >= 0, 'Dockerfile.runtime has no cpa-v8-download stage');
   const rest = dockerfile.slice(start).split('\n').slice(1).join('\n');
@@ -207,13 +215,14 @@ export function readCpaV8Pin(dockerfile) {
   const stage = next < 0 ? rest : rest.slice(0, next);
   const version = /CLIProxyAPI_(\d+\.\d+\.\d+)_linux_/.exec(stage)?.[1];
   assert(version, 'cpa-v8-download stage names no CLIProxyAPI version');
-  const amd64 = /amd64\)[\s\S]*?executable_sha256="([0-9a-f]{64})"/.exec(stage)?.[1];
-  assert(amd64, 'cpa-v8-download stage has no amd64 executable_sha256');
-  return { version, executableSha256: amd64 };
+  const arm = new RegExp(`(?:^|\\s)${arch}\\)[\\s\\S]*?(?=;;|$)`).exec(stage)?.[0] ?? '';
+  const executableSha256 = /executable_sha256="([0-9a-f]{64})"/.exec(arm)?.[1];
+  assert(executableSha256, `cpa-v8-download stage has no ${arch} executable_sha256`);
+  return { version, executableSha256 };
 }
 
-export function loadCpaV8Pin(root = ROOT) {
-  return readCpaV8Pin(fs.readFileSync(path.join(root, 'Dockerfile'), 'utf8'));
+export function loadCpaV8Pin(root = ROOT, arch = 'amd64') {
+  return readCpaV8Pin(fs.readFileSync(path.join(root, 'Dockerfile'), 'utf8'), arch);
 }
 
 export const defaultImageTag = (pin) =>
@@ -508,7 +517,9 @@ export function dockerRunArgs({
   caPath,
   uid,
   gid,
+  platform = 'linux/amd64',
 }) {
+  assert(PLATFORMS.includes(platform), `unsupported platform: ${platform}`);
   assertOwnedName(name);
   assertOwnedName(network);
   assertRunToken(runToken);
@@ -516,7 +527,7 @@ export function dockerRunArgs({
   assertMountSource(configDir);
   assertMountSource(caPath);
   const args = [
-    'run', '-d', '--pull', 'never', '--platform', 'linux/amd64',
+    'run', '-d', '--pull', 'never', '--platform', platform,
     '--name', name,
     '--label', `${RUN_LABEL}=${runToken}`,
     '--network', network,
@@ -538,14 +549,15 @@ export function dockerRunArgs({
 }
 
 /** argv of the per-run release server: a TLS file server for api.github.com. */
-export function releaseServerArgs({ name, runToken, image, network, docRoot, certDir }) {
+export function releaseServerArgs({ name, runToken, image, network, docRoot, certDir, platform = 'linux/amd64' }) {
+  assert(PLATFORMS.includes(platform), `unsupported platform: ${platform}`);
   assertOwnedName(name);
   assertOwnedName(network);
   assertRunToken(runToken);
   assertMountSource(docRoot);
   assertMountSource(certDir);
   return [
-    'run', '-d', '--pull', 'never', '--platform', 'linux/amd64',
+    'run', '-d', '--pull', 'never', '--platform', platform,
     '--name', name,
     '--label', `${RUN_LABEL}=${runToken}`,
     '--network', network,
@@ -562,11 +574,12 @@ export function releaseServerArgs({ name, runToken, image, network, docRoot, cer
 }
 
 /** argv of the throw-away container that reads the image's CPA identity. */
-export function identityProbeArgs({ name, runToken, image }) {
+export function identityProbeArgs({ name, runToken, image, platform = 'linux/amd64' }) {
+  assert(PLATFORMS.includes(platform), `unsupported platform: ${platform}`);
   assertOwnedName(name);
   assertRunToken(runToken);
   return [
-    'run', '--rm', '--pull', 'never', '--platform', 'linux/amd64',
+    'run', '--rm', '--pull', 'never', '--platform', platform,
     '--name', name,
     '--label', `${RUN_LABEL}=${runToken}`,
     // The probe exists to read what the image contains; it must not be able to
@@ -659,10 +672,11 @@ export function createDocker({ exec = defaultDockerExec, runToken } = {}) {
       const [meta] = JSON.parse(result.stdout);
       return { id: meta.Id, os: meta.Os, architecture: meta.Architecture };
     },
-    build({ image, root = ROOT }) {
+    build({ image, root = ROOT, platform = 'linux/amd64' }) {
+      assert(PLATFORMS.includes(platform), `unsupported platform: ${platform}`);
       assert(image.startsWith(`${CONTAINER_PREFIX.slice(0, -1)}-cpa-v8:`), 'image outside the harness namespace');
       must(
-        ['build', '--platform', 'linux/amd64', '--target', 'full', '-f', 'Dockerfile', '-t', image, root],
+        ['build', '--platform', platform, '--target', 'full', '-f', 'Dockerfile', '-t', image, root],
         { timeoutMs: 1_800_000 }
       );
     },
@@ -676,9 +690,9 @@ export function createDocker({ exec = defaultDockerExec, runToken } = {}) {
         timeoutMs: 60_000,
       });
     },
-    probeImage({ name, image }) {
+    probeImage({ name, image, platform = 'linux/amd64' }) {
       owned.add(assertOwnedName(name));
-      return must(identityProbeArgs({ name, runToken, image }), { timeoutMs: 120_000 });
+      return must(identityProbeArgs({ name, runToken, image, platform }), { timeoutMs: 120_000 });
     },
     start({ name, args }) {
       // Registered before the call: Docker can create the container and still fail.
@@ -1049,6 +1063,7 @@ export function parseArgs(argv) {
     layouts: [...LAYOUTS],
     staticPathModes: [...STATIC_PATH_MODES],
     repository: DEFAULT_REPOSITORY,
+    arch: undefined,
     report: undefined,
     help: false,
   };
@@ -1070,6 +1085,7 @@ export function parseArgs(argv) {
       case '--panel-source': options.panelSource = value(i, flag); i += 1; break;
       case '--layouts': options.layouts = value(i, flag).split(',').filter(Boolean); i += 1; break;
       case '--static-path-modes': options.staticPathModes = value(i, flag).split(',').filter(Boolean); i += 1; break;
+      case '--arch': options.arch = value(i, flag); i += 1; break;
       default: throw new UsageError(`unknown argument: ${flag}`);
     }
   }
@@ -1085,6 +1101,9 @@ export function parseArgs(argv) {
   if (!/^[\w.-]+\/[\w.-]+$/.test(options.repository)) {
     throw new UsageError('--repository must be owner/name');
   }
+  if (options.arch !== undefined && !SUPPORTED_ARCHES.includes(options.arch)) {
+    throw new UsageError(`--arch must be one of ${SUPPORTED_ARCHES.join(', ')}`);
+  }
   return options;
 }
 
@@ -1092,7 +1111,7 @@ const USAGE = `Usage:
   node bin/ci/panel-lite-cpa-v8.mjs --bundle-only [--skip-build]
   node bin/ci/panel-lite-cpa-v8.mjs [--cpa-image REF | --build-cpa-image] [--skip-build]
        [--panel-source stub|mounted] [--layouts legacy,v8]
-       [--static-path-modes ${STATIC_PATH_MODES.join(',')}] [--repository owner/name] [--report FILE]
+       [--static-path-modes ${STATIC_PATH_MODES.join(',')}] [--arch amd64|arm64] [--repository owner/name] [--report FILE]
 `;
 
 const redactor = (secrets) => (text) =>
@@ -1102,14 +1121,18 @@ const redactor = (secrets) => (text) =>
  * The image must carry exactly the CPA the Dockerfile.runtime pin names. It is
  * inspected and probed by its id, so a tag that moves afterwards changes nothing.
  */
-export function verifyImageIdentity({ docker, image, pin, runId }) {
+export function verifyImageIdentity({ docker, image, pin, runId, arch = 'amd64' }) {
+  assert(SUPPORTED_ARCHES.includes(arch), `unsupported architecture: ${arch}`);
+  const platform = `linux/${arch}`;
   const info = docker.imageInfo(image);
   if (!info) throw new UsageError(`CPA image ${image} is not available locally (it is never pulled)`);
   assert(
-    info.os === 'linux' && info.architecture === 'amd64',
-    `CPA image ${image} is ${info.os}/${info.architecture}, want linux/amd64`
+    info.os === 'linux' && info.architecture === arch,
+    `CPA image ${image} is ${info.os}/${info.architecture}, want ${platform}`
   );
-  const out = docker.probeImage({ name: `${CONTAINER_PREFIX}${runId}-image-probe`, image: info.id });
+  const probeSpec = { name: `${CONTAINER_PREFIX}${runId}-image-probe`, image: info.id };
+  if (arch !== 'amd64') probeSpec.platform = platform;
+  const out = docker.probeImage(probeSpec);
   // sha256sum line, the one-line cpa-artifact.json, then the first line of `-help`.
   const [digestLine, manifestLine, banner = ''] = String(out).split('\n');
   const digest = /^([0-9a-f]{64})\s/.exec(digestLine ?? '')?.[1];
@@ -1147,6 +1170,7 @@ export async function runCase({
   tmpRoot,
   secrets,
   requestFor,
+  platform = 'linux/amd64',
 }) {
   const key = `cpampd-lite-key-${crypto.randomBytes(12).toString('hex')}`;
   secrets.push(key);
@@ -1198,6 +1222,7 @@ export async function runCase({
         caPath,
         uid,
         gid,
+        platform,
       }),
     });
     const request = requestFor(name);
@@ -1331,6 +1356,7 @@ export async function runIsolation({
   tmpRoot,
   secrets,
   requestFor,
+  platform = 'linux/amd64',
 }) {
   const key = `cpampd-lite-key-${crypto.randomBytes(12).toString('hex')}`;
   secrets.push(key);
@@ -1369,6 +1395,7 @@ export async function runIsolation({
         caPath,
         uid,
         gid,
+        platform,
       }),
     });
     const request = requestFor(name);
@@ -1422,6 +1449,7 @@ export async function runIsolation({
       network,
       docRoot: emptyDocRoot,
       certDir,
+      platform,
     }),
   });
   const emptyAddress = docker.address(emptyServerName);
@@ -1519,17 +1547,33 @@ export async function runAcceptance(
     report.panel = { path: path.relative(ROOT, panel.path), bytes: panel.size, sha256: panel.sha256, singleFile: true };
 
     if (!options.bundleOnly) {
-      const pin = loadCpaV8Pin();
-      report.cpaPin = pin;
       const serverPlatform = docker.available();
       if (!serverPlatform) throw new UsageError('docker is not available');
+      const [, rawServerArch = ''] = serverPlatform.split('/');
+      const serverArch = normalizeArch(rawServerArch);
+      let arch = options.arch;
+      if (!arch && options.cpaImage) {
+        const info = docker.imageInfo(options.cpaImage);
+        if (info?.os === 'linux') {
+          const imageArch = normalizeArch(info.architecture);
+          if (imageArch) arch = imageArch;
+        }
+      }
+      arch ??= serverArch;
+      if (!SUPPORTED_ARCHES.includes(arch)) {
+        throw new UsageError(`unsupported architecture (${serverPlatform}): pass --arch amd64|arm64`);
+      }
+      const platform = `linux/${arch}`;
+      const pin = loadCpaV8Pin(ROOT, arch);
+      report.cpaPin = pin;
 
       let image = options.cpaImage;
       if (!image) {
         const candidate = defaultImageTag(pin);
-        if (docker.imageInfo(candidate)) image = candidate;
+        const existing = docker.imageInfo(candidate);
+        if (existing && existing.os === 'linux' && normalizeArch(existing.architecture) === arch) image = candidate;
         else if (options.buildCpaImage) {
-          docker.build({ image: candidate });
+          docker.build({ image: candidate, platform });
           report.phases.build.built = true;
           image = candidate;
         } else {
@@ -1538,7 +1582,7 @@ export async function runAcceptance(
           );
         }
       }
-      report.cpa = verifyImageIdentity({ docker, image, pin, runId, runToken });
+      report.cpa = verifyImageIdentity({ docker, image, pin, runId, arch });
       // Every container runs the image id that was verified, never the mutable tag.
       const imageId = report.cpa.imageId;
 
@@ -1573,6 +1617,7 @@ export async function runAcceptance(
           network,
           docRoot,
           certDir,
+          platform,
         }),
       });
       const releaseAddress = docker.address(releaseName);
@@ -1609,6 +1654,7 @@ export async function runAcceptance(
               tmpRoot,
               secrets,
               requestFor,
+              platform,
             })
           );
         }
@@ -1625,6 +1671,7 @@ export async function runAcceptance(
         tmpRoot,
         secrets,
         requestFor,
+        platform,
       });
     }
     report.verdict = 'pass';

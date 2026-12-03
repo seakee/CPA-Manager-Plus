@@ -372,7 +372,7 @@ wait_state() {
 
 # Negative rollback fault-injection only: stages a non-CPA system binary under a
 # non-v8 legacy version directory strictly to test ActivateUpdate spawn/readiness
-# rollback to the genuine pinned CPA 8.0.55 stage.
+# rollback to the genuine pinned CPA 8.1.12 stage.
 seed_negative_fault_stage() {
   local version="$1"
   local source="$2"
@@ -472,7 +472,7 @@ if [ "${skip_build}" != "true" ]; then
   "${compose[@]}" build
 fi
 # Seed the disposable Manager reconciler baseline while /data/runtime starts
-# empty on the default CPA v8.0.55 full bundle.
+# empty on the default CPA v8.1.12 full bundle.
 "${repo_root}/bin/ci/runtime-lifecycle-manager-baseline.sh" "${project}" "${initializer_name}"
 "${compose[@]}" up "${up_args[@]}"
 resolve_public_origin
@@ -498,20 +498,20 @@ token_digest_a="$("${compose[@]}" exec -T cpamp sha256sum "${token_file_a}" | aw
 
 status_a="$(runtime_get /v1/runtime/status)"
 artifact_a="$(printf '%s' "${status_a}" | json_field activeGatewayArtifact.artifactId)"
-[ "$(printf '%s' "${status_a}" | json_field activeGatewayArtifact.version)" = "8.0.55" ] || fail "bundled A version is not 8.0.55"
-[ "$(printf '%s' "${status_a}" | json_field cpaObservedVersion)" = "8.0.55" ] || fail "bundled A cpaObservedVersion is not 8.0.55"
+[ "$(printf '%s' "${status_a}" | json_field activeGatewayArtifact.version)" = "8.1.12" ] || fail "bundled A version is not 8.1.12"
+[ "$(printf '%s' "${status_a}" | json_field cpaObservedVersion)" = "8.1.12" ] || fail "bundled A cpaObservedVersion is not 8.1.12"
 generation_a="$(printf '%s' "${status_a}" | json_uint_field runtimeGeneration)"
 pid_a="$(runtime_cpa_pid)"
-[ "$(cpa_exe_path "${pid_a}")" = "/usr/local/bin/cli-proxy-api" ] || fail "initial CPA did not execute bundled 8.0.55 binary"
+[ "$(cpa_exe_path "${pid_a}")" = "/usr/local/bin/cli-proxy-api" ] || fail "initial CPA did not execute bundled 8.1.12 binary"
 assert_cpa_identity "${pid_a}"
 assert_gateway_writable "${pid_a}"
 assert_secret_and_private_state_denied "${pid_a}"
 assert_mount_isolation
 
-# Transition from bundled 8.0.55 to finalized_stage 8.0.55 + selection.json via
+# Transition from bundled 8.1.12 to finalized_stage 8.1.12 + selection.json via
 # the real Supervisor PUT /v1/runtime/artifact/upload API (positive A -> B
 # activate-update requires two distinct CPA binaries and returns 409
-# operation_state_conflict on a single fixed 8.0.55 pin).
+# operation_state_conflict on a single fixed 8.1.12 pin).
 cid="$(container_id)"
 paused_manager_pid="$("${compose[@]}" exec -T cpamp sh -ec 'pidof cpamp | awk "{print \$1}"')"
 "${compose[@]}" exec -T cpamp sh -ec '
@@ -526,7 +526,7 @@ status_unbundled="$(wait_offline_new_generation "${generation_a}" 60)"
 generation_stage="$(printf '%s' "${status_unbundled}" | json_uint_field runtimeGeneration)"
 uploaded_artifact="$(python3 "${repo_root}/bin/ci/runtime-v8-upload-stage.py" upload-pinned \
   "${cid}" "${bundled_hold_path}" "${rt_root}")"
-[ "${uploaded_artifact}" = "${artifact_a}" ] || fail "uploaded 8.0.55 artifact digest mismatch"
+[ "${uploaded_artifact}" = "${artifact_a}" ] || fail "uploaded 8.1.12 artifact digest mismatch"
 "${compose[@]}" exec -T cpamp sh -ec '
   mv "$1" /usr/local/bin/cli-proxy-api
   test -x /usr/local/bin/cli-proxy-api
@@ -535,17 +535,17 @@ uploaded_artifact="$(python3 "${repo_root}/bin/ci/runtime-v8-upload-stage.py" up
 paused_manager_pid=""
 
 status_b="$(wait_ready "${artifact_a}")"
-[ "$(printf '%s' "${status_b}" | json_field recovery.state)" = armed ] || fail "selected 8.0.55 recovery is not armed"
+[ "$(printf '%s' "${status_b}" | json_field recovery.state)" = armed ] || fail "selected 8.1.12 recovery is not armed"
 pid_b="$(runtime_cpa_pid)"
 [ "${pid_b}" != "${pid_a}" ] || fail "stage selection did not replace A"
-[ "$(cpa_exe_path "${pid_b}")" = "${rt_root}/supervisor/artifacts/cpa/8.0.55/cli-proxy-api" ] || fail "CPA did not execute finalized 8.0.55 stage"
+[ "$(cpa_exe_path "${pid_b}")" = "${rt_root}/supervisor/artifacts/cpa/8.1.12/cli-proxy-api" ] || fail "CPA did not execute finalized 8.1.12 stage"
 assert_cpa_identity "${pid_b}"
 assert_secret_and_private_state_denied "${pid_b}"
-assert_execution_corridor "${pid_b}" 8.0.55
+assert_execution_corridor "${pid_b}" 8.1.12
 retry 30 curl --fail --silent --show-error "${public_origin}/v1/models" >/dev/null
 
 same_pin_resp="$(
-  printf '{"operationId":"runtime18-same-pin","expectedRuntimeIdentity":"embedded-default","expectedRuntimeGeneration":%s,"expectedActiveArtifactId":"%s","targetVersion":"8.0.55"}' \
+  printf '{"operationId":"runtime18-same-pin","expectedRuntimeIdentity":"embedded-default","expectedRuntimeGeneration":%s,"expectedActiveArtifactId":"%s","targetVersion":"8.1.12"}' \
     "${generation_stage}" "${artifact_a}" |
     post_runtime_json "${cid}" "/v1/runtime/operations/activate-update"
 )"
@@ -557,18 +557,18 @@ status_recreated="$(wait_ready "${artifact_a}")"
 generation_b="$(printf '%s' "${status_recreated}" | json_uint_field runtimeGeneration)"
 [ "${generation_b}" != "${generation_stage}" ] || fail "Runtime recreation did not rotate generation"
 pid_recreated="$(runtime_cpa_pid)"
-[ "$(cpa_exe_path "${pid_recreated}")" = "${rt_root}/supervisor/artifacts/cpa/8.0.55/cli-proxy-api" ] || fail "recreated CPA did not execute finalized 8.0.55 stage"
+[ "$(cpa_exe_path "${pid_recreated}")" = "${rt_root}/supervisor/artifacts/cpa/8.1.12/cli-proxy-api" ] || fail "recreated CPA did not execute finalized 8.1.12 stage"
 assert_cpa_identity "${pid_recreated}"
 assert_gateway_writable "${pid_recreated}"
 assert_secret_and_private_state_denied "${pid_recreated}"
-assert_execution_corridor "${pid_recreated}" 8.0.55
+assert_execution_corridor "${pid_recreated}" 8.1.12
 retry 30 curl --fail --silent --show-error "${public_origin}/v1/models" >/dev/null
 
 "${compose[@]}" exec -T cpamp sh -ec 'kill -9 "$1"' sh "${pid_recreated}"
 pid_recovered="$(wait_recovery_replacement "${pid_recreated}" "${artifact_a}")"
-[ "$(cpa_exe_path "${pid_recovered}")" = "${rt_root}/supervisor/artifacts/cpa/8.0.55/cli-proxy-api" ] || fail "recovered CPA did not execute finalized 8.0.55 stage"
+[ "$(cpa_exe_path "${pid_recovered}")" = "${rt_root}/supervisor/artifacts/cpa/8.1.12/cli-proxy-api" ] || fail "recovered CPA did not execute finalized 8.1.12 stage"
 assert_cpa_identity "${pid_recovered}"
-assert_execution_corridor "${pid_recovered}" 8.0.55
+assert_execution_corridor "${pid_recovered}" 8.1.12
 retry 30 curl --fail --silent --show-error "${public_origin}/v1/models" >/dev/null
 
 artifact_d="$(seed_negative_fault_stage 7.3.6 /bin/false)"
@@ -579,9 +579,9 @@ activate_d="$(activate runtime18-activate-d "${generation_b}" "${artifact_a}" 7.
 "${compose[@]}" exec -T cpamp sh -ec 'chmod 700 "$1" && rm -rf "$1"' sh "${rt_root}/supervisor/artifacts/cpa/7.3.6"
 status_after_d="$(wait_ready "${artifact_a}")"
 pid_after_d="$(runtime_cpa_pid)"
-[ "$(cpa_exe_path "${pid_after_d}")" = "${rt_root}/supervisor/artifacts/cpa/8.0.55/cli-proxy-api" ] || fail "rollback after D did not respawn finalized 8.0.55 stage"
+[ "$(cpa_exe_path "${pid_after_d}")" = "${rt_root}/supervisor/artifacts/cpa/8.1.12/cli-proxy-api" ] || fail "rollback after D did not respawn finalized 8.1.12 stage"
 assert_cpa_identity "${pid_after_d}"
-[ "$(printf '%s' "${status_after_d}" | json_field recovery.state)" = armed ] || fail "rollback after D did not arm 8.0.55 recovery"
+[ "$(printf '%s' "${status_after_d}" | json_field recovery.state)" = armed ] || fail "rollback after D did not arm 8.1.12 recovery"
 
 artifact_c="$(seed_negative_fault_stage 7.3.5 /bin/true)"
 activate_c="$(activate runtime18-activate-c "${generation_b}" "${artifact_a}" 7.3.5)"
@@ -593,17 +593,17 @@ case "${failure_code}" in
 esac
 "${compose[@]}" exec -T cpamp sh -ec 'chmod 700 "$1" && rm -rf "$1"' sh "${rt_root}/supervisor/artifacts/cpa/7.3.5"
 status_after_c="$(wait_ready "${artifact_a}")"
-[ "$(printf '%s' "${status_after_c}" | json_field recovery.state)" = armed ] || fail "rollback 8.0.55 recovery is not armed"
+[ "$(printf '%s' "${status_after_c}" | json_field recovery.state)" = armed ] || fail "rollback 8.1.12 recovery is not armed"
 pid_after_c="$(runtime_cpa_pid)"
-[ "$(cpa_exe_path "${pid_after_c}")" = "${rt_root}/supervisor/artifacts/cpa/8.0.55/cli-proxy-api" ] || fail "rollback after C did not respawn finalized 8.0.55 stage"
+[ "$(cpa_exe_path "${pid_after_c}")" = "${rt_root}/supervisor/artifacts/cpa/8.1.12/cli-proxy-api" ] || fail "rollback after C did not respawn finalized 8.1.12 stage"
 assert_cpa_identity "${pid_after_c}"
 assert_secret_and_private_state_denied "${pid_after_c}"
-assert_execution_corridor "${pid_after_c}" 8.0.55
+assert_execution_corridor "${pid_after_c}" 8.1.12
 assert_mount_isolation
 retry 30 curl --fail --silent --show-error "${public_origin}/v1/models" >/dev/null
 
 # Stage a real CPA v8 destination via POST /v1/runtime/operations/stage-destination
-# and verify CPA 8.0.55 config-version: 8, management API credentials, client key
+# and verify CPA 8.1.12 config-version: 8, management API credentials, client key
 # credentials, and Supervisor stage.json secret isolation across recreate.
 dest_client_key="sk-Runtime18ClientKey0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJ"
 dest_mgmt_key="fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210"
@@ -644,11 +644,11 @@ start_dest_resp="$(
 paused_manager_pid=""
 wait_ready "${artifact_a}" >/dev/null || fail "Runtime did not start staged CPA v8 destination"
 pid_dest="$(runtime_cpa_pid)"
-[ "$(cpa_exe_path "${pid_dest}")" = "${rt_root}/supervisor/artifacts/cpa/8.0.55/cli-proxy-api" ] || fail "destination CPA did not execute finalized 8.0.55 stage"
+[ "$(cpa_exe_path "${pid_dest}")" = "${rt_root}/supervisor/artifacts/cpa/8.1.12/cli-proxy-api" ] || fail "destination CPA did not execute finalized 8.1.12 stage"
 "${compose[@]}" exec -T cpamp sh -ec '
   cmdline="$(tr "\000" " " </proc/"$1"/cmdline)"
   printf "%s" "${cmdline}" | grep -Fq -- "-config $2/supervisor/destination/config.yaml"
-' sh "${pid_dest}" "${rt_root}" || fail "CPA 8.0.55 was not launched with staged destination config.yaml"
+' sh "${pid_dest}" "${rt_root}" || fail "CPA 8.1.12 was not launched with staged destination config.yaml"
 mgmt_auth_curl_cfg="${private_dir}/mgmt-auth.curl"
 client_auth_curl_cfg="${private_dir}/client-auth.curl"
 mgmt_bearer_file="${private_dir}/mgmt-bearer.token"
@@ -677,7 +677,7 @@ node -e '
   if (resp.status !== 200 || !resp.body || typeof resp.body !== "object" || resp.body["config-version"] !== 8) {
     process.exit(2);
   }
-' "${cpa_resp_file}" || fail "CPA 8.0.55 /v8/management/config did not return HTTP 200 with config-version: 8"
+' "${cpa_resp_file}" || fail "CPA 8.1.12 /v8/management/config did not return HTTP 200 with config-version: 8"
 python3 "${repo_root}/bin/ci/runtime-v8-upload-stage.py" cpa-get \
   "${cid}" "/v0/management/config" --bearer-file "${mgmt_bearer_file}" --out-file "${cpa_resp_file}"
 node -e '
@@ -685,7 +685,7 @@ node -e '
   if (resp.status !== 200 || !resp.body || typeof resp.body !== "object") {
     process.exit(2);
   }
-' "${cpa_resp_file}" || fail "CPA 8.0.55 /v0/management/config did not return HTTP 200 JSON object"
+' "${cpa_resp_file}" || fail "CPA 8.1.12 /v0/management/config did not return HTTP 200 JSON object"
 rm -f "${cpa_resp_file}"
 "${compose[@]}" exec -T --user 10001:10001 cpamp sh -ec '
   ! test -r "$1/supervisor/destination/stage.json"
@@ -744,21 +744,21 @@ wait_ready "${artifact_a}" >/dev/null || fail "Runtime did not recover after rep
 resolve_public_origin
 assert_runtime_token_preserved "after Gateway auth repair recreate"
 pid_after_gateway_repair="$(runtime_cpa_pid)"
-[ "$(cpa_exe_path "${pid_after_gateway_repair}")" = "${rt_root}/supervisor/artifacts/cpa/8.0.55/cli-proxy-api" ] ||
-  fail "recreated CPA after Gateway auth repair did not execute finalized 8.0.55 stage"
+[ "$(cpa_exe_path "${pid_after_gateway_repair}")" = "${rt_root}/supervisor/artifacts/cpa/8.1.12/cli-proxy-api" ] ||
+  fail "recreated CPA after Gateway auth repair did not execute finalized 8.1.12 stage"
 assert_cpa_identity "${pid_after_gateway_repair}"
 assert_secret_and_private_state_denied "${pid_after_gateway_repair}"
-assert_execution_corridor "${pid_after_gateway_repair}" 8.0.55
+assert_execution_corridor "${pid_after_gateway_repair}" 8.1.12
 [ "$(curl -sS -o /dev/null -w '%{http_code}' --max-time 5 "${public_origin}/v1/models")" = "401" ] || fail "unauthenticated /v1/models accepted after recreate"
 assert_client_models_ok "after Gateway auth repair recreate"
 
 "${compose[@]}" exec -T cpamp sh -ec '
-  chown -R 10001:10001 "$1/supervisor/artifacts/cpa/8.0.55"
-  test "$(stat -c %a "$1/supervisor/artifacts/cpa/8.0.55")" = 510
-  test "$(stat -c %a "$1/supervisor/artifacts/cpa/8.0.55/cli-proxy-api")" = 755
-  test "$(stat -c %a "$1/supervisor/artifacts/cpa/8.0.55/artifact.json")" = 444
-  test "$(stat -c %a "$1/supervisor/artifacts/cpa/8.0.55/LICENSE")" = 444
+  chown -R 10001:10001 "$1/supervisor/artifacts/cpa/8.1.12"
+  test "$(stat -c %a "$1/supervisor/artifacts/cpa/8.1.12")" = 510
+  test "$(stat -c %a "$1/supervisor/artifacts/cpa/8.1.12/cli-proxy-api")" = 755
+  test "$(stat -c %a "$1/supervisor/artifacts/cpa/8.1.12/artifact.json")" = 444
+  test "$(stat -c %a "$1/supervisor/artifacts/cpa/8.1.12/LICENSE")" = 444
 ' sh "${rt_root}"
 assert_runtime_bootstrap_fails_closed "finalized stage directory: persisted state owner is not the Supervisor: owner UID 10001 differs from Supervisor UID 0"
 
-echo "Runtime18 secret/state E2E passed: CPA=10001:10001 pinned=8.0.55(${artifact_a}) D=${artifact_d} rollback=${failure_code} destination=config-v8"
+echo "Runtime18 secret/state E2E passed: CPA=10001:10001 pinned=8.1.12(${artifact_a}) D=${artifact_d} rollback=${failure_code} destination=config-v8"

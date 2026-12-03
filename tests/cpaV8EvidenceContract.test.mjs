@@ -45,6 +45,17 @@ describe('AQ-02 r2 immutable scope and r1 compatibility', () => {
       expect(check().validationStatus).toBe('invalid');
     }
   );
+  it('supports dual-arch arm64 manifests and rejects cross-arch fixture/candidate mismatches', () => {
+    manifest = createExtensionManifest('arm64');
+    expect(manifest.candidate.arch).toBe('arm64');
+    expect(manifest.candidate.assetName).toBe('CLIProxyAPI_8.1.12_linux_aarch64.tar.gz');
+    expect(check().validationStatus).toBe('manifest_valid');
+    manifest = createManagementManifest('arm64');
+    expect(check().validationStatus).toBe('manifest_valid');
+    manifest.fixtures.find((f) => f.id === 'CPA8-MANAGEMENT-r2').modeProfileId =
+      'linux-amd64-network-none-r2';
+    expect(check().validationStatus).toBe('invalid');
+  });
 });
 
 describe('AQ-01 observed tool boundaries', () => {
@@ -589,6 +600,10 @@ describe('V-AQ01-08 through 14: binding, coverage and surfaces', () => {
     },
   ])('V08 rejects mixed manifest identity', (change) => {
     change(manifest);
+    invalid(check(), 'ARTIFACT_BINDING_INVALID');
+  });
+  it('V08 rejects unsupported candidate architecture', () => {
+    manifest.candidate.arch = '386';
     invalid(check(), 'ARTIFACT_BINDING_INVALID');
   });
   it.each([

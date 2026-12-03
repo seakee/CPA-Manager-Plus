@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Disposable linux/amd64 bundle smoke; no production mounts or image push.
+"""Disposable linux/amd64 or linux/arm64 bundle smoke; no production mounts or image push.
 
 Build first (the Dockerfile fails closed without both identity arguments):
   docker buildx build --platform linux/amd64 --target full \
@@ -20,7 +20,12 @@ import sys
 import time
 
 
-PIN = "e48c85c75a19adae186cbee590f6e6143fd8085417d8066b545e8533877175f7"
+VERSION = "8.1.12"
+PINS = {
+    "amd64": "7ab39886b124b7841534de2473cb56d2e06f3a645d9833b4e6587beb62f89c74",
+    "arm64": "6dbfa3b75bdbf6cb7ac082e28e6c81f6824b0a6efb708ef320fe380fe866d385",
+}
+PIN = PINS["amd64"]
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 
 
@@ -35,7 +40,8 @@ def main():
     token = "d1-disposable-runtime-transport-token-only"
     management_key = secrets.token_hex(32)
     client_key = secrets.token_hex(32)
-    result = {"scope": "linux/amd64 isolated Runtime candidate", "result": "FAIL"}
+    pin = PIN
+    result = {"scope": "linux isolated Runtime candidate", "result": "FAIL"}
     events = []
     probe = name + "-probe"
     def command(*args, check=True):
@@ -111,7 +117,7 @@ with response:
         body = {"operationId": operation, "expectedRuntimeIdentity": status["runtimeIdentity"],
                 "expectedRuntimeGeneration": status["runtimeGeneration"] if generation is None else generation}
         if action in ("start", "stage-destination"):
-            body["expectedActiveArtifactId"] = "sha256:" + PIN
+            body["expectedActiveArtifactId"] = "sha256:" + pin
         body.update(extra or {})
         value, _ = request(runtime_url, "/v1/runtime/operations/" + action,
                            "POST", body, token, expected, local=True)
@@ -134,7 +140,7 @@ for p in /proc/[0-9]*; do
 done
 exit 1
 ''')
-        assert value.split()[0] == PIN, value
+        assert value.split()[0] == pin, value
         assert "Uid:\t10001\t10001\t10001\t10001" in value, value
         assert "Gid:\t10001\t10001\t10001\t10001" in value, value
         (out / (label + "-process.txt")).write_text(value + "\n")
@@ -142,7 +148,12 @@ exit 1
 
     try:
         metadata = json.loads(command("docker", "image", "inspect", image))[0]
-        assert metadata["Os"] == "linux" and metadata["Architecture"] == "amd64"
+        arch = metadata["Architecture"]
+        assert metadata["Os"] == "linux" and arch in PINS, (metadata["Os"], arch)
+        pin = PINS[arch]
+        platform = "linux/" + arch
+        result["scope"] = f"{platform} isolated Runtime candidate"
+        result["architecture"] = arch
         result["imageId"] = metadata["Id"]
         result["repoDigests"] = metadata["RepoDigests"]
         # Resolve the tool before entering the egress-free test network.
@@ -155,7 +166,7 @@ exit 1
         command("docker", "run", "-d", "--name", probe, "--network", name,
                 result["probeImageId"], "python3", "-c", "import time; time.sleep(600)")
         command("docker", "run", "-d", "--name", name, "--network", name,
-                "--platform", "linux/amd64", "-e", "CPAMP_RUNTIME_TOKEN=" + token,
+                "--platform", platform, "-e", "CPAMP_RUNTIME_TOKEN=" + token,
                 metadata["Id"])
         inspect = json.loads(command("docker", "inspect", name))[0]
         assert inspect["Mounts"] == [], "smoke must not mount user data"
@@ -165,13 +176,13 @@ exit 1
         ingress_url = "http://" + name + ":18317"
         result["ingressImageId"] = metadata["Id"]
         status = wait_status("offline")
-        assert status["activeGatewayArtifact"]["artifactId"] == "sha256:" + PIN
+        assert status["activeGatewayArtifact"]["artifactId"] == "sha256:" + pin
         request(runtime_url, "/v1/runtime/status", expected=401, local=True)
         request("http://" + name + ":9081", "/v1/runtime/status", key=token, expected=0)
         manifest = json.loads(command("docker", "exec", name, "cat",
                                       "/usr/local/share/cpamp/runtime/cpa-artifact.json"))
-        assert manifest == {"schemaVersion": 1, "engine": "cpa", "version": "8.0.55",
-                            "artifactId": "sha256:" + PIN}
+        assert manifest == {"schemaVersion": 1, "engine": "cpa", "version": VERSION,
+                            "artifactId": "sha256:" + pin}
         result["manifest"] = manifest
         hashes = command("docker", "exec", name, "sha256sum", "/usr/local/bin/cli-proxy-api",
                          "/usr/local/bin/cpamp-runtime-supervisor",
@@ -179,7 +190,7 @@ exit 1
                          "/data/runtime/gateway/config.yaml")
         result["bootstrapHashes"] = hashes
         seed_hash = hashlib.sha256((ROOT / "docker/runtime/config.v8.default.seed.yaml").read_bytes()).hexdigest()
-        assert hashes.splitlines()[0].split()[0] == PIN
+        assert hashes.splitlines()[0].split()[0] == pin
         assert all(line.split()[0] == seed_hash for line in hashes.splitlines()[2:])
         command("docker", "exec", name, "sh", "-ec", '''
 test "$(stat -c '%u:%g:%a' /usr/local/share/cpamp/runtime/cpa-artifact.json)" = 0:0:444
@@ -212,7 +223,7 @@ test "$(stat -c '%u:%g:%a' /data/runtime/supervisor)" = 0:10001:710
         wait_status("ready")
         assert "-config /data/runtime/supervisor/destination/config.yaml" in snapshot("destination")
         config, version = request(cpa_url, "/v8/management/config", key=management_key, local=True)
-        assert version == "8.0.55", version
+        assert version == VERSION, version
         assert config["config-version"] == 8, config.keys()
         assert config["access"]["api-keys"] == [client_key]
         assert config["server"]["host"] == "127.0.0.1" and config["server"]["port"] == 8317, config["server"]

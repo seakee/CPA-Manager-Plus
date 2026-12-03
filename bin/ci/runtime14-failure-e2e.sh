@@ -412,7 +412,7 @@ if [ "${skip_build}" != "true" ]; then
 fi
 
 scenario 'A — healthy Manager-owned baseline'
-# Seed the disposable Manager reconciler baseline on the default CPA v8.0.55
+# Seed the disposable Manager reconciler baseline on the default CPA v8.1.12
 # full bundle without restoring implicit Embedded behavior to Fresh initialize.
 "${repo_root}/bin/ci/runtime-lifecycle-manager-baseline.sh" "${project}" "${initializer_name}"
 "${compose[@]}" up -d
@@ -429,10 +429,10 @@ if [[ ! "$baseline_artifact_id" =~ ^sha256:[0-9a-f]{64}$ ]]; then
   fail "baseline active artifact ID is noncanonical: $baseline_artifact_id"
 fi
 assert_equal "$(printf '%s' "$baseline_status" | json_field activeGatewayArtifact.engine)" 'cpa' 'baseline artifact engine'
-assert_equal "$(printf '%s' "$baseline_status" | json_field activeGatewayArtifact.version)" '8.0.55' 'baseline trusted artifact version'
-assert_equal "$(printf '%s' "$baseline_status" | json_field cpaObservedVersion)" '8.0.55' 'baseline observed CPA version'
+assert_equal "$(printf '%s' "$baseline_status" | json_field activeGatewayArtifact.version)" '8.1.12' 'baseline trusted artifact version'
+assert_equal "$(printf '%s' "$baseline_status" | json_field cpaObservedVersion)" '8.1.12' 'baseline observed CPA version'
 manifest_json="$("${compose[@]}" exec -T cpamp cat /usr/local/share/cpamp/runtime/cpa-artifact.json)"
-assert_equal "$(printf '%s' "${manifest_json}" | json_field version)" '8.0.55' 'pinned CPA manifest version'
+assert_equal "$(printf '%s' "${manifest_json}" | json_field version)" '8.1.12' 'pinned CPA manifest version'
 assert_equal "$(printf '%s' "${manifest_json}" | json_field artifactId)" "${baseline_artifact_id}" 'pinned CPA manifest artifact ID'
 runtime_binary_artifact_id="sha256:$("${compose[@]}" exec -T cpamp sha256sum /usr/local/bin/cli-proxy-api | awk '{print $1}')"
 assert_equal "$baseline_artifact_id" "$runtime_binary_artifact_id" 'baseline exact executable artifact ID'

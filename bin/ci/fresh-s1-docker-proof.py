@@ -19,7 +19,11 @@ import sys
 import time
 import threading
 
-PIN = "e48c85c75a19adae186cbee590f6e6143fd8085417d8066b545e8533877175f7"
+PINS = {
+    "amd64": "7ab39886b124b7841534de2473cb56d2e06f3a645d9833b4e6587beb62f89c74",
+    "arm64": "6dbfa3b75bdbf6cb7ac082e28e6c81f6824b0a6efb708ef320fe380fe866d385",
+}
+PIN = PINS["amd64"]
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 
 
@@ -115,7 +119,7 @@ def main():
 
     def run(suffix, image, *options, args=()):
         container = name + "-" + suffix
-        cid = command("docker", "run", "-d", "--name", container, "--platform", "linux/amd64",
+        cid = command("docker", "run", "-d", "--name", container, "--platform", platform,
                 *options, image, *args)
         containers.append(container)
         if h1_host:
@@ -143,16 +147,20 @@ print(json.dumps({'status':r.status,'body':data.decode()}))
             return result["status"], None
 
     try:
+        metadata = json.loads(command("docker", "image", "inspect", images["runtime"]))[0]
+        assert metadata["Os"] == "linux" and metadata["Architecture"] in PINS
+        arch = metadata["Architecture"]
+        pin = PINS[arch]
+        platform = "linux/" + arch
+        evidence["architecture"] = arch
+        evidence["runtimeImageId"] = metadata["Id"]
         if h1_host:
             h1_host.http = http
             for kind in images:
                 image = json.loads(command("docker", "image", "inspect", images[kind]))[0]
-                assert image["Os"] == "linux" and image["Architecture"] == "amd64"
+                assert image["Os"] == "linux" and image["Architecture"] == arch
                 images[kind] = image["Id"]  # no tag drift during this operation window
             evidence["h1ImageIds"] = dict(images)
-        metadata = json.loads(command("docker", "image", "inspect", images["runtime"]))[0]
-        assert metadata["Os"] == "linux" and metadata["Architecture"] == "amd64"
-        evidence["runtimeImageId"] = metadata["Id"]
         command("docker", "network", "create", "--internal", name)
         for suffix in ("runtime", "token", "manager", "permit") + (("h1-grant",) if h1 else ()):
             volume = name + "-" + suffix
@@ -181,7 +189,7 @@ print(json.dumps({'status':r.status,'body':data.decode()}))
             time.sleep(0.2)
         assert status["state"] == "offline"
         evidence["initialStatus"] = status
-        assert command("docker", "exec", runtime, "sha256sum", "/usr/local/bin/cli-proxy-api").split()[0] == PIN
+        assert command("docker", "exec", runtime, "sha256sum", "/usr/local/bin/cli-proxy-api").split()[0] == pin
         # No child is running. Seed ONLY the task-created empty config, once.
         seed = (ROOT / "docker/runtime/config.v8.loopback-proof.yaml").read_text()
         seed = seed.replace("secret-key: ''", "secret-key: '"+management+"'")
@@ -244,7 +252,7 @@ print(json.dumps({'status':r.status,'body':data.decode()}))
             fresh("routing/prepare",{"identity":handoff["identity"],"target":"/control"})
             operation=fresh("routing/activate",{"identity":handoff["identity"]})
             api="/control/api/v2/"
-            strategy_target={"expectedRuntimeIdentity":status["runtimeIdentity"],"expectedRuntimeGeneration":status["runtimeGeneration"],"expectedArtifactId":"sha256:"+PIN}
+            strategy_target={"expectedRuntimeIdentity":status["runtimeIdentity"],"expectedRuntimeGeneration":status["runtimeGeneration"],"expectedArtifactId":"sha256:"+pin}
             for _ in range(4):
                 code,operation=http(28471,api+"strategy","POST",{"identity":operation["identity"],"expectedRevision":operation["revision"],"strategy":"new_managed",**strategy_target},admin)
                 assert code==200,("strategy",code)
@@ -253,14 +261,14 @@ print(json.dumps({'status':r.status,'body':data.decode()}))
         else:
             code, started = http(9081, "/v1/runtime/operations/start", "POST", {
                 "operationId": name+"-start", "expectedRuntimeIdentity": status["runtimeIdentity"],
-                "expectedRuntimeGeneration": status["runtimeGeneration"], "expectedActiveArtifactId": "sha256:"+PIN}, token)
+                "expectedRuntimeGeneration": status["runtimeGeneration"], "expectedActiveArtifactId": "sha256:"+pin}, token)
             assert code == 200 and started["state"] == "succeeded"
         for _ in range(40):
             code, status = http(9081, "/v1/runtime/status", key=token)
             if status["state"] == "ready":
                 break
             time.sleep(0.2)
-        assert status["state"] == "ready" and status["activeGatewayArtifact"]["artifactId"] == "sha256:"+PIN
+        assert status["state"] == "ready" and status["activeGatewayArtifact"]["artifactId"] == "sha256:"+pin
         evidence["liveStatus"] = status
         assert http(8317, "/v8/management/config/access/api-keys", key=management) == (200, [])
         assert http(8317, "/v8/management/config/access/api-keys", key="wrong")[0] == 401
@@ -377,7 +385,7 @@ http.server.ThreadingHTTPServer(('127.0.0.1',18321),H).serve_forever()
  sha256sum "$p/exe"; readlink "$p/cwd"; sed -n '/^Uid:/p; /^Gid:/p' "$p/status"; exit 0
 done
 exit 1''')
-        assert process.split()[0]==PIN and "Uid:\t10001\t10001\t10001\t10001" in process and "Gid:\t10001\t10001\t10001\t10001" in process
+        assert process.split()[0]==pin and "Uid:\t10001\t10001\t10001\t10001" in process and "Gid:\t10001\t10001\t10001\t10001" in process
         evidence["process"]=process
         command("docker","run","--rm","--network",name,"python:3.13-alpine","python3","-c",
             "import socket,http.client; ip='"+ip+"'\nfor port in (8317,9081,18319,9082,18321):\n s=socket.socket(); s.settimeout(2); assert s.connect_ex((ip,port))!=0; s.close()\nc=http.client.HTTPConnection(ip,28471,timeout=3); c.request('GET','/v1/models'); assert c.getresponse().status==503")

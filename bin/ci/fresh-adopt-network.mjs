@@ -2,7 +2,7 @@
 // Disposable D acceptance for network Adopt. No shared state, no pinned evidence:
 // every container, network and volume this creates is removed.
 //
-// The journey is the operator's own. A real CPA v8.0.55 runs as its own container
+// The journey is the operator's own. A real CPA v8.1.12 runs as its own container
 // carrying credentials, provider sections and gateway settings; a second CPA is
 // the Supervisor-owned destination this Manager stages; and the browser adopts
 // the first into the second through the wizard, from the source form to the
@@ -192,7 +192,7 @@ const providerKeys = {
 // The bytes are the form CPA itself writes an auth file in: the metadata map it
 // holds, marshalled (sorted keys, `disabled` present). CPA's upload path re-marshals
 // a credential whose bytes differ from that form (`sdk/auth/filestore.go:140-150` in
-// v8.0.55), so bytes in any other key order come back changed and the executor's
+// v8.1.12), so bytes in any other key order come back changed and the executor's
 // byte-equality read-back would report every one of them as unverified. A real
 // source CPA holds canonical files; a fixture that does not is not the state the
 // migration is specified against.
@@ -222,7 +222,7 @@ const overlongFile = {
     type: 'claude',
   }),
 };
-// A `.json` file the source cannot classify. CPA v8.0.55 only lists a credential it
+// A `.json` file the source cannot classify. CPA v8.1.12 only lists a credential it
 // synthesized: a body that is not a JSON object, or one without a `type`, returns
 // no auth and never reaches `/v8/management/credentials`
 // (`internal/watcher/synthesizer/file.go:87-98,180-182`), and the route lists the
@@ -248,6 +248,7 @@ let browser;
 let page;
 let legacyPort = 0;
 let images;
+let platform;
 let pythonImage;
 // The artifact directory is written only when this run created it. A re-run
 // pointed at an existing directory keeps the original refusal: it must not
@@ -408,17 +409,23 @@ try {
   // create anything after that.
   lifecycle.throwIfCancelled();
 
-  images = Object.fromEntries(
-    [
-      ['cpamp-runtime', runtimeImage],
-      ['cpamp-manager', managerImage],
-      ['cpamp-ingress', ingressImage],
-    ].map(([service, image]) => {
-      const meta = JSON.parse(docker('image', 'inspect', image))[0];
-      assert(meta.Os === 'linux' && meta.Architecture === 'amd64', 'Linux/amd64 image required');
-      return [service, meta.Id];
-    })
-  );
+  const SUPPORTED_ARCHES = ['amd64', 'arm64'];
+  const imageMetas = [
+    ['cpamp-runtime', runtimeImage],
+    ['cpamp-manager', managerImage],
+    ['cpamp-ingress', ingressImage],
+  ].map(([service, image]) => {
+    const meta = JSON.parse(docker('image', 'inspect', image))[0];
+    assert(meta.Os === 'linux' && SUPPORTED_ARCHES.includes(meta.Architecture), 'Linux/amd64 or Linux/arm64 image required');
+    return [service, meta];
+  });
+  const arch = imageMetas[0][1].Architecture;
+  for (const [service, meta] of imageMetas) {
+    assert.equal(meta.Architecture, arch, `all images must share architecture (${service} is ${meta.Architecture}, want ${arch})`);
+  }
+  platform = `linux/${arch}`;
+  report.architecture = arch;
+  images = Object.fromEntries(imageMetas.map(([service, meta]) => [service, meta.Id]));
 report.images = images;
 report.imageSourceRevisions = Object.fromEntries(
   Object.entries(images).map(([service, image]) => [
@@ -577,7 +584,7 @@ writeFileSync(
           service,
           {
             image,
-            platform: 'linux/amd64',
+            platform,
             ...(service === 'cpamp-manager'
               ? { environment: { CPAMP_PUBLIC_ORIGIN: 'http://cpamp-ingress:18317' } }
               : {}),
@@ -795,7 +802,7 @@ function destinationManagementKey() {
   return destinationKey;
 }
 // CPA rewrites its own config document as YAML the first time it saves a change
-// (`internal/config/config_load.go:350` in v8.0.55), so the file on disk is not a
+// (`internal/config/config_load.go:350` in v8.1.12), so the file on disk is not a
 // JSON document after the migration. The CPA's own management read is the exact
 // configuration the child serves, and it is JSON.
 function destinationConfig() {
@@ -863,7 +870,7 @@ async function adminGet(path) {
 // ends the script, so the ones behind it never run; naming them here is what lets
 // the report say they were not observed instead of ending early.
 const plannedChecks = [
-  'an independent CPA v8.0.55 source answers its v8 management API',
+  'an independent CPA v8.1.12 source answers its v8 management API',
   'the source lists only the credentials its v8 API can classify',
   'Adopt is selectable and the wizard opens its source form',
   'a wrong management key is refused with adoption_source_read_unavailable',
@@ -910,7 +917,7 @@ try {
   lifecycle.throwIfCancelled();
   ownedContainers.add(sourceContainer);
   docker(
-    'run', '-d', '--name', sourceContainer, '--network', network,
+    'run', '-d', '--name', sourceContainer, '--platform', platform, '--network', network,
     '--network-alias', 'cpampd-adopt-cpa',
     '-v', `${sourceConfigPath}:/cpa/config.yaml`,
     '-v', `${sourceAuthDir}:/cpa/auth`,
@@ -919,7 +926,7 @@ try {
   startedContainers.add(sourceContainer);
   ownedContainers.add(emptyContainer);
   docker(
-    'run', '-d', '--name', emptyContainer, '--network', network,
+    'run', '-d', '--name', emptyContainer, '--platform', platform, '--network', network,
     '--network-alias', 'cpampd-adopt-empty',
     '-v', `${emptyConfigPath}:/cpa/config.yaml`,
     '-v', `${emptyAuthDir}:/cpa/auth`,
@@ -942,7 +949,7 @@ try {
         `http://${alias}:8317/v8/management/config`],
       undefined, false
     ).status === 0;
-  await check('an independent CPA v8.0.55 source answers its v8 management API', async () => {
+  await check('an independent CPA v8.1.12 source answers its v8 management API', async () => {
     await wait(async () => managementProbe('cpampd-adopt-cpa', managementKey), 'source CPA', 120000);
     const version = run(
       ['docker', 'run', '--rm', '--network', network, '--entrypoint', 'wget',
@@ -953,7 +960,7 @@ try {
     report.sourceVersion =
       /X-Cpa-Version:\s*(v?[0-9][0-9.]*)/i.exec((version.stderr || '') + (version.stdout || ''))?.[1] ||
       'unknown';
-    assert.match(report.sourceVersion, /8\.0\.55/, 'the source must be CPA v8.0.55');
+    assert.match(report.sourceVersion, /8\.1\.12/, 'the source must be CPA v8.1.12');
     return { version: report.sourceVersion };
   });
   await wait(async () => managementProbe('cpampd-adopt-source', managementKey), 'forwarder', 60000);
