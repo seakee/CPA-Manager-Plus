@@ -18,7 +18,7 @@ import {
 } from '@/services/api';
 import { apiClient, createScopedApiRequestConfig } from '@/services/api/client';
 import { useNotificationStore } from '@/stores';
-import type { AuthFileItem } from '@/types';
+import type { AuthFileItem, AuthFilesResponse } from '@/types';
 import { formatFileSize } from '@/utils/format';
 import { MAX_AUTH_FILE_SIZE } from '@/utils/constants';
 import { downloadBlob } from '@/utils/download';
@@ -95,7 +95,10 @@ export type UseAuthFilesDataResult = {
   batchStatusUpdating: boolean;
   batchFieldsUpdating: boolean;
   fileInputRef: RefObject<HTMLInputElement | null>;
-  loadFiles: (options?: { throwOnError?: boolean }) => Promise<AuthFileItem[] | undefined>;
+  loadFiles: (options?: {
+    throwOnError?: boolean;
+    silent?: boolean;
+  }) => Promise<AuthFileItem[] | undefined>;
   handleUploadClick: () => void;
   handleFileChange: (event: ChangeEvent<HTMLInputElement>) => Promise<void>;
   savePastedAuthJson: (
@@ -176,6 +179,15 @@ type AuthFileDeleteExecutionResult = {
   deleted: number;
   files: string[];
   failed: Array<{ name: string; error: string }>;
+};
+
+type InFlightAuthFilesLoad = {
+  requestID: number;
+  generation: number;
+  connectionFingerprint: string;
+  silent: boolean;
+  revision: number;
+  promise: Promise<AuthFileItem[] | undefined>;
 };
 
 class AuthFileMutationTargetChangedError extends Error {}
@@ -781,7 +793,10 @@ export function useAuthFilesData(options: UseAuthFilesDataOptions = {}): UseAuth
   const uploadOperationRef = useRef<symbol | null>(null);
   const authJsonPasteOperationRef = useRef<symbol | null>(null);
   const deleteOperationRef = useRef<symbol | null>(null);
+  const batchDeleteOperationsRef = useRef<Set<symbol>>(new Set());
   const loadFilesRequestRef = useRef(0);
+  const visibleLoadFilesRequestRef = useRef(0);
+  const inFlightLoadFilesRef = useRef<InFlightAuthFilesLoad | null>(null);
   const filesRevisionRef = useRef(0);
   const batchStatusPendingRef = useRef<number | null>(null);
   const statusMutationPendingRef = useRef<Map<string, number>>(new Map());
@@ -795,9 +810,12 @@ export function useAuthFilesData(options: UseAuthFilesDataOptions = {}): UseAuth
   }, []);
 
   useLayoutEffect(() => {
+    const batchDeleteOperations = batchDeleteOperationsRef.current;
     connectionFingerprintRef.current = connectionFingerprint;
     authFilesOperationGenerationRef.current += 1;
     loadFilesRequestRef.current += 1;
+    visibleLoadFilesRequestRef.current = 0;
+    inFlightLoadFilesRef.current = null;
     batchStatusPendingRef.current = null;
     statusMutationPendingRef.current.clear();
     batchFieldsPendingRef.current = null;
@@ -805,6 +823,7 @@ export function useAuthFilesData(options: UseAuthFilesDataOptions = {}): UseAuth
     authJsonPasteOperationRef.current = null;
     authJsonPasteSavingRef.current = false;
     deleteOperationRef.current = null;
+    batchDeleteOperations.clear();
     commitFiles([]);
     setHasLoaded(false);
     setSelectedFiles(new Set());
@@ -823,6 +842,9 @@ export function useAuthFilesData(options: UseAuthFilesDataOptions = {}): UseAuth
     return () => {
       authFilesOperationGenerationRef.current += 1;
       loadFilesRequestRef.current += 1;
+      visibleLoadFilesRequestRef.current = 0;
+      inFlightLoadFilesRef.current = null;
+      batchDeleteOperations.clear();
       credentialRefreshGenerationRef.current += 1;
     };
   }, [commitFiles, connectionFingerprint]);
@@ -955,46 +977,124 @@ export function useAuthFilesData(options: UseAuthFilesDataOptions = {}): UseAuth
   }, [files, selectedFiles.size]);
 
   const loadFiles = useCallback(
-    async (options?: { throwOnError?: boolean }): Promise<AuthFileItem[] | undefined> => {
+    async (options?: {
+      throwOnError?: boolean;
+      silent?: boolean;
+    }): Promise<AuthFileItem[] | undefined> => {
+      const silent = options?.silent === true;
+      const throwOnError = options?.throwOnError === true;
       const requestConnectionFingerprint = connectionFingerprint;
+      if (connectionFingerprintRef.current !== requestConnectionFingerprint) {
+        if (throwOnError) throw new Error(t('notification.refresh_failed'));
+        return;
+      }
       const generation = authFilesOperationGenerationRef.current;
+      const hasPendingLocalMutation = () =>
+        batchStatusPendingRef.current === generation ||
+        getPendingStatusMutationKeys(statusMutationPendingRef.current, generation).size > 0 ||
+        batchFieldsPendingRef.current === generation ||
+        uploadOperationRef.current !== null ||
+        authJsonPasteOperationRef.current !== null ||
+        deleteOperationRef.current !== null ||
+        batchDeleteOperationsRef.current.size > 0;
+
+      if (silent && !throwOnError) {
+        const inFlight = inFlightLoadFilesRef.current;
+        if (
+          inFlight &&
+          inFlight.generation === generation &&
+          inFlight.connectionFingerprint === requestConnectionFingerprint &&
+          (!inFlight.silent || inFlight.revision === filesRevisionRef.current)
+        ) {
+          return inFlight.promise.catch(() => undefined);
+        }
+        if (hasPendingLocalMutation()) {
+          return;
+        }
+      }
+
       const requestID = ++loadFilesRequestRef.current;
+      const initialRevision = filesRevisionRef.current;
+      if (!silent) {
+        visibleLoadFilesRequestRef.current = requestID;
+        setLoading(true);
+        setError('');
+      }
       const isCurrentRequest = () =>
         authFilesOperationGenerationRef.current === generation &&
         connectionFingerprintRef.current === requestConnectionFingerprint &&
         loadFilesRequestRef.current === requestID;
-      setLoading(true);
-      setError('');
-      try {
-        // A list begun before a successful local mutation must not undo its
-        // patch. Re-read until the response belongs to the current revision.
-        let data: Awaited<ReturnType<typeof authFilesApi.list>>;
-        let revision: number;
-        do {
-          revision = filesRevisionRef.current;
-          data = requestScope ? await authFilesApi.list(requestScope) : await authFilesApi.list();
-        } while (isCurrentRequest() && revision !== filesRevisionRef.current);
-        if (!isCurrentRequest()) {
-          if (options?.throwOnError) throw new Error(t('notification.refresh_failed'));
-          return;
+      const isCurrentVisibleLoad = () =>
+        !silent &&
+        authFilesOperationGenerationRef.current === generation &&
+        connectionFingerprintRef.current === requestConnectionFingerprint &&
+        visibleLoadFilesRequestRef.current === requestID;
+
+      let settled = false;
+      const requestPromise = (async (): Promise<AuthFileItem[] | undefined> => {
+        try {
+          let data: AuthFilesResponse;
+          let revision: number;
+          if (silent) {
+            revision = initialRevision;
+            data = requestScope ? await authFilesApi.list(requestScope) : await authFilesApi.list();
+            if (
+              !isCurrentRequest() ||
+              revision !== filesRevisionRef.current ||
+              hasPendingLocalMutation()
+            ) {
+              if (throwOnError) throw new Error(t('notification.refresh_failed'));
+              return;
+            }
+          } else {
+            // A list begun before a successful local mutation must not undo its
+            // patch. Re-read until the response belongs to the current revision.
+            do {
+              revision = filesRevisionRef.current;
+              data = requestScope ? await authFilesApi.list(requestScope) : await authFilesApi.list();
+            } while (isCurrentRequest() && revision !== filesRevisionRef.current);
+            if (!isCurrentRequest()) {
+              if (throwOnError) throw new Error(t('notification.refresh_failed'));
+              return;
+            }
+          }
+          const nextFiles = Array.isArray(data?.files) ? data.files : [];
+          commitFiles(nextFiles);
+          setHasLoaded(true);
+          if (silent) setError('');
+          return nextFiles;
+        } catch (err: unknown) {
+          if (!isCurrentRequest()) {
+            if (throwOnError) throw err;
+            return;
+          }
+          const errorMessage = err instanceof Error ? err.message : t('notification.refresh_failed');
+          if (!silent) {
+            setError(errorMessage);
+          }
+          if (throwOnError) {
+            throw err instanceof Error ? err : new Error(errorMessage);
+          }
+        } finally {
+          settled = true;
+          if (inFlightLoadFilesRef.current?.requestID === requestID) {
+            inFlightLoadFilesRef.current = null;
+          }
+          if (isCurrentVisibleLoad()) setLoading(false);
         }
-        const nextFiles = Array.isArray(data?.files) ? data.files : [];
-        commitFiles(nextFiles);
-        setHasLoaded(true);
-        return nextFiles;
-      } catch (err: unknown) {
-        if (!isCurrentRequest()) {
-          if (options?.throwOnError) throw err;
-          return;
-        }
-        const errorMessage = err instanceof Error ? err.message : t('notification.refresh_failed');
-        setError(errorMessage);
-        if (options?.throwOnError) {
-          throw err instanceof Error ? err : new Error(errorMessage);
-        }
-      } finally {
-        if (isCurrentRequest()) setLoading(false);
+      })();
+
+      if (!settled && loadFilesRequestRef.current === requestID) {
+        inFlightLoadFilesRef.current = {
+          requestID,
+          generation,
+          connectionFingerprint: requestConnectionFingerprint,
+          silent,
+          revision: initialRevision,
+          promise: requestPromise,
+        };
       }
+      return requestPromise;
     },
     [commitFiles, connectionFingerprint, requestScope, t]
   );
@@ -2123,6 +2223,8 @@ export function useAuthFilesData(options: UseAuthFilesDataOptions = {}): UseAuth
           )
             return;
           const operationGeneration = authFilesOperationGenerationRef.current;
+          const operationToken = Symbol('batch-delete');
+          batchDeleteOperationsRef.current.add(operationToken);
           try {
             const result = await deleteVerifiedAuthFileSnapshots(
               deleteSnapshots,
@@ -2152,6 +2254,8 @@ export function useAuthFilesData(options: UseAuthFilesDataOptions = {}): UseAuth
             if (authFilesOperationGenerationRef.current !== operationGeneration) return;
             const errorMessage = err instanceof Error ? err.message : '';
             showNotification(`${t('notification.delete_failed')}: ${errorMessage}`, 'error');
+          } finally {
+            batchDeleteOperationsRef.current.delete(operationToken);
           }
         },
       });
