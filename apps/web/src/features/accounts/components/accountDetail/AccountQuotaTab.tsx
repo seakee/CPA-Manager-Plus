@@ -109,6 +109,7 @@ interface AccountQuotaTabProps {
   onRefreshHistory: () => void;
   onResetQuota: (preferredCreditId?: string) => void;
   resetQuotaDisabled: boolean;
+  hasPendingResetIntent?: boolean;
 }
 
 export function AccountQuotaTab({
@@ -119,6 +120,7 @@ export function AccountQuotaTab({
   onRefreshHistory,
   onResetQuota,
   resetQuotaDisabled,
+  hasPendingResetIntent,
 }: AccountQuotaTabProps) {
   const { t, i18n } = useTranslation();
   const history = detailView.history;
@@ -145,10 +147,13 @@ export function AccountQuotaTab({
         }).format(value)
       : '-';
 
-  const hasResetRecords =
+  const shouldShowResetRecords =
     detailView.quota.resetCreditsAvailableCount !== null ||
-    detailView.quota.resetCreditExpiries.length > 0;
-  const shouldShowResetRecords = detailView.identity.provider === 'codex' && hasResetRecords;
+    detailView.quota.resetCreditExpiries.length > 0 ||
+    Boolean(hasPendingResetIntent);
+  const isTruncatedResetCreditList =
+    detailView.quota.resetCreditsAvailableCount !== null &&
+    detailView.quota.resetCreditsAvailableCount > detailView.quota.resetCreditExpiries.length;
   const [nowMs, setNowMs] = useState(() => Date.now());
   useInterval(() => setNowMs(Date.now()), shouldShowResetRecords ? 60_000 : null);
 
@@ -361,7 +366,9 @@ export function AccountQuotaTab({
                     );
                     const expiryLabel = `${remainingText} · ${formattedTimestamp}`;
                     const showFefoBadge =
-                      index === 0 && detailView.quota.resetCreditExpiries.length > 1;
+                      index === 0 &&
+                      (detailView.quota.resetCreditExpiries.length > 1 ||
+                        isTruncatedResetCreditList);
 
                     const rowContent = (
                       <>
@@ -372,7 +379,9 @@ export function AccountQuotaTab({
                               className={styles.quotaResetFefoTag}
                               data-quota-reset-fefo-tag="true"
                             >
-                              {t('codex_quota.reset_credit_fefo_soonest')}
+                              {isTruncatedResetCreditList
+                                ? t('codex_quota.reset_card_earliest_observed_badge')
+                                : t('codex_quota.reset_credit_fefo_soonest')}
                             </span>
                           ) : null}
                         </span>

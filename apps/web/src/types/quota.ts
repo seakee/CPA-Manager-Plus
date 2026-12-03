@@ -272,6 +272,7 @@ export type CodexResetCreditSelectionBlockReason =
   | 'not_realtime'
   | 'invalid_payload'
   | 'count_only_no_details'
+  | 'incomplete_credit_details'
   | 'account_mismatch'
   | 'no_valid_credits'
   | 'all_credits_expired'
@@ -282,12 +283,13 @@ export interface CodexResetCreditSelectionResult {
   ok: boolean;
   reason?: CodexResetCreditSelectionBlockReason;
   availableCount: number | null;
+  observedCount: number | null;
   candidates: CodexConsumableResetCredit[];
   selectedCredit: CodexConsumableResetCredit | null;
   selectionMode: CodexResetCreditSelectionMode;
   selectedWasEarliest: boolean;
   requestedCreditFound: boolean;
-  hasTruncatedDetails: boolean;
+  isListTruncated: boolean;
   expiredCount: number;
   invalidCount: number;
   mismatchedAccountCount: number;
@@ -312,14 +314,16 @@ export type CodexResetConsumeStatePhase =
   | 'outcome_unknown';
 
 export type CodexResetUnknownReconciliationStatus =
-  | 'confirmed_unconsumed'
-  | 'target_redeemed_or_redeeming'
+  | 'still_available_unverified'
+  | 'target_redeeming'
+  | 'target_redeemed'
+  | 'target_expired'
   | 'target_no_longer_available'
-  | 'target_expired_or_unavailable'
   | 'unresolved_unknown';
 
 export interface CodexResetUnknownReconciliationResult {
   status: CodexResetUnknownReconciliationStatus;
+  isTerminal: boolean;
   availableCount: number | null;
   candidates: CodexConsumableResetCredit[];
   targetObservation: CodexRateLimitResetCreditObservation | null;

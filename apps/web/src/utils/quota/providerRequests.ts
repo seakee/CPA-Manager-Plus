@@ -119,6 +119,10 @@ export type CodexQuotaData = {
   resetCreditsCountEvidenceAtMs?: number | null;
   resetCreditsDetailEvidenceAtMs?: number | null;
   resetCreditsDetailStale?: boolean;
+  rateLimitResetCreditsRaw?: CodexRateLimitResetCreditObservation[];
+  rateLimitResetCreditsPayloadAccountId?: string | null;
+  rateLimitResetCreditsObserved?: boolean;
+  rateLimitResetCreditsIsRealtime?: boolean;
 };
 
 const isCodexRateLimitInventory = (value: unknown): boolean =>
@@ -729,6 +733,14 @@ export const fetchCodexQuota = async (
       ? (resetCredits.resetCreditsDetailEvidenceAtMs ?? resetCredits.observedAtMs ?? null)
       : null,
     resetCreditsDetailStale: hasResetDetailObservation ? false : undefined,
+    ...(hasResetDetailObservation
+      ? {
+          rateLimitResetCreditsRaw: resetCredits.rawCredits,
+          rateLimitResetCreditsPayloadAccountId: resetCredits.payloadAccountId,
+          rateLimitResetCreditsObserved: resetCredits.creditsObserved,
+          rateLimitResetCreditsIsRealtime: resetCredits.isRealtime,
+        }
+      : {}),
   };
 };
 

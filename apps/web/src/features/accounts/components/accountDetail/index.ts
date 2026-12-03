@@ -8,4 +8,5 @@ export {
   CodexResetCreditModal,
   type CodexResetCreditModalNotice,
   type CodexResetCreditModalProps,
+  type CodexResetUnknownOutcomeStatus,
 } from './CodexResetCreditModal';

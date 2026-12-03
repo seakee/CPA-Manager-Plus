@@ -101,6 +101,12 @@ const formatUuidV4Bytes = (bytes: Uint8Array): string => {
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20, 32)}`;
 };
 
+/**
+ * Generates an RFC 4122 UUID v4 redeem_request_id for UI-initiated Codex reset credit consumption.
+ * Upstream `openai/codex` accepts any non-empty string `redeem_request_id`, while the UI always
+ * mints a unique UUID v4 per consume intent (falling back to `crypto.getRandomValues` when
+ * `crypto.randomUUID` is unavailable).
+ */
 export const createCodexRedeemRequestId = (): string => {
   if (typeof globalThis.crypto?.randomUUID === 'function') {
     return globalThis.crypto.randomUUID();
@@ -208,6 +214,14 @@ const extractErrorBody = (
   return { parsed: null, bodyText: '', rawBody: candidate };
 };
 
+/**
+ * Calls upstream `POST /backend-api/wham/rate-limit-reset-credits/consume` with explicit
+ * `credit_id` and `redeem_request_id`.
+ *
+ * Contract: validates non-empty trimmed `redeemRequestId` (matching upstream `openai/codex`,
+ * which requires a non-empty string rather than restricting callers to UUID syntax) and non-empty
+ * trimmed `creditId`. Never falls back to omitting `credit_id`.
+ */
 export const consumeCodexRateLimitResetCredit = async ({
   file,
   creditId,

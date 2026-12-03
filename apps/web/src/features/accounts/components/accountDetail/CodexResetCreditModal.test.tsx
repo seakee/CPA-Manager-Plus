@@ -62,7 +62,7 @@ const renderModal = (overrides: Partial<CodexResetCreditModalProps> = {}): React
     candidates: sampleCandidates,
     selectedCreditId: sampleCandidates[0].id,
     redeemRequestId: 'req-uuid-1',
-    hasTruncatedDetails: false,
+    isListTruncated: false,
     refreshing: false,
     notice: null,
     onSelectCredit: vi.fn(),
@@ -127,7 +127,7 @@ describe('CodexResetCreditModal', () => {
     const renderer = renderModal({
       availableCount: 4,
       selectedCreditId: sampleCandidates[1].id,
-      hasTruncatedDetails: true,
+      isListTruncated: true,
       notice: { kind: 'revalidation_invalidated', creditId: 'cr_gone_0000000009' },
     });
 
@@ -137,6 +137,12 @@ describe('CodexResetCreditModal', () => {
     expect(
       renderer.root.findAllByProps({ 'data-codex-reset-truncated-notice': 'true' })
     ).toHaveLength(1);
+    const earliestBadge = renderer.root.findByProps({
+      'data-codex-reset-earliest-observed': 'true',
+    });
+    expect(earliestBadge.children.join('')).toContain(
+      'codex_quota.reset_card_earliest_observed_badge'
+    );
     expect(
       renderer.root.findAllByProps({ 'data-codex-reset-notice': 'revalidation_invalidated' })
     ).toHaveLength(1);
@@ -180,19 +186,21 @@ describe('CodexResetCreditModal', () => {
     }
   });
 
-  it('renders outcome_unknown panel with credit_id, redeem_request_id, Verify live status + Close only (never a Retry Consume button)', () => {
+  it('renders outcome_unknown panel in unresolved_unknown/target_redeeming without retry button, and offers Retry same request only for still_available_unverified', () => {
     const onVerifyLiveStatus = vi.fn();
+    const onRetrySameIntent = vi.fn();
     const onClose = vi.fn();
     const renderer = renderModal({
       phase: 'outcome_unknown',
+      unknownOutcomeStatus: 'unresolved_unknown',
       unknownOutcomeTargetCreditId: 'cr_earliest_000001',
       unknownOutcomeRedeemRequestId: 'req-lost-123',
       unknownOutcomeReason: 'Gateway timeout',
       notice: { kind: 'verify_still_unknown' },
       onVerifyLiveStatus,
+      onRetrySameIntent,
       onClose,
     });
-
     expect(
       renderer.root.findByProps({ 'data-codex-reset-unknown-panel': 'true' })
     ).toBeTruthy();
@@ -209,7 +217,41 @@ describe('CodexResetCreditModal', () => {
     expect(
       renderer.root.findAllByProps({ 'data-codex-reset-confirm': 'true' })
     ).toHaveLength(0);
+    expect(
+      renderer.root.findAllByProps({ 'data-codex-reset-retry-same': 'true' })
+    ).toHaveLength(0);
 
+    // target_redeeming also blocks retry while allowing read-only verify.
+    const redeemingRenderer = renderModal({
+      phase: 'outcome_unknown',
+      unknownOutcomeStatus: 'target_redeeming',
+      unknownOutcomeTargetCreditId: 'cr_earliest_000001',
+      unknownOutcomeRedeemRequestId: 'req-lost-123',
+      onVerifyLiveStatus,
+      onRetrySameIntent,
+      onClose,
+    });
+    expect(
+      redeemingRenderer.root.findAllByProps({ 'data-codex-reset-retry-same': 'true' })
+    ).toHaveLength(0);
+
+    // still_available_unverified renders primary Verify live status + secondary Retry same request.
+    const stillAvailableRenderer = renderModal({
+      phase: 'outcome_unknown',
+      unknownOutcomeStatus: 'still_available_unverified',
+      unknownOutcomeTargetCreditId: 'cr_earliest_000001',
+      unknownOutcomeRedeemRequestId: 'req-lost-123',
+      onVerifyLiveStatus,
+      onRetrySameIntent,
+      onClose,
+    });
+    const retrySameBtn = stillAvailableRenderer.root.findByProps({
+      'data-codex-reset-retry-same': 'true',
+    });
+    act(() => {
+      retrySameBtn.props.onClick();
+    });
+    expect(onRetrySameIntent).toHaveBeenCalledTimes(1);
     const verifyButton = renderer.root.findByProps({ 'data-codex-reset-verify-live': 'true' });
     act(() => {
       verifyButton.props.onClick();
@@ -255,7 +297,7 @@ describe('CodexResetCreditModal', () => {
           candidates={cards}
           selectedCreditId="cr_1"
           redeemRequestId="req-kb-1"
-          hasTruncatedDetails={false}
+          isListTruncated={false}
           refreshing={false}
           notice={null}
           unknownOutcomeTargetCreditId={null}

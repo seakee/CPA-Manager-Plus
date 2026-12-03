@@ -52,8 +52,8 @@ import {
   buildCodexResetCreditLockKey,
   clearCodexResetCreditAuditLogForTests,
   getCodexResetCreditAuditLog,
-  getCodexResetUnknownOutcomeGuard,
-  recordCodexResetUnknownOutcomeGuard,
+  getCodexResetPendingIntent,
+  recordCodexResetPendingIntent,
   resetCodexResetCreditLocksForTests,
 } from '@/utils/quota';
 import { clearAccountCredentialEvidenceBoundaryStateCache } from './model/accountCredentialEvidenceStorage';
@@ -1396,6 +1396,30 @@ const flushPromises = async () => {
   });
 };
 
+const createMemoryStorage = (): Storage => {
+  const store = new Map<string, string>();
+  return {
+    get length() {
+      return store.size;
+    },
+    clear() {
+      store.clear();
+    },
+    getItem(key: string) {
+      return store.has(key) ? (store.get(key) ?? null) : null;
+    },
+    key(index: number) {
+      return Array.from(store.keys())[index] ?? null;
+    },
+    removeItem(key: string) {
+      store.delete(key);
+    },
+    setItem(key: string, value: string) {
+      store.set(key, String(value));
+    },
+  };
+};
+
 // The app switches language through this store, which also drives `i18n`;
 // `react-i18next` is mocked in this file, so mirror the store change into the
 // mock and notify the components subscribed through it.
@@ -1512,7 +1536,7 @@ describe('AccountsPage replacement flows', () => {
     redeemReqSeq = 0;
     resetCodexResetCreditLocksForTests();
     clearCodexResetCreditAuditLogForTests();
-    mocks.consumeResetCredit.mockClear();
+    mocks.consumeResetCredit.mockReset();
     mocks.consumeResetCredit.mockImplementation(
       async (params?: { creditId?: string; redeemRequestId?: string }) => ({
         statusCode: 200,
@@ -15875,39 +15899,67 @@ describe('AccountsPage replacement flows', () => {
     );
   });
 
-  it('reconciles read-only and skips gateway reset when upstream consume returns outcome_unknown', async () => {
-    mocks.quotaState.codexQuota = {
-      'codex.json': {
-        status: 'success',
-        authFileKey: 'codex.json::auth-1',
-        windows: [],
-        rateLimitResetCreditsAvailableCount: 1,
-      },
-    };
-    mocks.consumeResetCredit.mockResolvedValueOnce({
-      statusCode: 200,
-      outcome: 'outcome_unknown',
-      redeemRequestId: 'redeem-req-1',
-      requestedCreditId: 'default-cred',
-      consumedCreditId: null,
-      consumedCreditMismatch: false,
-      errorMessage: 'Upstream response is missing a valid reset status',
-    });
+  it('keeps pending intent active as still_available_unverified and skips gateway reset when upstream consume returns outcome_unknown while credit stays available', async () => {
+    vi.stubGlobal('localStorage', createMemoryStorage());
+    vi.stubGlobal('sessionStorage', createMemoryStorage());
+    resetCodexResetCreditLocksForTests();
+    try {
+      mocks.quotaState.codexQuota = {
+        'codex.json': {
+          status: 'success',
+          authFileKey: 'codex.json::auth-1',
+          windows: [],
+          rateLimitResetCreditsAvailableCount: 1,
+        },
+      };
+      mocks.consumeResetCredit.mockResolvedValueOnce({
+        statusCode: 200,
+        outcome: 'outcome_unknown',
+        redeemRequestId: 'redeem-req-1',
+        requestedCreditId: 'default-cred',
+        consumedCreditId: null,
+        consumedCreditMismatch: false,
+        errorMessage: 'Upstream response is missing a valid reset status',
+      });
 
-    const renderer = await renderAccountsPage();
-    await openCodexQuotaTab(renderer, 'codex.json');
-    await act(async () => {
-      renderer.root.findByProps({ 'data-quota-reset-action': 'true' }).props.onClick();
-    });
-    await flushPromises();
-    await clickResetModalConfirm(renderer);
+      const lockKey = buildCodexResetCreditLockKey({
+        connectionFingerprint: `${mocks.apiBase}:${mocks.managementKey}`,
+        accountId: null,
+        storeKey: CODEX_CONFIG.getStoreKey?.(mocks.files[0]) ?? 'codex.json',
+      });
 
-    expect(mocks.consumeResetCredit).toHaveBeenCalledTimes(1);
-    expect(mocks.resetQuota).not.toHaveBeenCalled();
-    expect(mocks.showNotification).toHaveBeenCalledWith(
-      expect.stringContaining('codex_quota.reset_unknown_confirmed_unconsumed'),
-      'error'
-    );
+      const renderer = await renderAccountsPage();
+      await openCodexQuotaTab(renderer, 'codex.json');
+      await act(async () => {
+        renderer.root.findByProps({ 'data-quota-reset-action': 'true' }).props.onClick();
+      });
+      await flushPromises();
+      await clickResetModalConfirm(renderer);
+
+      expect(mocks.consumeResetCredit).toHaveBeenCalledTimes(1);
+      expect(mocks.resetQuota).not.toHaveBeenCalled();
+      expect(mocks.recoverQuotaCooldown).not.toHaveBeenCalled();
+      expect(getCodexResetPendingIntent(lockKey)).toMatchObject({
+        creditId: 'default-cred',
+        redeemRequestId: 'redeem-req-1',
+        status: 'still_available_unverified',
+      });
+      expect(
+        renderer.root.findAllByProps({ 'data-codex-reset-unknown-panel': 'true' })
+      ).toHaveLength(1);
+      expect(
+        renderer.root
+          .findAllByProps({ 'data-codex-reset-retry-same': 'true' })
+          .filter((node) => node.type === 'button')
+      ).toHaveLength(1);
+      expect(mocks.showNotification).toHaveBeenCalledWith(
+        expect.stringContaining('codex_quota.reset_unknown_still_available_warning'),
+        'warning'
+      );
+    } finally {
+      resetCodexResetCreditLocksForTests();
+      vi.unstubAllGlobals();
+    }
   });
 
   it('fails closed and skips gateway reset when upstream reports rejected outcome', async () => {
@@ -20564,29 +20616,6 @@ describe('AccountsPage replacement flows', () => {
   });
 
   describe('Codex reset credit precise consumption & manual card selection', () => {
-    const createMemoryStorage = (): Storage => {
-      const store = new Map<string, string>();
-      return {
-        get length() {
-          return store.size;
-        },
-        clear() {
-          store.clear();
-        },
-        getItem(key: string) {
-          return store.has(key) ? (store.get(key) ?? null) : null;
-        },
-        key(index: number) {
-          return Array.from(store.keys())[index] ?? null;
-        },
-        removeItem(key: string) {
-          store.delete(key);
-        },
-        setItem(key: string, value: string) {
-          store.set(key, String(value));
-        },
-      };
-    };
 
     it('selects earliest FEFO credit by default and sends explicit credit_id + stable redeemRequestId', async () => {
       const nowMs = Date.now();
@@ -21131,7 +21160,7 @@ describe('AccountsPage replacement flows', () => {
         renderer.root.findAllByProps({ 'data-codex-reset-unknown-panel': 'true' })
       ).toHaveLength(0);
       expect(mocks.showNotification).toHaveBeenCalledWith(
-        expect.stringContaining('codex_quota.reset_unknown_target_changed'),
+        expect.stringContaining('codex_quota.reset_unknown_target_redeemed'),
         'warning'
       );
     });
@@ -21243,7 +21272,7 @@ describe('AccountsPage replacement flows', () => {
       }
     });
 
-    it('enforces active unknown-outcome guard by skipping reset-records auto-fetch and reconciling guarded credit before allowing new selection', async () => {
+    it('enforces active pending-intent guard across auto-fetch, truncated lists, different card clicks, and explicit same-ID retry', async () => {
       vi.stubGlobal('localStorage', createMemoryStorage());
       vi.stubGlobal('sessionStorage', createMemoryStorage());
       resetCodexResetCreditLocksForTests();
@@ -21260,7 +21289,10 @@ describe('AccountsPage replacement flows', () => {
           windows: [],
           quotaInventoryObserved: true,
           rateLimitResetCreditsAvailableCount: 2,
-          rateLimitResetCredits: [makeResetCredit('cr_guarded_1')],
+          rateLimitResetCredits: [
+            makeResetCredit('cr_guarded_1'),
+            makeResetCredit('cr_other_2'),
+          ],
           fetchedAtMs: 1,
         });
         const lockKey = buildCodexResetCreditLockKey({
@@ -21268,14 +21300,19 @@ describe('AccountsPage replacement flows', () => {
           accountId: 'acct-guard',
           storeKey,
         });
-        recordCodexResetUnknownOutcomeGuard({
+        recordCodexResetPendingIntent({
           lockKey,
+          transactionId: 'tx-persisted-1',
+          ownerId: 'owner-persisted-1',
           creditId: 'cr_guarded_1',
           redeemRequestId: 'req-guarded-1',
-          accountLabel: 'guard@example.com',
+          accountId: 'acct-guard',
+          authIndex: 'auth-guard-1',
+          expiresAtMs: Date.now() + 86_400_000,
+          status: 'outcome_unknown',
         });
 
-        let fetchMode: 'truncated' | 'confirmed_unconsumed' = 'truncated';
+        let fetchMode: 'truncated' | 'still_available' | 'delayed_redeemed' = 'truncated';
         mocks.apiRequest.mockImplementation(async (call?: { url?: string }) => {
           if (call?.url === CODEX_RATE_LIMIT_RESET_CREDITS_URL) {
             if (fetchMode === 'truncated') {
@@ -21289,15 +21326,31 @@ describe('AccountsPage replacement flows', () => {
                 2
               );
             }
-            return makeResetCreditsApiResponse([makeRawResetCredit('cr_guarded_1')], 1);
+            if (fetchMode === 'still_available') {
+              return makeResetCreditsApiResponse(
+                [makeRawResetCredit('cr_guarded_1'), makeRawResetCredit('cr_other_2')],
+                2
+              );
+            }
+            return makeResetCreditsApiResponse(
+              [
+                makeRawResetCredit('cr_guarded_1', {
+                  status: 'redeemed',
+                  redeemed_at: new Date().toISOString(),
+                }),
+                makeRawResetCredit('cr_other_2'),
+              ],
+              1
+            );
           }
           return { statusCode: 200, hasStatusCode: true, header: {}, body: {}, bodyText: '{}' };
         });
+        vi.spyOn(CODEX_SUMMARY_CONFIG, 'fetchQuota').mockResolvedValue(makeCodexQuotaData(1));
 
         const renderer = await renderAccountsPage();
         await flushPromises();
 
-        // 1. Auto-fetch on reset-records anchor click MUST skip while unknown-outcome guard is active!
+        // 1. Auto-fetch on reset-records anchor click MUST skip while pending intent is active!
         const anchorButtons = renderer.root.findAll(
           (node) => node.props['data-detail-anchor'] === 'reset-records'
         );
@@ -21311,17 +21364,18 @@ describe('AccountsPage replacement flows', () => {
           ([call]) => call?.url === CODEX_RATE_LIMIT_RESET_CREDITS_URL
         );
         expect(resetCallsAfterAnchor).toHaveLength(0);
-        expect(getCodexResetUnknownOutcomeGuard(lockKey)).not.toBeNull();
+        expect(getCodexResetPendingIntent(lockKey)).not.toBeNull();
 
-        // 2. Clicking Reset while guard is active reconciles against guarded creditId;
-        // when still unresolved_unknown, guard stays active and read-only outcome_unknown modal reopens.
+        // 2. Clicking a DIFFERENT card (cr_other_2) while guarded intent is active reconciles against cr_guarded_1;
+        // when truncated (unresolved_unknown), guard stays active and read-only outcome_unknown modal opens WITHOUT retry button.
         await openCodexQuotaTab(renderer, file.name);
+        const card2Trigger = renderer.root.findByProps({ 'data-quota-reset-credit-id': 'cr_other_2' });
         await act(async () => {
-          renderer.root.findByProps({ 'data-quota-reset-action': 'true' }).props.onClick();
+          card2Trigger.props.onClick();
         });
         await flushPromises();
 
-        expect(getCodexResetUnknownOutcomeGuard(lockKey)).not.toBeNull();
+        expect(getCodexResetPendingIntent(lockKey)).not.toBeNull();
         expect(
           renderer.root.findAllByProps({ 'data-codex-reset-unknown-panel': 'true' })
         ).toHaveLength(1);
@@ -21332,31 +21386,647 @@ describe('AccountsPage replacement flows', () => {
           renderer.root.findByProps({ 'data-codex-reset-unknown-redeem-id': 'req-guarded-1' })
         ).toBeTruthy();
         expect(
-          renderer.root.findAllByProps({ 'data-codex-reset-confirm': 'true' })
+          renderer.root.findAllByProps({ 'data-codex-reset-retry-same': 'true' })
         ).toHaveLength(0);
         expect(mocks.consumeResetCredit).not.toHaveBeenCalled();
 
-        // Close read-only outcome_unknown modal (guard stays active).
+        // Close outcome_unknown modal (pending intent stays active in localStorage).
         const closeBtn = renderer.root.findByProps({ 'data-codex-reset-unknown-close': 'true' });
         await act(async () => {
           closeBtn.props.onClick();
           await Promise.resolve();
         });
         await flushPromises();
-        expect(getCodexResetUnknownOutcomeGuard(lockKey)).not.toBeNull();
+        expect(getCodexResetPendingIntent(lockKey)).not.toBeNull();
 
-        // 3. Once live check proves guarded credit is still unconsumed, guard is cleared and user is notified.
-        fetchMode = 'confirmed_unconsumed';
+        // 3. When live check shows target still available, guard STILL remains active (still_available_unverified)
+        // and modal offers explicit Retry same request locked to exact (cr_guarded_1, req-guarded-1).
+        fetchMode = 'still_available';
         await act(async () => {
           renderer.root.findByProps({ 'data-quota-reset-action': 'true' }).props.onClick();
         });
         await flushPromises();
 
-        expect(getCodexResetUnknownOutcomeGuard(lockKey)).toBeNull();
+        expect(getCodexResetPendingIntent(lockKey)).toMatchObject({
+          creditId: 'cr_guarded_1',
+          redeemRequestId: 'req-guarded-1',
+          status: 'still_available_unverified',
+        });
+        const retryBtn = renderer.root.findByProps({ 'data-codex-reset-retry-same': 'true' });
+        expect(retryBtn).toBeTruthy();
+
+        // 4. Before retry POST dispatches, pre-submit revalidation detects delayed upstream completion (redeemed) ->
+        // clears pending intent, skips POST, skips cooldown clear, and notifies target_redeemed!
+        fetchMode = 'delayed_redeemed';
+        await act(async () => {
+          retryBtn.props.onClick();
+          await Promise.resolve();
+        });
+        await flushPromises();
+
+        expect(mocks.consumeResetCredit).not.toHaveBeenCalled();
+        expect(mocks.resetQuota).not.toHaveBeenCalled();
+        expect(getCodexResetPendingIntent(lockKey)).toBeNull();
         expect(mocks.showNotification).toHaveBeenCalledWith(
-          expect.stringContaining('codex_quota.reset_unknown_confirmed_unconsumed'),
+          expect.stringContaining('codex_quota.reset_unknown_target_redeemed'),
           'warning'
         );
+      } finally {
+        resetCodexResetCreditLocksForTests();
+        vi.unstubAllGlobals();
+      }
+    });
+
+    it('reuses exact persisted (creditId, redeemRequestId) on explicit same-intent retry after still_available_unverified', async () => {
+      vi.stubGlobal('localStorage', createMemoryStorage());
+      vi.stubGlobal('sessionStorage', createMemoryStorage());
+      resetCodexResetCreditLocksForTests();
+      try {
+        const file = {
+          ...makeCodexFile('codex-retry-same.json', 'auth-retry-1', 'retry@example.com'),
+          account_id: 'acct-retry-same',
+        };
+        const storeKey = CODEX_CONFIG.getStoreKey?.(file) ?? file.name;
+        mocks.files = [file];
+        mocks.quotaState.codexQuota = buildCredentialScopedQuotaRecord(file, {
+          status: 'success' as const,
+          windows: [],
+          rateLimitResetCreditsAvailableCount: 2,
+        });
+        const card1 = makeRawResetCredit('cr_target_1', {
+          expires_at: new Date(Date.now() + 2 * 86_400_000).toISOString(),
+        });
+        const card2 = makeRawResetCredit('cr_other_2', {
+          expires_at: new Date(Date.now() + 10 * 86_400_000).toISOString(),
+        });
+        mocks.apiRequest.mockImplementation(async (call?: { url?: string }) => {
+          if (call?.url === CODEX_RATE_LIMIT_RESET_CREDITS_URL) {
+            return makeResetCreditsApiResponse([card1, card2], 2);
+          }
+          return { statusCode: 200, hasStatusCode: true, header: {}, body: {}, bodyText: '{}' };
+        });
+        mocks.consumeResetCredit
+          .mockResolvedValueOnce({
+            statusCode: 504,
+            outcome: 'outcome_unknown',
+            redeemRequestId: 'redeem-req-1',
+            requestedCreditId: 'cr_target_1',
+            consumedCreditId: null,
+            consumedCreditMismatch: false,
+            errorMessage: 'Gateway Timeout',
+          })
+          .mockResolvedValueOnce({
+            statusCode: 200,
+            outcome: 'reset',
+            code: 'reset',
+            redeemRequestId: 'redeem-req-1',
+            requestedCreditId: 'cr_target_1',
+            consumedCreditId: 'cr_target_1',
+            consumedCreditMismatch: false,
+            windowsReset: 1,
+          });
+        vi.spyOn(CODEX_CONFIG, 'fetchQuota').mockResolvedValueOnce(makeCodexQuotaData(1));
+
+        const lockKey = buildCodexResetCreditLockKey({
+          connectionFingerprint: `${mocks.apiBase}:${mocks.managementKey}`,
+          accountId: 'acct-retry-same',
+          storeKey,
+        });
+        const renderer = await renderAccountsPage();
+        await openCodexQuotaTab(renderer, file.name);
+        await act(async () => {
+          renderer.root.findByProps({ 'data-quota-reset-action': 'true' }).props.onClick();
+        });
+        await flushPromises();
+        await clickResetModalConfirm(renderer);
+
+        expect(mocks.consumeResetCredit).toHaveBeenCalledTimes(1);
+        expect(getCodexResetPendingIntent(lockKey)).toMatchObject({
+          creditId: 'cr_target_1',
+          redeemRequestId: 'redeem-req-1',
+          status: 'still_available_unverified',
+        });
+
+        const retryBtn = renderer.root.findByProps({ 'data-codex-reset-retry-same': 'true' });
+        await act(async () => {
+          retryBtn.props.onClick();
+          await Promise.resolve();
+        });
+        await flushPromises();
+
+        expect(mocks.consumeResetCredit).toHaveBeenCalledTimes(2);
+        expect(mocks.consumeResetCredit).toHaveBeenNthCalledWith(
+          2,
+          expect.objectContaining({
+            creditId: 'cr_target_1',
+            redeemRequestId: 'redeem-req-1',
+          })
+        );
+        expect(getCodexResetPendingIntent(lockKey)).toBeNull();
+        expect(mocks.resetQuota).toHaveBeenCalledWith('auth-retry-1', expect.anything());
+      } finally {
+        resetCodexResetCreditLocksForTests();
+        vi.unstubAllGlobals();
+      }
+    });
+
+    it('preserves original pending intent when explicit same-intent retry hits HTTP 429 rejected and reuses same (creditId, redeemRequestId) on subsequent attempt', async () => {
+      vi.stubGlobal('localStorage', createMemoryStorage());
+      vi.stubGlobal('sessionStorage', createMemoryStorage());
+      resetCodexResetCreditLocksForTests();
+      try {
+        const file = {
+          ...makeCodexFile('codex-retry-429.json', 'auth-retry-429', 'retry429@example.com'),
+          account_id: 'acct-retry-429',
+        };
+        const storeKey = CODEX_CONFIG.getStoreKey?.(file) ?? file.name;
+        mocks.files = [file];
+        mocks.quotaState.codexQuota = buildCredentialScopedQuotaRecord(file, {
+          status: 'success' as const,
+          windows: [],
+          rateLimitResetCreditsAvailableCount: 2,
+        });
+        const card1 = makeRawResetCredit('cr_429_1', {
+          expires_at: new Date(Date.now() + 2 * 86_400_000).toISOString(),
+        });
+        const card2 = makeRawResetCredit('cr_429_2', {
+          expires_at: new Date(Date.now() + 10 * 86_400_000).toISOString(),
+        });
+        mocks.apiRequest.mockImplementation(async (call?: { url?: string }) => {
+          if (call?.url === CODEX_RATE_LIMIT_RESET_CREDITS_URL) {
+            return makeResetCreditsApiResponse([card1, card2], 2);
+          }
+          return { statusCode: 200, hasStatusCode: true, header: {}, body: {}, bodyText: '{}' };
+        });
+        mocks.consumeResetCredit
+          .mockResolvedValueOnce({
+            statusCode: 504,
+            outcome: 'outcome_unknown',
+            redeemRequestId: 'redeem-req-1',
+            requestedCreditId: 'cr_429_1',
+            consumedCreditId: null,
+            consumedCreditMismatch: false,
+            errorMessage: 'Gateway Timeout',
+          })
+          .mockResolvedValueOnce({
+            statusCode: 429,
+            outcome: 'rejected',
+            redeemRequestId: 'redeem-req-1',
+            requestedCreditId: 'cr_429_1',
+            consumedCreditId: null,
+            consumedCreditMismatch: false,
+            errorMessage: 'Too Many Requests',
+          })
+          .mockResolvedValueOnce({
+            statusCode: 200,
+            outcome: 'reset',
+            code: 'reset',
+            redeemRequestId: 'redeem-req-1',
+            requestedCreditId: 'cr_429_1',
+            consumedCreditId: 'cr_429_1',
+            consumedCreditMismatch: false,
+            windowsReset: 1,
+          });
+        vi.spyOn(CODEX_CONFIG, 'fetchQuota').mockResolvedValueOnce(makeCodexQuotaData(1));
+
+        const lockKey = buildCodexResetCreditLockKey({
+          connectionFingerprint: `${mocks.apiBase}:${mocks.managementKey}`,
+          accountId: 'acct-retry-429',
+          storeKey,
+        });
+        const renderer = await renderAccountsPage();
+        await openCodexQuotaTab(renderer, file.name);
+        await act(async () => {
+          renderer.root.findByProps({ 'data-quota-reset-action': 'true' }).props.onClick();
+        });
+        await flushPromises();
+        await clickResetModalConfirm(renderer);
+
+        expect(mocks.consumeResetCredit).toHaveBeenCalledTimes(1);
+        const initialIntent = getCodexResetPendingIntent(lockKey);
+        expect(initialIntent).toMatchObject({
+          creditId: 'cr_429_1',
+          redeemRequestId: 'redeem-req-1',
+          status: 'still_available_unverified',
+        });
+
+        // Attempt 2: Retry same request -> HTTP 429 rejected -> pending intent MUST stay intact!
+        const retryBtn1 = renderer.root.findByProps({ 'data-codex-reset-retry-same': 'true' });
+        await act(async () => {
+          retryBtn1.props.onClick();
+          await Promise.resolve();
+        });
+        await flushPromises();
+
+        expect(mocks.consumeResetCredit).toHaveBeenCalledTimes(2);
+        const preservedIntent = getCodexResetPendingIntent(lockKey);
+        expect(preservedIntent).toMatchObject({
+          creditId: 'cr_429_1',
+          redeemRequestId: 'redeem-req-1',
+          createdAtMs: initialIntent?.createdAtMs,
+          status: 'still_available_unverified',
+        });
+        expect(mocks.resetQuota).not.toHaveBeenCalled();
+        expect(mocks.recoverQuotaCooldown).not.toHaveBeenCalled();
+
+        // Attempt 3: Subsequent retry still reuses exact (creditId, redeemRequestId) and succeeds.
+        const retryBtn2 = renderer.root.findByProps({ 'data-codex-reset-retry-same': 'true' });
+        await act(async () => {
+          retryBtn2.props.onClick();
+          await Promise.resolve();
+        });
+        await flushPromises();
+
+        expect(mocks.consumeResetCredit).toHaveBeenCalledTimes(3);
+        expect(mocks.consumeResetCredit).toHaveBeenNthCalledWith(
+          3,
+          expect.objectContaining({
+            creditId: 'cr_429_1',
+            redeemRequestId: 'redeem-req-1',
+          })
+        );
+        expect(getCodexResetPendingIntent(lockKey)).toBeNull();
+        expect(mocks.resetQuota).toHaveBeenCalledWith('auth-retry-429', expect.anything());
+      } finally {
+        resetCodexResetCreditLocksForTests();
+        vi.unstubAllGlobals();
+      }
+    });
+
+    it('persists write-ahead pending intent before POST and preserves it across unmount/connection switch during Consuming and Reconciling', async () => {
+      vi.stubGlobal('localStorage', createMemoryStorage());
+      vi.stubGlobal('sessionStorage', createMemoryStorage());
+      resetCodexResetCreditLocksForTests();
+      try {
+        const file = {
+          ...makeCodexFile('codex-persist.json', 'auth-persist-1', 'persist@example.com'),
+          account_id: 'acct-persist',
+        };
+        const storeKey = CODEX_CONFIG.getStoreKey?.(file) ?? file.name;
+        const originalApiBase = mocks.apiBase;
+        const lockKey = buildCodexResetCreditLockKey({
+          connectionFingerprint: `${originalApiBase}:${mocks.managementKey}`,
+          accountId: 'acct-persist',
+          storeKey,
+        });
+        mocks.files = [file];
+        mocks.quotaState.codexQuota = buildCredentialScopedQuotaRecord(file, {
+          status: 'success' as const,
+          windows: [],
+          rateLimitResetCreditsAvailableCount: 1,
+        });
+
+        const deferredPost = createDeferred<ConsumeCodexResetCreditResult>();
+        const deferredReconcileGet = createDeferred<ApiCallResult>();
+        let getCount = 0;
+        mocks.apiRequest.mockImplementation(async (call?: { url?: string }) => {
+          if (call?.url === CODEX_RATE_LIMIT_RESET_CREDITS_URL) {
+            getCount += 1;
+            if (getCount <= 2) {
+              return makeResetCreditsApiResponse([makeRawResetCredit('cr_persist_1')], 1);
+            }
+            return deferredReconcileGet.promise;
+          }
+          return { statusCode: 200, hasStatusCode: true, header: {}, body: {}, bodyText: '{}' };
+        });
+        mocks.consumeResetCredit.mockImplementationOnce(() => deferredPost.promise);
+
+        const renderer = await renderAccountsPage();
+        await openCodexQuotaTab(renderer, file.name);
+        await act(async () => {
+          renderer.root.findByProps({ 'data-quota-reset-action': 'true' }).props.onClick();
+        });
+        await flushPromises();
+
+        const confirmBtn = renderer.root.findByProps({ 'data-codex-reset-confirm': 'true' });
+        await act(async () => {
+          confirmBtn.props.onClick();
+          await Promise.resolve();
+        });
+        await flushPromises();
+
+        // Write-ahead pending intent MUST already be persisted in localStorage while POST is in flight!
+        expect(getCodexResetPendingIntent(lockKey)).toMatchObject({
+          creditId: 'cr_persist_1',
+          redeemRequestId: 'redeem-req-1',
+          status: 'in_flight',
+        });
+
+        // Switch connection / unmount while POST is still pending!
+        mocks.apiBase = 'http://cpa-b.local:8317';
+        await act(async () => {
+          renderer.update(<AccountsPage />);
+          await Promise.resolve();
+        });
+        await flushPromises();
+        // Guard MUST NOT be cleared on connection switch!
+        expect(getCodexResetPendingIntent(lockKey)).toMatchObject({
+          creditId: 'cr_persist_1',
+          redeemRequestId: 'redeem-req-1',
+          status: 'in_flight',
+        });
+
+        // Now POST resolves with outcome_unknown while user is on Connection B!
+        await act(async () => {
+          deferredPost.resolve({
+            statusCode: 504,
+            outcome: 'outcome_unknown',
+            redeemRequestId: 'redeem-req-1',
+            requestedCreditId: 'cr_persist_1',
+            consumedCreditId: null,
+            consumedCreditMismatch: false,
+            errorMessage: 'Gateway Timeout',
+          });
+          await Promise.resolve();
+        });
+        await flushPromises();
+        expect(getCodexResetPendingIntent(lockKey)?.status).toBe('outcome_unknown');
+
+        // Unmount completely during live reconciliation GET!
+        await act(async () => {
+          renderer.unmount();
+        });
+
+        // Live reconciliation GET resolves showing redeeming -> STILL persisted in localStorage!
+        await act(async () => {
+          deferredReconcileGet.resolve(
+            makeResetCreditsApiResponse(
+              [
+                makeRawResetCredit('cr_persist_1', {
+                  status: 'redeeming',
+                  redeem_started_at: new Date().toISOString(),
+                }),
+              ],
+              0
+            )
+          );
+          await Promise.resolve();
+        });
+        await flushPromises();
+
+        expect(getCodexResetPendingIntent(lockKey)).toMatchObject({
+          creditId: 'cr_persist_1',
+          redeemRequestId: 'redeem-req-1',
+          status: 'target_redeeming',
+        });
+        expect(mocks.resetQuota).not.toHaveBeenCalled();
+        expect(mocks.recoverQuotaCooldown).not.toHaveBeenCalled();
+      } finally {
+        resetCodexResetCreditLocksForTests();
+        vi.unstubAllGlobals();
+      }
+    });
+
+    it('prevents stale transaction cleanup after connection switch from clearing a newer transaction sharing the same requestKey', async () => {
+      vi.stubGlobal('localStorage', createMemoryStorage());
+      vi.stubGlobal('sessionStorage', createMemoryStorage());
+      resetCodexResetCreditLocksForTests();
+      try {
+        const file = {
+          ...makeCodexFile('codex-same-reqkey.json', 'auth-srk-1', 'srk@example.com'),
+          account_id: 'acct-srk',
+        };
+        mocks.files = [file];
+        mocks.quotaState.codexQuota = buildCredentialScopedQuotaRecord(file, {
+          status: 'success' as const,
+          windows: [],
+          rateLimitResetCreditsAvailableCount: 1,
+        });
+
+        const deferredConnA = createDeferred<ApiCallResult>();
+        let connBReached = false;
+        mocks.apiRequest.mockImplementation(async (call?: { url?: string }) => {
+          if (call?.url === CODEX_RATE_LIMIT_RESET_CREDITS_URL) {
+            if (!connBReached) {
+              return deferredConnA.promise;
+            }
+            return makeResetCreditsApiResponse([makeRawResetCredit('cr_conn_b')], 1);
+          }
+          return { statusCode: 200, hasStatusCode: true, header: {}, body: {}, bodyText: '{}' };
+        });
+
+        const renderer = await renderAccountsPage();
+        await openCodexQuotaTab(renderer, file.name);
+        await act(async () => {
+          renderer.root.findByProps({ 'data-quota-reset-action': 'true' }).props.onClick();
+        });
+
+        // Switch to Connection B while Connection A verification is still pending.
+        mocks.apiBase = 'http://cpa-b.local:8317';
+        connBReached = true;
+        await act(async () => {
+          renderer.update(<AccountsPage />);
+          await Promise.resolve();
+        });
+        await flushPromises();
+
+        // Start Transaction 2 on Connection B with the exact same storeKey (`codex-same-reqkey.json`).
+        await openCodexQuotaTab(renderer, file.name);
+        await act(async () => {
+          renderer.root.findByProps({ 'data-quota-reset-action': 'true' }).props.onClick();
+        });
+        await flushPromises();
+        expect(isResetModalOpen(renderer)).toBe(true);
+        expect(
+          renderer.root.findByProps({ 'data-quota-reset-action': 'true' }).props.disabled
+        ).toBe(true);
+
+        // Now Connection A's stale verification resolves!
+        await act(async () => {
+          deferredConnA.resolve(makeResetCreditsApiResponse([makeRawResetCredit('cr_conn_a')], 1));
+          await Promise.resolve();
+        });
+        await flushPromises();
+
+        // Connection B's modal and disabled busy state MUST remain intact!
+        expect(isResetModalOpen(renderer)).toBe(true);
+        expect(
+          renderer.root.findByProps({ 'data-quota-reset-action': 'true' }).props.disabled
+        ).toBe(true);
+        expect(
+          renderer.root.findByProps({ 'data-codex-reset-credit-option': 'cr_conn_b' })
+        ).toBeTruthy();
+      } finally {
+        resetCodexResetCreditLocksForTests();
+        vi.unstubAllGlobals();
+      }
+    });
+
+    it('discloses truncated lists with Earliest observed badge and handles target_redeeming without retry button or cooldown clear even when availableCount drops to 0', async () => {
+      vi.stubGlobal('localStorage', createMemoryStorage());
+      vi.stubGlobal('sessionStorage', createMemoryStorage());
+      resetCodexResetCreditLocksForTests();
+      try {
+        const file = {
+          ...makeCodexFile('codex-redeeming.json', 'auth-red-1', 'redeeming@example.com'),
+          account_id: 'acct-red',
+          disabled: true,
+          status_message: 'quota exceeded',
+        };
+        const storeKey = CODEX_CONFIG.getStoreKey?.(file) ?? file.name;
+        const lockKey = buildCodexResetCreditLockKey({
+          connectionFingerprint: `${mocks.apiBase}:${mocks.managementKey}`,
+          accountId: 'acct-red',
+          storeKey,
+        });
+        mocks.files = [file];
+        mocks.quotaState.codexQuota = buildCredentialScopedQuotaRecord(file, {
+          status: 'success' as const,
+          windows: [],
+          rateLimitResetCreditsAvailableCount: 4,
+        });
+
+        const c1 = makeRawResetCredit('cr_obs_1', {
+          expires_at: new Date(Date.now() + 2 * 86_400_000).toISOString(),
+        });
+        const c2 = makeRawResetCredit('cr_obs_2', {
+          expires_at: new Date(Date.now() + 5 * 86_400_000).toISOString(),
+        });
+        let mode: 'truncated_avail' | 'redeeming' | 'redeemed' = 'truncated_avail';
+        mocks.apiRequest.mockImplementation(async (call?: { url?: string }) => {
+          if (call?.url === CODEX_RATE_LIMIT_RESET_CREDITS_URL) {
+            if (mode === 'truncated_avail') {
+              return makeResetCreditsApiResponse([c1, c2], 4);
+            }
+            if (mode === 'redeeming') {
+              return makeResetCreditsApiResponse(
+                [
+                  makeRawResetCredit('cr_obs_1', {
+                    status: 'redeeming',
+                    redeem_started_at: new Date().toISOString(),
+                  }),
+                ],
+                0
+              );
+            }
+            return makeResetCreditsApiResponse(
+              [
+                makeRawResetCredit('cr_obs_1', {
+                  status: 'redeemed',
+                  redeemed_at: new Date().toISOString(),
+                }),
+              ],
+              0
+            );
+          }
+          return { statusCode: 200, hasStatusCode: true, header: {}, body: {}, bodyText: '{}' };
+        });
+        mocks.consumeResetCredit.mockImplementationOnce(async () => {
+          mode = 'redeeming';
+          return {
+            statusCode: 504,
+            outcome: 'outcome_unknown',
+            redeemRequestId: 'redeem-req-1',
+            requestedCreditId: 'cr_obs_1',
+            consumedCreditId: null,
+            consumedCreditMismatch: false,
+            errorMessage: 'Gateway Timeout',
+          };
+        });
+        vi.spyOn(CODEX_SUMMARY_CONFIG, 'fetchQuota').mockResolvedValue(makeCodexQuotaData(0));
+
+        const renderer = await renderAccountsPage();
+        await openCodexQuotaTab(renderer, file.name);
+        await act(async () => {
+          renderer.root.findByProps({ 'data-quota-reset-action': 'true' }).props.onClick();
+        });
+        await flushPromises();
+
+        // Truncated list: opens modal with disclosure notice and Earliest observed badge on item 0.
+        expect(
+          renderer.root.findAllByProps({ 'data-codex-reset-truncated-notice': 'true' })
+        ).toHaveLength(1);
+        expect(
+          renderer.root.findByProps({ 'data-codex-reset-earliest-observed': 'true' }).children.join('')
+        ).toContain('codex_quota.reset_card_earliest_observed_badge');
+
+        await clickResetModalConfirm(renderer);
+
+        // target_redeeming: keeps guard, blocks retry button, NEVER clears CPA or Manager cooldown!
+        expect(getCodexResetPendingIntent(lockKey)).toMatchObject({
+          creditId: 'cr_obs_1',
+          redeemRequestId: 'redeem-req-1',
+          status: 'target_redeeming',
+        });
+        expect(
+          renderer.root.findAllByProps({ 'data-codex-reset-unknown-panel': 'true' })
+        ).toHaveLength(1);
+        expect(
+          renderer.root.findAllByProps({ 'data-codex-reset-retry-same': 'true' })
+        ).toHaveLength(0);
+        expect(mocks.resetQuota).not.toHaveBeenCalled();
+        expect(mocks.recoverQuotaCooldown).not.toHaveBeenCalled();
+
+        // Close modal even though availableCount is now 0 -> Reset button remains enabled to allow verifying!
+        await act(async () => {
+          renderer.root.findByProps({ 'data-codex-reset-unknown-close': 'true' }).props.onClick();
+        });
+        await flushPromises();
+        const resetActionAfterClose = renderer.root.findByProps({
+          'data-quota-reset-action': 'true',
+        });
+        expect(resetActionAfterClose.props.disabled).toBe(false);
+
+        // Verify again once upstream finishes redeeming -> clears guard without clearing cooldowns!
+        mode = 'redeemed';
+        await act(async () => {
+          resetActionAfterClose.props.onClick();
+        });
+        await flushPromises();
+        expect(getCodexResetPendingIntent(lockKey)).toBeNull();
+        expect(mocks.resetQuota).not.toHaveBeenCalled();
+        expect(mocks.recoverQuotaCooldown).not.toHaveBeenCalled();
+        expect(mocks.showNotification).toHaveBeenCalledWith(
+          expect.stringContaining('codex_quota.reset_unknown_target_redeemed'),
+          'warning'
+        );
+      } finally {
+        resetCodexResetCreditLocksForTests();
+        vi.unstubAllGlobals();
+      }
+    });
+
+    it('enforces Web Locks API busy rejection when another tab holds the Web Lock', async () => {
+      vi.stubGlobal('localStorage', createMemoryStorage());
+      vi.stubGlobal('sessionStorage', createMemoryStorage());
+      resetCodexResetCreditLocksForTests();
+      vi.stubGlobal('navigator', {
+        locks: {
+          request: vi.fn(
+            (
+              _name: string,
+              _options: { ifAvailable?: boolean },
+              callback: (lock: { name: string } | null) => Promise<void>
+            ) => callback(null)
+          ),
+        },
+      });
+      try {
+        const file = makeCodexFile('codex-weblock.json', 'auth-wl-1', 'weblock@example.com');
+        mocks.files = [file];
+        mocks.quotaState.codexQuota = buildCredentialScopedQuotaRecord(file, {
+          status: 'success' as const,
+          windows: [],
+          rateLimitResetCreditsAvailableCount: 1,
+        });
+
+        const renderer = await renderAccountsPage();
+        await openCodexQuotaTab(renderer, file.name);
+        await act(async () => {
+          renderer.root.findByProps({ 'data-quota-reset-action': 'true' }).props.onClick();
+        });
+        await flushPromises();
+
+        expect(isResetModalOpen(renderer)).toBe(false);
+        expect(mocks.showNotification).toHaveBeenCalledWith(
+          expect.stringContaining('codex_quota.reset_in_progress_busy'),
+          'warning'
+        );
+        const audits = getCodexResetCreditAuditLog();
+        expect(audits[audits.length - 1]).toMatchObject({
+          outcome: 'lock_busy',
+          detail: 'web_lock_busy',
+        });
       } finally {
         resetCodexResetCreditLocksForTests();
         vi.unstubAllGlobals();

@@ -160,4 +160,50 @@ describe('AccountQuotaTab initial state', () => {
 
     act(() => renderer.unmount());
   });
+
+  it('labels item 0 as Earliest observed when credit list is truncated and renders reset action when hasPendingResetIntent is true', () => {
+    const onResetQuota = vi.fn();
+    const truncatedDetail = makeDetailView(4, [
+      { id: 'cr_obs_1', expiresAtMs: 1_000_000 + 86_400_000 },
+    ]);
+
+    let renderer!: ReactTestRenderer;
+    act(() => {
+      renderer = create(
+        <AccountQuotaTab
+          detailView={truncatedDetail}
+          windowUsageError=""
+          historyAvailable={false}
+          historyRefreshing={false}
+          onRefreshHistory={vi.fn()}
+          onResetQuota={onResetQuota}
+          resetQuotaDisabled={false}
+        />
+      );
+    });
+
+    const tag = renderer.root.findByProps({ 'data-quota-reset-fefo-tag': 'true' });
+    expect(tag.children.join('')).toContain('codex_quota.reset_card_earliest_observed_badge');
+    act(() => renderer.unmount());
+
+    const emptyDetail = makeDetailView(null, []);
+    act(() => {
+      renderer = create(
+        <AccountQuotaTab
+          detailView={emptyDetail}
+          windowUsageError=""
+          historyAvailable={false}
+          historyRefreshing={false}
+          onRefreshHistory={vi.fn()}
+          onResetQuota={onResetQuota}
+          hasPendingResetIntent
+          resetQuotaDisabled={false}
+        />
+      );
+    });
+
+    const resetBtn = renderer.root.findByProps({ 'data-quota-reset-action': 'true' });
+    expect(resetBtn.props.disabled).toBe(false);
+    act(() => renderer.unmount());
+  });
 });

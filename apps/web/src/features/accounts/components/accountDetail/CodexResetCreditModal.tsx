@@ -15,7 +15,14 @@ export type CodexResetCreditModalNotice =
   | { kind: 'preferred_unavailable'; creditId: string }
   | { kind: 'revalidation_invalidated'; creditId: string }
   | { kind: 'refresh_failed'; message: string }
-  | { kind: 'verify_still_unknown'; message?: string };
+  | { kind: 'verify_still_unknown'; message?: string }
+  | { kind: 'verify_still_available' }
+  | { kind: 'verify_target_redeeming' };
+
+export type CodexResetUnknownOutcomeStatus =
+  | 'still_available_unverified'
+  | 'target_redeeming'
+  | 'unresolved_unknown';
 
 export interface CodexResetCreditModalProps {
   open: boolean;
@@ -25,9 +32,10 @@ export interface CodexResetCreditModalProps {
   candidates: readonly CodexConsumableResetCredit[];
   selectedCreditId: string | null;
   redeemRequestId: string | null;
-  hasTruncatedDetails: boolean;
+  isListTruncated: boolean;
   refreshing: boolean;
   notice?: CodexResetCreditModalNotice | null;
+  unknownOutcomeStatus?: CodexResetUnknownOutcomeStatus | null;
   unknownOutcomeTargetCreditId?: string | null;
   unknownOutcomeRedeemRequestId?: string | null;
   unknownOutcomeReason?: string | null;
@@ -35,6 +43,7 @@ export interface CodexResetCreditModalProps {
   onRefreshDetails: () => void;
   onConfirm: () => void;
   onVerifyLiveStatus: () => void;
+  onRetrySameIntent?: () => void;
   onClose: () => void;
 }
 
@@ -46,9 +55,10 @@ export function CodexResetCreditModal({
   candidates,
   selectedCreditId,
   redeemRequestId,
-  hasTruncatedDetails,
+  isListTruncated,
   refreshing,
   notice,
+  unknownOutcomeStatus,
   unknownOutcomeTargetCreditId,
   unknownOutcomeRedeemRequestId,
   unknownOutcomeReason,
@@ -56,23 +66,27 @@ export function CodexResetCreditModal({
   onRefreshDetails,
   onConfirm,
   onVerifyLiveStatus,
+  onRetrySameIntent,
   onClose,
 }: CodexResetCreditModalProps) {
   const { t, i18n } = useTranslation();
   const radioRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const isLockedPhase =
     phase === 'revalidating' || phase === 'consuming' || phase === 'reconciling' || refreshing;
-  const isOutcomeUnknown = phase === 'outcome_unknown';
+  const isOutcomeUnknownView =
+    phase === 'outcome_unknown' ||
+    Boolean(unknownOutcomeTargetCreditId && unknownOutcomeRedeemRequestId);
+  const effectiveUnknownStatus: CodexResetUnknownOutcomeStatus =
+    unknownOutcomeStatus ?? 'unresolved_unknown';
 
   const earliestCredit = candidates[0] ?? null;
   const selectedIndex = candidates.findIndex((credit) => credit.id === selectedCreditId);
   const selectedCredit = selectedIndex >= 0 ? candidates[selectedIndex] : null;
   const isNonFefoSelection =
-    !isOutcomeUnknown &&
+    !isOutcomeUnknownView &&
     earliestCredit !== null &&
     selectedCredit !== null &&
     selectedCredit.expiresAtMs > earliestCredit.expiresAtMs;
-
   const formatExpiryWithRemaining = (expiresAtMs: number): string => {
     const formattedDate = formatQuotaResetTimestamp(expiresAtMs, i18n.language);
     const remainingDays = getQuotaResetRemainingDays(expiresAtMs);
@@ -103,13 +117,23 @@ export function CodexResetCreditModal({
     }
   };
 
-  const modalTitle = isOutcomeUnknown
+  const modalTitle = isOutcomeUnknownView
     ? t('codex_quota.reset_unknown_modal_title')
     : t('codex_quota.reset_confirm_title');
 
   const verifiedCount = availableCount ?? candidates.length;
   const unknownCreditId = unknownOutcomeTargetCreditId ?? selectedCreditId;
   const unknownRedeemId = unknownOutcomeRedeemRequestId ?? redeemRequestId;
+  const showRetrySameButton =
+    effectiveUnknownStatus === 'still_available_unverified' &&
+    Boolean(unknownCreditId && unknownRedeemId && onRetrySameIntent);
+
+  const unknownOutcomeDescription =
+    effectiveUnknownStatus === 'target_redeeming'
+      ? t('codex_quota.reset_unknown_modal_redeeming_description')
+      : effectiveUnknownStatus === 'still_available_unverified'
+        ? t('codex_quota.reset_unknown_modal_still_available_description')
+        : t('codex_quota.reset_unknown_modal_description');
 
   const phaseProgressMessage =
     phase === 'revalidating'
@@ -120,23 +144,35 @@ export function CodexResetCreditModal({
           ? t('codex_quota.reset_phase_reconciling')
           : null;
 
-  const footer = isOutcomeUnknown ? (
+  const footer = isOutcomeUnknownView ? (
     <div className={styles.codexResetModalFooter}>
       <div className={styles.codexResetModalFooterActions}>
         <Button
           variant="secondary"
           size="sm"
-          disabled={refreshing}
+          disabled={isLockedPhase}
           data-codex-reset-unknown-close="true"
           onClick={onClose}
         >
           {t('common.close')}
         </Button>
+        {showRetrySameButton ? (
+          <Button
+            variant="secondary"
+            size="sm"
+            loading={isLockedPhase && !refreshing}
+            disabled={isLockedPhase || phase !== 'outcome_unknown'}
+            data-codex-reset-retry-same="true"
+            onClick={onRetrySameIntent}
+          >
+            {t('codex_quota.reset_unknown_retry_same_button')}
+          </Button>
+        ) : null}
         <Button
           variant="primary"
           size="sm"
           loading={refreshing}
-          disabled={refreshing}
+          disabled={isLockedPhase}
           data-codex-reset-verify-live="true"
           onClick={onVerifyLiveStatus}
         >
@@ -192,20 +228,19 @@ export function CodexResetCreditModal({
       className={styles.codexResetModal}
       footer={footer}
     >
-      {isOutcomeUnknown ? (
+      {isOutcomeUnknownView ? (
         <div
           className={styles.codexResetModalBody}
           data-codex-reset-modal-open={open ? 'true' : 'false'}
           data-codex-reset-unknown-panel="true"
+          data-codex-reset-unknown-status={effectiveUnknownStatus}
         >
           <div className={styles.codexResetUnknownAlert} role="alert">
             <div className={styles.codexResetBannerHeader}>
               <IconTriangleAlert size={16} aria-hidden="true" />
               <strong>{accountName}</strong>
             </div>
-            <p className={styles.codexResetBannerText}>
-              {t('codex_quota.reset_unknown_modal_description')}
-            </p>
+            <p className={styles.codexResetBannerText}>{unknownOutcomeDescription}</p>
             <dl className={styles.codexResetUnknownMeta}>
               <div className={styles.codexResetUnknownMetaRow}>
                 <dt>{t('codex_quota.reset_unknown_target_credit')}</dt>
@@ -243,6 +278,39 @@ export function CodexResetCreditModal({
               </span>
             </div>
           ) : null}
+
+          {notice?.kind === 'verify_still_available' ? (
+            <div
+              className={styles.codexResetWarningBanner}
+              role="status"
+              data-codex-reset-notice="verify_still_available"
+            >
+              <IconTriangleAlert size={15} aria-hidden="true" />
+              <span>{t('codex_quota.reset_unknown_verify_still_available')}</span>
+            </div>
+          ) : null}
+
+          {notice?.kind === 'verify_target_redeeming' ? (
+            <div
+              className={styles.codexResetInfoBanner}
+              role="status"
+              data-codex-reset-notice="verify_target_redeeming"
+            >
+              <IconInfo size={15} aria-hidden="true" />
+              <span>{t('codex_quota.reset_unknown_verify_target_redeeming')}</span>
+            </div>
+          ) : null}
+
+          {phaseProgressMessage ? (
+            <div
+              className={styles.codexResetPhaseBanner}
+              role="status"
+              aria-live="polite"
+              data-codex-reset-phase={phase}
+            >
+              <span>{phaseProgressMessage}</span>
+            </div>
+          ) : null}
         </div>
       ) : (
         <div
@@ -274,7 +342,7 @@ export function CodexResetCreditModal({
             </Button>
           </div>
 
-          {hasTruncatedDetails && availableCount !== null ? (
+          {isListTruncated && availableCount !== null ? (
             <div
               className={styles.codexResetInfoBanner}
               role="status"
@@ -373,8 +441,11 @@ export function CodexResetCreditModal({
                           <span
                             className={styles.codexResetFefoBadge}
                             data-codex-reset-fefo-badge="true"
+                            data-codex-reset-earliest-observed={isListTruncated ? 'true' : 'false'}
                           >
-                            {t('codex_quota.reset_modal_recommended_fefo')}
+                            {isListTruncated
+                              ? t('codex_quota.reset_card_earliest_observed_badge')
+                              : t('codex_quota.reset_modal_recommended_fefo')}
                           </span>
                         ) : null}
                       </span>

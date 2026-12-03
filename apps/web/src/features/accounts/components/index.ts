@@ -11,6 +11,7 @@ export {
   CodexResetCreditModal,
   type CodexResetCreditModalNotice,
   type CodexResetCreditModalProps,
+  type CodexResetUnknownOutcomeStatus,
 } from './accountDetail';
 
 export { QuotaWindowCard } from './QuotaWindowCard';

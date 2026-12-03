@@ -445,4 +445,39 @@ describe('codexQuota API service', () => {
     expect(errResult.outcome).toBe('unsupported_credit_id');
     expect(errResult.statusCode).toBe(422);
   });
+
+  it('accepts arbitrary non-empty trimmed redeem_request_id strings while createCodexRedeemRequestId generates RFC 4122 UUID v4', async () => {
+    const uuidV4Regex =
+      /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+    expect(createCodexRedeemRequestId()).toMatch(uuidV4Regex);
+
+    apiCallRequestMock.mockResolvedValueOnce({
+      statusCode: 200,
+      hasStatusCode: true,
+      header: {},
+      bodyText: '',
+      body: { code: 'reset', credit: { id: 'cr_1' }, windows_reset: 1 },
+    });
+    const result = await consumeCodexRateLimitResetCredit({
+      file: baseCodexFile,
+      creditId: 'cr_1',
+      redeemRequestId: '  upstream-non-uuid-id-123  ',
+    });
+    expect(result.outcome).toBe('reset');
+    expect(result.redeemRequestId).toBe('upstream-non-uuid-id-123');
+
+    apiCallRequestMock.mockResolvedValueOnce({
+      statusCode: 503,
+      hasStatusCode: true,
+      header: {},
+      bodyText: '{"detail":"service unavailable"}',
+      body: { detail: 'service unavailable' },
+    });
+    const unavailable = await consumeCodexRateLimitResetCredit({
+      file: baseCodexFile,
+      creditId: 'cr_1',
+      redeemRequestId: 'upstream-non-uuid-id-456',
+    });
+    expect(unavailable.outcome).toBe('outcome_unknown');
+  });
 });
