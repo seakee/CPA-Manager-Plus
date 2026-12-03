@@ -23,13 +23,13 @@ const makeGit = ({ unresolvedPullMerge = false } = {}) => (args) => {
   throw new Error(`Unexpected git call: ${args.join(' ')}`);
 };
 
-const prFor = ({ mergeSha, number, login, type = 'User' }) => ({
+const prFor = ({ mergeSha, number, login, type = 'User', repository = 'seakee/CPA-Manager-Plus' }) => ({
   number,
   merged_at: '2026-09-15T00:00:00Z',
   merge_commit_sha: mergeSha,
   base: {
     ref: 'dev',
-    repo: { full_name: 'seakee/CPA-Manager-Plus' },
+    repo: { full_name: repository },
   },
   user: {
     login,
@@ -38,15 +38,15 @@ const prFor = ({ mergeSha, number, login, type = 'User' }) => ({
   },
 });
 
-const makeRequest = ({ unresolved = false } = {}) => async (url) => {
+const makeRequest = ({ unresolved = false, repository = 'seakee/CPA-Manager-Plus' } = {}) => async (url) => {
   const mergeSha = url.match(/commits\/([0-9a-f]{40})\/pulls/)?.[1];
   let payload = [];
   if (mergeSha === mergeShas[0]) {
-    payload = [prFor({ mergeSha, number: 742, login: 'HuiCheng' })];
+    payload = [prFor({ repository, mergeSha, number: 742, login: 'HuiCheng' })];
   } else if (mergeSha === mergeShas[1]) {
-    payload = [prFor({ mergeSha, number: 748, login: 'seakee' })];
+    payload = [prFor({ repository, mergeSha, number: 748, login: 'seakee' })];
   } else if (mergeSha === mergeShas[2]) {
-    payload = [prFor({ mergeSha, number: 750, login: 'dependabot[bot]', type: 'Bot' })];
+    payload = [prFor({ repository, mergeSha, number: 750, login: 'dependabot[bot]', type: 'Bot' })];
   } else if (mergeSha === mergeShas[3] && unresolved) {
     payload = [];
   }
@@ -110,6 +110,25 @@ describe('release contributor discovery', () => {
         pullNumbers: [742],
       },
     ]);
+  });
+
+  it('selects the previous stable release in the same major channel despite newer beta tags', () => {
+    const git = () => 'v2.0.0-beta.2\nv2.0.0-beta.1\nv1.14.12\nv1.14.11-rc.1\nv1.14.10\nv1.14.9';
+    expect(resolvePreviousReleaseTag({ tag: 'v1.14.11', git })).toBe('v1.14.10');
+  });
+
+  it('selects an earlier prerelease by semantic version, even before the requested tag exists', () => {
+    const git = () => 'v2.0.0-beta.10\nv2.0.0-beta.2\nv2.0.0-beta.1\nv2.0.0\nv1.14.10';
+    expect(resolvePreviousReleaseTag({ tag: 'v2.0.0-beta.3', git })).toBe('v2.0.0-beta.2');
+  });
+
+  it('excludes the original maintainer after the cpamp-hq repository transfer', async () => {
+    const repository = 'cpamp-hq/cpamp';
+    const result = await discoverExternalContributors({
+      tag, sourceSha, repository, token: 'test-token',
+      git: makeGit(), request: makeRequest({ repository }),
+    });
+    expect(result.contributors.map(({ login }) => login)).toEqual(['HuiCheng']);
   });
 
   it('fails closed when a pull-request merge cannot be mapped to PR metadata', async () => {
