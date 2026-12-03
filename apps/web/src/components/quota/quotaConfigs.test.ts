@@ -323,6 +323,92 @@ describe('getSortedCodexResetCreditExpiries', () => {
       new Date('2026-07-19T00:42:09Z').getTime(),
     ]);
   });
+
+  it('rejects missing/empty ids without fabricating index, breaks ties by grantedAt then code-point id, and preserves metadata', () => {
+    const nowMs = new Date('2026-07-18T00:00:00Z').getTime();
+    const expiries = getSortedCodexResetCreditExpiries(
+      [
+        {
+          id: '',
+          status: 'available',
+          grantedAt: '2026-06-01T00:00:00Z',
+          expiresAt: '2026-07-19T00:00:00Z',
+        },
+        {
+          id: 'cr_b',
+          resetType: 'codex_rate_limits',
+          status: 'available',
+          grantedAt: '2026-06-10T00:00:00Z',
+          expiresAt: '2026-07-20T00:00:00Z',
+          title: 'Card B',
+          description: 'Desc B',
+        },
+        {
+          id: 'cr_A',
+          resetType: 'codex_rate_limits',
+          status: 'available',
+          grantedAt: '2026-06-10T00:00:00Z',
+          expiresAt: '2026-07-20T00:00:00Z',
+          title: 'Card A',
+        },
+        {
+          id: 'cr_no_grant',
+          resetType: 'codex_rate_limits',
+          status: 'available',
+          grantedAt: '',
+          expiresAt: '2026-07-20T00:00:00Z',
+        },
+        {
+          id: 'cr_earlier_grant',
+          resetType: 'codex_rate_limits',
+          status: 'available',
+          grantedAt: '2026-06-05T00:00:00Z',
+          expiresAt: '2026-07-20T00:00:00Z',
+        },
+        {
+          id: 'cr_bad_grant',
+          resetType: 'codex_rate_limits',
+          status: 'available',
+          grantedAt: 'not-a-date',
+          expiresAt: '2026-07-20T00:00:00Z',
+        },
+        {
+          id: 'cr_conflict',
+          resetType: 'codex_rate_limits',
+          status: 'available',
+          grantedAt: '2026-06-01T00:00:00Z',
+          expiresAt: '2026-07-20T00:00:00Z',
+        },
+        {
+          id: 'cr_conflict',
+          resetType: 'codex_rate_limits',
+          status: 'available',
+          grantedAt: '2026-06-02T00:00:00Z',
+          expiresAt: '2026-07-21T00:00:00Z',
+        },
+      ],
+      nowMs
+    );
+
+    expect(expiries.map((item) => item.id)).toEqual([
+      'cr_earlier_grant',
+      'cr_A',
+      'cr_b',
+      'cr_no_grant',
+    ]);
+    expect(expiries[1]).toMatchObject({
+      id: 'cr_A',
+      grantedAtMs: Date.parse('2026-06-10T00:00:00Z'),
+      title: 'Card A',
+      description: null,
+    });
+    expect(expiries[2]).toMatchObject({
+      id: 'cr_b',
+      title: 'Card B',
+      description: 'Desc B',
+    });
+    expect(expiries[3]?.grantedAtMs).toBeNull();
+  });
 });
 
 describe('resolveQuotaDisplayState', () => {
