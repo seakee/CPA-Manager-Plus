@@ -1612,6 +1612,10 @@ export function AccountsPage() {
     [connectionFingerprint, featureAvailability.managerServiceBase, managementKey]
   );
   const activeCredentialEvidenceScopeKeyRef = useRef(credentialEvidenceScopeKey);
+  const passiveAccountsRefreshIdRef = useRef(0);
+  if (activeCredentialEvidenceScopeKeyRef.current !== credentialEvidenceScopeKey) {
+    passiveAccountsRefreshIdRef.current += 1;
+  }
   activeCredentialEvidenceScopeKeyRef.current = credentialEvidenceScopeKey;
   const [credentialEvidenceBoundarySessionState, setCredentialEvidenceBoundarySessionState] =
     useState<AccountCredentialEvidenceBoundarySessionState>(() => ({
@@ -2161,7 +2165,8 @@ export function AccountsPage() {
   const synchronizeInspectionCredentialMutations = useCallback(
     async (
       snapshot: CredentialInspectionSnapshot | null | undefined,
-      requireLatestCompletedRun: boolean
+      requireLatestCompletedRun: boolean,
+      onAttemptReload?: () => void
     ) => {
       const synchronizationScopeKey = credentialEvidenceScopeKey;
       if (activeCredentialEvidenceScopeKeyRef.current !== synchronizationScopeKey) return false;
@@ -2180,9 +2185,13 @@ export function AccountsPage() {
         return false;
       }
       const pending = synchronizingInspectionMutationsRef.current.get(scopedKey);
-      if (pending) return pending;
+      if (pending) {
+        onAttemptReload?.();
+        return pending;
+      }
 
       const coveredPendingSnapshots = new Map(pendingInspectionMutationSnapshotsRef.current);
+      onAttemptReload?.();
       const synchronization = (async () => {
         try {
           await reloadInspectionCredentialArtifacts({ requireSuccessfulReload: true });
@@ -2214,29 +2223,47 @@ export function AccountsPage() {
     ]
   );
 
-  const retryPendingInspectionCredentialMutations = useCallback(async () => {
-    const pendingSnapshot = Array.from(
-      pendingInspectionMutationSnapshotsRef.current.entries()
-    ).find(([key]) => key.startsWith(`${credentialEvidenceScopeKey}\u001e`))?.[1];
-    if (!pendingSnapshot) return false;
-    return synchronizeInspectionCredentialMutations(pendingSnapshot, false);
-  }, [credentialEvidenceScopeKey, synchronizeInspectionCredentialMutations]);
+  const retryPendingInspectionCredentialMutations = useCallback(
+    async (onAttemptReload?: () => void) => {
+      const pendingSnapshot = Array.from(
+        pendingInspectionMutationSnapshotsRef.current.entries()
+      ).find(([key]) => key.startsWith(`${credentialEvidenceScopeKey}\u001e`))?.[1];
+      if (!pendingSnapshot) return false;
+      return synchronizeInspectionCredentialMutations(pendingSnapshot, false, onAttemptReload);
+    },
+    [credentialEvidenceScopeKey, synchronizeInspectionCredentialMutations]
+  );
 
-  const loadInspectionSummaryAndSynchronize = useCallback(async () => {
+  const synchronizeInspectionSummaryAndMutations = useCallback(async () => {
     const refreshScopeKey = credentialEvidenceScopeKey;
     const snapshot = await loadInspectionSummary();
-    if (activeCredentialEvidenceScopeKeyRef.current !== refreshScopeKey) return;
-    if (snapshot) capturePendingInspectionEvidenceBaselineRef.current(snapshot);
-    const synchronizedLatest = await synchronizeInspectionCredentialMutations(snapshot, true);
-    if (!synchronizedLatest) {
-      await retryPendingInspectionCredentialMutations();
+    if (activeCredentialEvidenceScopeKeyRef.current !== refreshScopeKey) {
+      return { attemptedCredentialReload: false };
     }
+    if (snapshot) capturePendingInspectionEvidenceBaselineRef.current(snapshot);
+    let attemptedCredentialReload = false;
+    const markCredentialReloadAttempted = () => {
+      attemptedCredentialReload = true;
+    };
+    const synchronizedLatest = await synchronizeInspectionCredentialMutations(
+      snapshot,
+      true,
+      markCredentialReloadAttempted
+    );
+    if (!synchronizedLatest) {
+      await retryPendingInspectionCredentialMutations(markCredentialReloadAttempted);
+    }
+    return { attemptedCredentialReload };
   }, [
     credentialEvidenceScopeKey,
     loadInspectionSummary,
     retryPendingInspectionCredentialMutations,
     synchronizeInspectionCredentialMutations,
   ]);
+
+  const loadInspectionSummaryAndSynchronize = useCallback(async () => {
+    await synchronizeInspectionSummaryAndMutations();
+  }, [synchronizeInspectionSummaryAndMutations]);
 
   useLayoutEffect(() => {
     const prev = headerSnapshotContextRef.current;
@@ -2402,17 +2429,46 @@ export function AccountsPage() {
     activeView === 'accounts' &&
     managerStorageAvailable &&
     featureAvailability.serverCodexInspectionAvailable;
+  const canPassivelyRefreshAuthFiles =
+    activeView === 'accounts' &&
+    connectionStatus === 'connected' &&
+    Boolean(connectionFingerprint) &&
+    Boolean(apiBase.trim()) &&
+    Boolean(managementKey.trim());
+  const canPassivelyRefreshAccounts =
+    canLoadHeaderSnapshots || canLoadInspectionSummary || canPassivelyRefreshAuthFiles;
+  const canPassivelyRefreshAuthFilesRef = useRef(canPassivelyRefreshAuthFiles);
+  canPassivelyRefreshAuthFilesRef.current = canPassivelyRefreshAuthFiles;
   const refreshPassiveAccountsEvidence = useCallback(async () => {
-    await Promise.all([
-      canLoadHeaderSnapshots ? loadHeaderSnapshots() : Promise.resolve(),
-      canLoadInspectionSummary ? loadInspectionSummaryAndSynchronize() : Promise.resolve(),
-    ]);
-    setAccountHistoryAutoRefreshRevision((current) => current + 1);
+    const refreshScopeKey = credentialEvidenceScopeKey;
+    const refreshId = ++passiveAccountsRefreshIdRef.current;
+    const isCurrentPassiveRefresh = () =>
+      activeCredentialEvidenceScopeKeyRef.current === refreshScopeKey &&
+      passiveAccountsRefreshIdRef.current === refreshId;
+    const headerRefresh = canLoadHeaderSnapshots ? loadHeaderSnapshots() : Promise.resolve();
+    const inspectionResult = canLoadInspectionSummary
+      ? await synchronizeInspectionSummaryAndMutations().catch(() => ({
+          attemptedCredentialReload: false,
+        }))
+      : { attemptedCredentialReload: false };
+    const authFilesRefresh =
+      canPassivelyRefreshAuthFilesRef.current &&
+      !inspectionResult.attemptedCredentialReload &&
+      isCurrentPassiveRefresh()
+        ? loadFiles({ silent: true })
+        : Promise.resolve();
+    await Promise.all([headerRefresh, authFilesRefresh]);
+    if (!isCurrentPassiveRefresh()) return;
+    if (canLoadHeaderSnapshots || canLoadInspectionSummary) {
+      setAccountHistoryAutoRefreshRevision((current) => current + 1);
+    }
   }, [
     canLoadHeaderSnapshots,
     canLoadInspectionSummary,
+    credentialEvidenceScopeKey,
+    loadFiles,
     loadHeaderSnapshots,
-    loadInspectionSummaryAndSynchronize,
+    synchronizeInspectionSummaryAndMutations,
   ]);
 
   useHeaderRefresh(refreshActiveWorkspace);
@@ -2454,20 +2510,27 @@ export function AccountsPage() {
   useEffect(() => {
     const regainedVisibility = documentVisible && !previousDocumentVisibleRef.current;
     previousDocumentVisibleRef.current = documentVisible;
-    if (!regainedVisibility || activeView !== 'accounts') return;
+    if (!regainedVisibility || activeView !== 'accounts' || !canPassivelyRefreshAccounts) return;
     void refreshPassiveAccountsEvidence();
-  }, [activeView, documentVisible, refreshPassiveAccountsEvidence]);
+  }, [activeView, canPassivelyRefreshAccounts, documentVisible, refreshPassiveAccountsEvidence]);
 
   useInterval(
     () => {
       void refreshPassiveAccountsEvidence();
     },
-    activeView === 'accounts' &&
-      documentVisible &&
-      (canLoadHeaderSnapshots || canLoadInspectionSummary)
+    activeView === 'accounts' && documentVisible && canPassivelyRefreshAccounts
       ? PASSIVE_ACCOUNTS_EVIDENCE_REFRESH_MS
       : null
   );
+
+  useEffect(() => {
+    if (!canPassivelyRefreshAccounts) {
+      passiveAccountsRefreshIdRef.current += 1;
+    }
+    return () => {
+      passiveAccountsRefreshIdRef.current += 1;
+    };
+  }, [canPassivelyRefreshAccounts]);
 
   useEffect(
     () => () => {
