@@ -321,6 +321,15 @@ export const buildCodexResetCreditLockKey = (params: {
     : `${scope}::codex-cred::${storeKey}`;
 };
 
+// Keep the account key primary for persisted intents/audit. The credential key
+// also coordinates callers whose inventory is missing or has changed account ID.
+export const buildCodexResetCreditLockKeys = (
+  params: Parameters<typeof buildCodexResetCreditLockKey>[0]
+): string[] => [...new Set([
+  buildCodexResetCreditLockKey(params),
+  buildCodexResetCreditLockKey({ ...params, accountId: null }),
+])];
+
 export const isCodexResetCreditLocked = (lockKey: string, nowMs = Date.now()): boolean => {
   const mem = inMemoryLocks.get(lockKey);
   if (mem) {
@@ -945,6 +954,54 @@ export const getCodexResetPendingIntent = (lockKey: string): CodexResetPendingIn
   }
   const fallback = inMemoryPendingIntents.get(lockKey);
   return fallback ? { ...fallback.record } : null;
+};
+
+// On credential replacement an unresolved intent can still live under the
+// previous account key. Do not reinterpret it as belonging to the new account.
+export const hasCodexResetPendingIntentForCredential = (
+  connectionFingerprint: string,
+  authIndex: string,
+  lockKeys: readonly string[]
+): boolean => {
+  if (lockKeys.some((key) => getCodexResetPendingIntent(key))) return true;
+  const scopePrefix = `${connectionFingerprint.trim() || 'default'}::codex-`;
+  const keys = new Set(inMemoryPendingIntents.keys());
+  const { storage } = getLocalStorageSafe();
+  try {
+    for (let index = 0; storage && index < storage.length; index += 1) {
+      const key = storage.key(index);
+      if (key?.startsWith(`${PENDING_INTENT_STORAGE_PREFIX}${scopePrefix}`)) {
+        keys.add(key.slice(PENDING_INTENT_STORAGE_PREFIX.length));
+      }
+    }
+  } catch {
+    // The lock's degraded-storage handling also applies to persisted intents.
+  }
+  return [...keys].some((key) =>
+    key.startsWith(scopePrefix) && getCodexResetPendingIntent(key)?.authIndex === authIndex
+  );
+};
+
+export const acquireCodexResetCreditLocks = async (
+  keys: readonly string[],
+  options?: AcquireCodexResetLockOptions
+): Promise<CodexResetCreditLockHandle> => {
+  const primary = await acquireCodexResetLockWithWebLock(keys[0], options);
+  if (!primary.acquired || keys.length === 1) return primary;
+  const credential = await acquireCodexResetLockWithWebLock(keys[1], options);
+  if (!credential.acquired) {
+    primary.release();
+    return credential;
+  }
+  return {
+    ...primary,
+    degradedStorage: primary.degradedStorage || credential.degradedStorage,
+    renew: (nowMs) => primary.renew(nowMs) && credential.renew(nowMs),
+    release: () => {
+      credential.release();
+      primary.release();
+    },
+  };
 };
 
 /**

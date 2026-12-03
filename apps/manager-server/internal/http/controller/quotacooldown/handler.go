@@ -10,6 +10,7 @@ import (
 	"github.com/seakee/cpa-manager-plus/apps/manager-server/internal/http/response"
 	"github.com/seakee/cpa-manager-plus/apps/manager-server/internal/model"
 	"github.com/seakee/cpa-manager-plus/apps/manager-server/internal/usage"
+	"github.com/seakee/cpa-manager-plus/apps/manager-server/internal/usageidentity"
 )
 
 type Handler struct {
@@ -21,17 +22,22 @@ type Handler struct {
 // snapshot is included only as the credential discriminator required to avoid
 // assigning one shared-file cooldown to a sibling account.
 type cooldownItem struct {
-	AuthFileName    string                       `json:"authFileName"`
-	AuthIndex       string                       `json:"authIndex"`
-	AccountSnapshot string                       `json:"accountSnapshot,omitempty"`
-	Provider        string                       `json:"provider"`
-	Owner           string                       `json:"owner"`
-	ReasonCode      string                       `json:"reasonCode,omitempty"`
-	WindowKind      string                       `json:"windowKind,omitempty"`
-	Evidence        *usage.ProviderUsageMetadata `json:"evidence,omitempty"`
-	RecoverAtMs     int64                        `json:"recoverAtMs"`
-	DisabledAtMs    int64                        `json:"disabledAtMs"`
-	CreatedAtMs     int64                        `json:"createdAtMs"`
+	ID                   int64                        `json:"id"`
+	UpdatedAtMs          int64                        `json:"updatedAtMs"`
+	AccountID            string                       `json:"accountId,omitempty"`
+	IdentityConflict     bool                         `json:"identityConflict,omitempty"`
+	EarlyRecoveryBlocked bool                         `json:"earlyRecoveryBlocked,omitempty"`
+	AuthFileName         string                       `json:"authFileName"`
+	AuthIndex            string                       `json:"authIndex"`
+	AccountSnapshot      string                       `json:"accountSnapshot,omitempty"`
+	Provider             string                       `json:"provider"`
+	Owner                string                       `json:"owner"`
+	ReasonCode           string                       `json:"reasonCode,omitempty"`
+	WindowKind           string                       `json:"windowKind,omitempty"`
+	Evidence             *usage.ProviderUsageMetadata `json:"evidence,omitempty"`
+	RecoverAtMs          int64                        `json:"recoverAtMs"`
+	DisabledAtMs         int64                        `json:"disabledAtMs"`
+	CreatedAtMs          int64                        `json:"createdAtMs"`
 }
 
 type listResponse struct {
@@ -83,13 +89,61 @@ func (h *Handler) handleList(w http.ResponseWriter, r *http.Request) {
 	for _, c := range cooldowns {
 		items = append(items, mapCooldown(c))
 	}
+	w.Header().Set("Cache-Control", "no-store")
 	response.JSON(w, http.StatusOK, listResponse{Items: items})
 }
 
 type recoverRequest struct {
-	AuthFileName string `json:"authFileName"`
-	AuthIndex    string `json:"authIndex"`
-	Provider     string `json:"provider"`
+	AuthFileName            string          `json:"authFileName"`
+	AuthIndex               string          `json:"authIndex"`
+	Provider                string          `json:"provider"`
+	Mode                    json.RawMessage `json:"mode"`
+	ExpectedCooldownID      json.RawMessage `json:"expectedCooldownId"`
+	ExpectedUpdatedAtMS     json.RawMessage `json:"expectedUpdatedAtMs"`
+	ExpectedAccountID       json.RawMessage `json:"expectedAccountId"`
+	ExpectedAccountSnapshot json.RawMessage `json:"expectedAccountSnapshot"`
+}
+
+func (r recoverRequest) expectation() (*model.QuotaCooldownRecoveryExpectation, bool) {
+	if r.Mode == nil && r.ExpectedCooldownID == nil && r.ExpectedUpdatedAtMS == nil &&
+		r.ExpectedAccountID == nil && r.ExpectedAccountSnapshot == nil {
+		// Older clients (including post-redemption verification) use locator-only recovery.
+		return nil, true
+	}
+	if r.Mode != nil {
+		var mode string
+		if json.Unmarshal(r.Mode, &mode) != nil || mode != "conditional" {
+			return nil, false
+		}
+	}
+	var e model.QuotaCooldownRecoveryExpectation
+	if json.Unmarshal(r.ExpectedCooldownID, &e.ID) != nil || json.Unmarshal(r.ExpectedUpdatedAtMS, &e.UpdatedAtMS) != nil ||
+		e.ID <= 0 || e.UpdatedAtMS <= 0 {
+		return nil, false
+	}
+	if r.ExpectedAccountID != nil {
+		var value string
+		if json.Unmarshal(r.ExpectedAccountID, &value) != nil {
+			return nil, false
+		}
+		var ok bool
+		e.AccountID, ok = usageidentity.NormalizeCodexWorkspaceSnapshot(value)
+		if !ok {
+			return nil, false
+		}
+	}
+	if r.ExpectedAccountSnapshot != nil {
+		var value string
+		if json.Unmarshal(r.ExpectedAccountSnapshot, &value) != nil {
+			return nil, false
+		}
+		var ok bool
+		e.AccountSnapshot, ok = usageidentity.NormalizeCodexMemberSnapshot(value)
+		if !ok {
+			return nil, false
+		}
+	}
+	return &e, true
 }
 
 type recoverResponse struct {
@@ -111,6 +165,11 @@ func (h *Handler) handleRecover(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
+	expected, valid := req.expectation()
+	if !valid {
+		response.JSON(w, http.StatusBadRequest, map[string]string{"error": "conditional recovery requires a valid cooldown ID and generation"})
+		return
+	}
 	if h.App.QuotaCooldownRecoveryService == nil {
 		response.JSON(w, http.StatusServiceUnavailable, map[string]string{
 			"error": "quota cooldown recovery service is unavailable",
@@ -122,6 +181,7 @@ func (h *Handler) handleRecover(w http.ResponseWriter, r *http.Request) {
 		req.AuthFileName,
 		req.AuthIndex,
 		req.Provider,
+		expected,
 	)
 	if err != nil {
 		response.Error(w, http.StatusInternalServerError, err)
@@ -130,18 +190,33 @@ func (h *Handler) handleRecover(w http.ResponseWriter, r *http.Request) {
 	response.JSON(w, http.StatusOK, recoverResponse{Recovered: recovered})
 }
 func mapCooldown(c model.QuotaCooldown) cooldownItem {
+	var accountID string
+	accountSnapshot := c.AccountSnapshot
+	identityConflict := false
+	if c.Provider == "codex" {
+		workspace, member, present, valid := usageidentity.ReadCodexCooldownIdentity(c.EvidenceJSON, c.AccountSnapshot)
+		identityConflict = !valid
+		if present && valid {
+			accountID, accountSnapshot = workspace, member
+		}
+	}
 	return cooldownItem{
-		AuthFileName:    c.AuthFileName,
-		AuthIndex:       c.AuthIndex,
-		AccountSnapshot: c.AccountSnapshot,
-		Provider:        c.Provider,
-		Owner:           c.Owner,
-		ReasonCode:      c.ReasonCode,
-		WindowKind:      c.WindowKind,
-		Evidence:        parseCooldownEvidence(c.EvidenceJSON, c.RecoverAtMS),
-		RecoverAtMs:     c.RecoverAtMS,
-		DisabledAtMs:    c.DisabledAtMS,
-		CreatedAtMs:     c.CreatedAtMS,
+		ID:                   c.ID,
+		UpdatedAtMs:          c.UpdatedAtMS,
+		AccountID:            accountID,
+		IdentityConflict:     identityConflict,
+		EarlyRecoveryBlocked: c.Provider == "codex" && c.PreDisabledState,
+		AuthFileName:         c.AuthFileName,
+		AuthIndex:            c.AuthIndex,
+		AccountSnapshot:      accountSnapshot,
+		Provider:             c.Provider,
+		Owner:                c.Owner,
+		ReasonCode:           c.ReasonCode,
+		WindowKind:           c.WindowKind,
+		Evidence:             parseCooldownEvidence(c.EvidenceJSON, c.RecoverAtMS),
+		RecoverAtMs:          c.RecoverAtMS,
+		DisabledAtMs:         c.DisabledAtMS,
+		CreatedAtMs:          c.CreatedAtMS,
 	}
 }
 

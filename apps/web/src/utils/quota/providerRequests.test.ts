@@ -143,6 +143,21 @@ describe('fetchCodexQuotaSummary', () => {
     expect(result.resetCreditsDetailEvidenceAtMs).toBeNull();
     expect(result.windows).toHaveLength(1);
     expect(result.windows[0].usedPercent).toBe(45);
+    expect(result.mainRateLimitHealthy).toBe(true);
+    expect(result.mainRateLimitExhausted).toBe(false);
+  });
+
+  it.each([
+    ['flagged limit', { rate_limit: { limit_reached: true, primary_window: { used_percent: 0 } } }, true],
+    ['disallowed', { rateLimit: { allowed: false, primaryWindow: { usedPercent: 0 } } }, true],
+    ['exhausted weekly', { rate_limit: { primary_window: { used_percent: 0 }, secondary_window: { used_percent: 100 } } }, true],
+    ['missing primary progress', { rate_limit: { allowed: true, secondary_window: { used_percent: 0 } } }, false],
+    ['model only', { code_review_rate_limit: { allowed: true, primary_window: { used_percent: 0 } } }, false],
+  ] as const)('distinguishes exhausted from unknown main quota for %s', async (_case, body, exhausted) => {
+    mocks.request.mockResolvedValueOnce({ statusCode: 200, hasStatusCode: true, header: {}, bodyText: '', body });
+    const result = await fetchCodexQuotaSummary({ name: 'codex.json', type: 'codex', authIndex: 'auth-1' }, t);
+    expect(result.mainRateLimitHealthy).toBe(false);
+    expect(result.mainRateLimitExhausted).toBe(exhausted);
   });
 
   it('Test 1: records resetCreditsCountEvidenceAtMs from summary and keeps resetCreditsDetailEvidenceAtMs null', async () => {
