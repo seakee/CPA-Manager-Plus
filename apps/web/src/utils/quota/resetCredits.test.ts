@@ -1,10 +1,15 @@
 import { describe, expect, it } from 'vitest';
 import {
+  compareConsumableCodexResetCredits,
+  formatCodexResetCreditShortId,
   normalizeCodexResetCreditsPayload,
+  parseCodexResetCreditTimestampMs,
+  reconcileCodexResetUnknownOutcome,
   resolveCodexResetCreditsObservationCount,
   resolveCodexResetCreditsCountEvidenceAtMs,
   resolveCodexResetCreditsDetailEvidenceAtMs,
   mergeCodexResetCreditsEvidence,
+  selectCodexResetCreditForConsumption,
   shouldAutoFetchCodexResetCreditDetails,
   buildCodexResetCreditAutoFetchSignature,
 } from './resetCredits';
@@ -36,19 +41,23 @@ describe('normalizeCodexResetCreditsPayload', () => {
       ],
     });
 
-    expect(result).toEqual({
+    expect(result).toMatchObject({
       availableCount: 2,
       creditsObserved: true,
       invalidPayload: false,
+      payloadAccountId: null,
       credits: [
         {
           id: '123',
           status: 'available',
+          resetType: 'codex_rate_limits',
           grantedAt: '2026-06-01T00:00:00Z',
           expiresAt: '2026-06-30T00:00:00Z',
         },
       ],
     });
+    expect(result.rawCredits).toHaveLength(3);
+    expect(result.rawCredits?.[1]).toMatchObject({ id: 'used-credit', status: 'used' });
   });
 
   it('parses JSON string payloads and supports camelCase fields', () => {
@@ -74,26 +83,84 @@ describe('normalizeCodexResetCreditsPayload', () => {
   });
 
   it('marks invalid payloads', () => {
-    expect(normalizeCodexResetCreditsPayload('not-json')).toEqual({
+    expect(normalizeCodexResetCreditsPayload('not-json')).toMatchObject({
       availableCount: null,
       credits: [],
+      rawCredits: [],
+      payloadAccountId: null,
       creditsObserved: false,
       invalidPayload: true,
     });
 
-    expect(normalizeCodexResetCreditsPayload({ unknown: true })).toEqual({
+    expect(normalizeCodexResetCreditsPayload({ unknown: true })).toMatchObject({
       availableCount: null,
       credits: [],
+      rawCredits: [],
+      payloadAccountId: null,
       creditsObserved: false,
       invalidPayload: true,
     });
   });
 
+  it('rejects credits with empty id, invalid expiresAt, or invalid grantedAt while preserving metadata', () => {
+    const result = normalizeCodexResetCreditsPayload({
+      available_count: 3,
+      account_id: 'acct-1',
+      credits: [
+        {
+          id: '   ',
+          reset_type: 'codex_rate_limits',
+          status: 'available',
+          expires_at: '2026-12-20T00:00:00Z',
+        },
+        {
+          id: 'bad-expiry',
+          reset_type: 'codex_rate_limits',
+          status: 'available',
+          expires_at: 'not-a-date',
+        },
+        {
+          id: 'bad-granted',
+          reset_type: 'codex_rate_limits',
+          status: 'available',
+          granted_at: 'garbage-date',
+          expires_at: '2026-12-20T00:00:00Z',
+        },
+        {
+          id: 'valid-credit',
+          reset_type: 'CODEX_RATE_LIMITS',
+          status: 'AVAILABLE',
+          granted_at: '2026-12-01T00:00:00Z',
+          expires_at: '2026-12-25T00:00:00Z',
+          title: 'Monthly reset',
+          description: 'Resets Codex windows',
+          account_id: 'acct-1',
+        },
+      ],
+    });
+
+    expect(result.payloadAccountId).toBe('acct-1');
+    expect(result.rawCredits).toHaveLength(4);
+    expect(result.credits).toEqual([
+      {
+        id: 'valid-credit',
+        resetType: 'codex_rate_limits',
+        status: 'available',
+        grantedAt: '2026-12-01T00:00:00Z',
+        expiresAt: '2026-12-25T00:00:00Z',
+        title: 'Monthly reset',
+        description: 'Resets Codex windows',
+        accountId: 'acct-1',
+      },
+    ]);
+  });
+
   it('Test 1: handles explicit empty credits array as observed detail', () => {
     const result = normalizeCodexResetCreditsPayload({ credits: [] });
-    expect(result).toEqual({
+    expect(result).toMatchObject({
       availableCount: null,
       credits: [],
+      rawCredits: [],
       creditsObserved: true,
       invalidPayload: false,
     });
@@ -101,9 +168,10 @@ describe('normalizeCodexResetCreditsPayload', () => {
 
   it('Test 2: handles count-only payload without credits array as unobserved detail', () => {
     const result = normalizeCodexResetCreditsPayload({ available_count: 2 });
-    expect(result).toEqual({
+    expect(result).toMatchObject({
       availableCount: 2,
       credits: [],
+      rawCredits: [],
       creditsObserved: false,
       invalidPayload: false,
     });
@@ -111,9 +179,10 @@ describe('normalizeCodexResetCreditsPayload', () => {
 
   it('Test 3: marks payload with invalid credits type and missing available_count as invalid', () => {
     const result = normalizeCodexResetCreditsPayload({ credits: 'invalid' });
-    expect(result).toEqual({
+    expect(result).toMatchObject({
       availableCount: null,
       credits: [],
+      rawCredits: [],
       creditsObserved: false,
       invalidPayload: true,
     });
@@ -121,9 +190,10 @@ describe('normalizeCodexResetCreditsPayload', () => {
 
   it('Test 4: marks payload with invalid available_count and missing credits as invalid', () => {
     const result = normalizeCodexResetCreditsPayload({ available_count: 'invalid' });
-    expect(result).toEqual({
+    expect(result).toMatchObject({
       availableCount: null,
       credits: [],
+      rawCredits: [],
       creditsObserved: false,
       invalidPayload: true,
     });
@@ -134,9 +204,10 @@ describe('normalizeCodexResetCreditsPayload', () => {
       available_count: 2,
       credits: 'invalid',
     });
-    expect(result).toEqual({
+    expect(result).toMatchObject({
       availableCount: 2,
       credits: [],
+      rawCredits: [],
       creditsObserved: false,
       invalidPayload: false,
     });
@@ -147,12 +218,512 @@ describe('normalizeCodexResetCreditsPayload', () => {
       available_count: 2,
       credits: [],
     });
-    expect(result).toEqual({
+    expect(result).toMatchObject({
       availableCount: 2,
       credits: [],
+      rawCredits: [],
       creditsObserved: true,
       invalidPayload: false,
     });
+  });
+});
+
+describe('parseCodexResetCreditTimestampMs & formatCodexResetCreditShortId', () => {
+  it('parses strict ISO-8601 timestamps and rejects rollovers, missing timezone, numeric-only, epoch-zero, or malformed dates', () => {
+    expect(parseCodexResetCreditTimestampMs('2026-12-20T00:00:00Z')).toBe(
+      Date.parse('2026-12-20T00:00:00Z')
+    );
+    expect(parseCodexResetCreditTimestampMs('2026-12-20T08:00:00+08:00')).toBe(
+      Date.parse('2026-12-20T00:00:00Z')
+    );
+    expect(parseCodexResetCreditTimestampMs('2026-12-20T00:00:00.123456Z')).toBe(
+      Date.parse('2026-12-20T00:00:00.123Z')
+    );
+    expect(parseCodexResetCreditTimestampMs('2026-12-20')).toBe(Date.parse('2026-12-20'));
+    expect(parseCodexResetCreditTimestampMs('')).toBeNull();
+    expect(parseCodexResetCreditTimestampMs('   ')).toBeNull();
+    expect(parseCodexResetCreditTimestampMs('12345')).toBeNull();
+    expect(parseCodexResetCreditTimestampMs('not-a-date')).toBeNull();
+    expect(parseCodexResetCreditTimestampMs('2026-02-30T00:00:00Z')).toBeNull();
+    expect(parseCodexResetCreditTimestampMs('2026-04-31')).toBeNull();
+    expect(parseCodexResetCreditTimestampMs('2026-12-20T00:00:00')).toBeNull();
+    expect(parseCodexResetCreditTimestampMs('2026-12-20 bogus')).toBeNull();
+    expect(parseCodexResetCreditTimestampMs('2026-12-20T25:00:00Z')).toBeNull();
+    expect(parseCodexResetCreditTimestampMs('1970-01-01T00:00:00Z')).toBeNull();
+    expect(parseCodexResetCreditTimestampMs('1969-12-31T23:59:59Z')).toBeNull();
+    expect(parseCodexResetCreditTimestampMs(1234567890000)).toBeNull();
+    expect(parseCodexResetCreditTimestampMs(null)).toBeNull();
+  });
+
+  it('formats short ids deterministically without truncation for short ids', () => {
+    expect(formatCodexResetCreditShortId('')).toBe('-');
+    expect(formatCodexResetCreditShortId('cred_12345')).toBe('cred_12345');
+    expect(formatCodexResetCreditShortId('cred_1234567890abcdef')).toBe('cred_123…cdef');
+  });
+});
+
+describe('compareConsumableCodexResetCredits & selectCodexResetCreditForConsumption', () => {
+  const nowMs = Date.parse('2026-12-03T12:00:00Z');
+
+  it('sorts deterministically by expiresAtMs -> grantedAtMs (null last) -> code-point id', () => {
+    const items = [
+      {
+        id: 'a-late-expiry',
+        expiresAtMs: Date.parse('2026-12-10T00:00:00Z'),
+        grantedAtMs: Date.parse('2026-11-01T00:00:00Z'),
+      },
+      {
+        id: 'missing-granted',
+        expiresAtMs: Date.parse('2026-12-05T00:00:00Z'),
+        grantedAtMs: null,
+      },
+      {
+        id: 'a-lower-id',
+        expiresAtMs: Date.parse('2026-12-05T00:00:00Z'),
+        grantedAtMs: Date.parse('2026-12-01T00:00:00Z'),
+      },
+      {
+        id: 'B-upper-id',
+        expiresAtMs: Date.parse('2026-12-05T00:00:00Z'),
+        grantedAtMs: Date.parse('2026-12-01T00:00:00Z'),
+      },
+      {
+        id: 'earlier-granted',
+        expiresAtMs: Date.parse('2026-12-05T00:00:00Z'),
+        grantedAtMs: Date.parse('2026-11-20T00:00:00Z'),
+      },
+    ];
+
+    const sorted = [...items].sort(compareConsumableCodexResetCredits);
+    // Code-point order places uppercase 'B' (66) before lowercase 'a' (97), locale-independently.
+    expect(sorted.map((item) => item.id)).toEqual([
+      'earlier-granted',
+      'B-upper-id',
+      'a-lower-id',
+      'missing-granted',
+      'a-late-expiry',
+    ]);
+  });
+
+  it('fails closed on non-realtime, invalid payload, count-only, account mismatch, duplicate conflicting id, expired, and missing preferred id', () => {
+    const validRaw = [
+      {
+        id: 'cred-1',
+        resetType: 'codex_rate_limits',
+        status: 'available',
+        grantedAt: '2026-12-01T00:00:00Z',
+        expiresAt: '2026-12-05T00:00:00Z',
+        accountId: 'acct-1',
+      },
+    ];
+
+    expect(
+      selectCodexResetCreditForConsumption({
+        isRealtime: false,
+        creditsObserved: true,
+        rawCredits: validRaw,
+        expectedAccountId: 'acct-1',
+        nowMs,
+      })
+    ).toMatchObject({ ok: false, reason: 'not_realtime', selectedCredit: null });
+
+    expect(
+      selectCodexResetCreditForConsumption({
+        isRealtime: true,
+        creditsObserved: false,
+        availableCount: 2,
+        rawCredits: [],
+        expectedAccountId: 'acct-1',
+        nowMs,
+      })
+    ).toMatchObject({ ok: false, reason: 'count_only_no_details', selectedCredit: null });
+
+    expect(
+      selectCodexResetCreditForConsumption({
+        isRealtime: true,
+        creditsObserved: true,
+        payloadAccountId: 'acct-other',
+        rawCredits: validRaw,
+        expectedAccountId: 'acct-1',
+        nowMs,
+      })
+    ).toMatchObject({ ok: false, reason: 'account_mismatch', selectedCredit: null });
+
+    expect(
+      selectCodexResetCreditForConsumption({
+        isRealtime: true,
+        creditsObserved: true,
+        rawCredits: [
+          ...validRaw,
+          {
+            id: 'cred-1',
+            resetType: 'codex_rate_limits',
+            status: 'available',
+            grantedAt: '2026-12-01T00:00:00Z',
+            expiresAt: '2026-12-06T00:00:00Z',
+            accountId: 'acct-1',
+          },
+        ],
+        expectedAccountId: 'acct-1',
+        nowMs,
+      })
+    ).toMatchObject({ ok: false, reason: 'duplicate_conflicting_id', selectedCredit: null });
+
+    expect(
+      selectCodexResetCreditForConsumption({
+        isRealtime: true,
+        creditsObserved: true,
+        rawCredits: [
+          {
+            id: 'expired-1',
+            resetType: 'codex_rate_limits',
+            status: 'available',
+            grantedAt: '2026-11-01T00:00:00Z',
+            expiresAt: '2026-12-03T12:00:00Z',
+          },
+        ],
+        nowMs,
+      })
+    ).toMatchObject({ ok: false, reason: 'all_credits_expired', selectedCredit: null });
+
+    expect(
+      selectCodexResetCreditForConsumption({
+        isRealtime: true,
+        creditsObserved: true,
+        rawCredits: [
+          {
+            id: '',
+            resetType: 'codex_rate_limits',
+            status: 'available',
+            grantedAt: '2026-12-01T00:00:00Z',
+            expiresAt: '2026-12-10T00:00:00Z',
+          },
+        ],
+        nowMs,
+      })
+    ).toMatchObject({ ok: false, reason: 'invalid_credit_payload', selectedCredit: null });
+
+    expect(
+      selectCodexResetCreditForConsumption({
+        isRealtime: true,
+        creditsObserved: true,
+        rawCredits: validRaw,
+        expectedAccountId: 'acct-1',
+        nowMs,
+        preferredCreditId: 'cred-missing',
+      })
+    ).toMatchObject({ ok: false, reason: 'selected_credit_unavailable', selectedCredit: null });
+  });
+
+  it('deduplicates identical duplicate ids and selects exact FEFO winner', () => {
+    const result = selectCodexResetCreditForConsumption({
+      isRealtime: true,
+      creditsObserved: true,
+      availableCount: 2,
+      rawCredits: [
+        {
+          id: 'cred-late',
+          resetType: 'codex_rate_limits',
+          status: 'available',
+          grantedAt: '2026-12-01T00:00:00Z',
+          expiresAt: '2026-12-15T00:00:00Z',
+        },
+        {
+          id: 'cred-early',
+          resetType: 'codex_rate_limits',
+          status: 'available',
+          grantedAt: '2026-12-02T00:00:00Z',
+          expiresAt: '2026-12-04T00:00:00Z',
+        },
+        {
+          id: 'cred-early',
+          resetType: 'codex_rate_limits',
+          status: 'available',
+          grantedAt: '2026-12-02T00:00:00Z',
+          expiresAt: '2026-12-04T00:00:00Z',
+        },
+      ],
+      nowMs,
+    });
+
+    expect(result.ok).toBe(true);
+    expect(result.selectedCredit?.id).toBe('cred-early');
+    expect(result.selectedWasEarliest).toBe(true);
+    expect(result.candidates.map((c) => c.id)).toEqual(['cred-early', 'cred-late']);
+  });
+
+  it('fails closed with invalid_credit_payload when a valid available card coexists with a malformed available card', () => {
+    const result = selectCodexResetCreditForConsumption({
+      isRealtime: true,
+      creditsObserved: true,
+      availableCount: 2,
+      rawCredits: [
+        {
+          id: 'cred-valid',
+          resetType: 'codex_rate_limits',
+          status: 'available',
+          grantedAt: '2026-12-01T00:00:00Z',
+          expiresAt: '2026-12-05T00:00:00Z',
+        },
+        {
+          id: 'cred-bad-expiry',
+          resetType: 'codex_rate_limits',
+          status: 'available',
+          grantedAt: '2026-12-01T00:00:00Z',
+          expiresAt: 'not-a-timestamp',
+        },
+      ],
+      nowMs,
+    });
+
+    expect(result.ok).toBe(false);
+    expect(result.reason).toBe('invalid_credit_payload');
+    expect(result.selectedCredit).toBeNull();
+  });
+});
+
+describe('reconcileCodexResetUnknownOutcome', () => {
+  const nowMs = Date.parse('2026-12-03T12:00:00Z');
+
+  it('returns confirmed_unconsumed when target credit remains available and unexpired', () => {
+    const res = reconcileCodexResetUnknownOutcome({
+      targetCreditId: 'cred-1',
+      verification: {
+        isRealtime: true,
+        creditsObserved: true,
+        availableCount: 1,
+        rawCredits: [
+          {
+            id: 'cred-1',
+            resetType: 'codex_rate_limits',
+            status: 'available',
+            grantedAt: '2026-12-01T00:00:00Z',
+            expiresAt: '2026-12-10T00:00:00Z',
+          },
+        ],
+      },
+      nowMs,
+    });
+    expect(res.status).toBe('confirmed_unconsumed');
+    expect(res.remainingCandidates.map((c) => c.id)).toEqual(['cred-1']);
+  });
+
+  it('returns target_redeemed_or_redeeming when rawCredits reports redeemed or redeeming', () => {
+    const res = reconcileCodexResetUnknownOutcome({
+      targetCreditId: 'cred-1',
+      verification: {
+        isRealtime: true,
+        creditsObserved: true,
+        availableCount: 1,
+        rawCredits: [
+          {
+            id: 'cred-1',
+            resetType: 'codex_rate_limits',
+            status: 'redeemed',
+            grantedAt: '2026-12-01T00:00:00Z',
+            expiresAt: '2026-12-10T00:00:00Z',
+            redeemedAt: '2026-12-03T11:59:59Z',
+          },
+          {
+            id: 'cred-2',
+            resetType: 'codex_rate_limits',
+            status: 'available',
+            grantedAt: '2026-12-02T00:00:00Z',
+            expiresAt: '2026-12-20T00:00:00Z',
+          },
+        ],
+      },
+      nowMs,
+    });
+    expect(res.status).toBe('target_redeemed_or_redeeming');
+    expect(res.remainingCandidates.map((c) => c.id)).toEqual(['cred-2']);
+  });
+
+  it('returns target_expired_or_unavailable when target credit expired in rawCredits', () => {
+    const res = reconcileCodexResetUnknownOutcome({
+      targetCreditId: 'cred-1',
+      verification: {
+        isRealtime: true,
+        creditsObserved: true,
+        availableCount: 0,
+        rawCredits: [
+          {
+            id: 'cred-1',
+            resetType: 'codex_rate_limits',
+            status: 'available',
+            grantedAt: '2026-11-01T00:00:00Z',
+            expiresAt: '2026-12-03T11:00:00Z',
+          },
+        ],
+      },
+      nowMs,
+    });
+    expect(res.status).toBe('target_expired_or_unavailable');
+  });
+
+  it('returns target_no_longer_available when target credit is omitted from live credits list', () => {
+    const res = reconcileCodexResetUnknownOutcome({
+      targetCreditId: 'cred-1',
+      verification: {
+        isRealtime: true,
+        creditsObserved: true,
+        availableCount: 0,
+        rawCredits: [],
+      },
+      nowMs,
+    });
+    expect(res.status).toBe('target_no_longer_available');
+  });
+
+  it('returns unresolved_unknown when verification failed, is non-realtime, count-only, or mismatched account', () => {
+    expect(
+      reconcileCodexResetUnknownOutcome({
+        targetCreditId: 'cred-1',
+        verification: null,
+        nowMs,
+      }).status
+    ).toBe('unresolved_unknown');
+
+    expect(
+      reconcileCodexResetUnknownOutcome({
+        targetCreditId: 'cred-1',
+        verification: {
+          error: '503 upstream unavailable',
+          isRealtime: false,
+          creditsObserved: false,
+        },
+        nowMs,
+      }).status
+    ).toBe('unresolved_unknown');
+
+    expect(
+      reconcileCodexResetUnknownOutcome({
+        targetCreditId: 'cred-1',
+        verification: {
+          isRealtime: true,
+          creditsObserved: true,
+          payloadAccountId: 'acct-other',
+          rawCredits: [],
+        },
+        expectedAccountId: 'acct-1',
+        nowMs,
+      }).status
+    ).toBe('unresolved_unknown');
+  });
+
+  it('returns unresolved_unknown when available_count=0 contradicts an available unexpired target credit', () => {
+    const res = reconcileCodexResetUnknownOutcome({
+      targetCreditId: 'cred-1',
+      verification: {
+        isRealtime: true,
+        creditsObserved: true,
+        availableCount: 0,
+        rawCredits: [
+          {
+            id: 'cred-1',
+            resetType: 'codex_rate_limits',
+            status: 'available',
+            grantedAt: '2026-12-01T00:00:00Z',
+            expiresAt: '2026-12-10T00:00:00Z',
+          },
+        ],
+      },
+      nowMs,
+    });
+    expect(res.status).toBe('unresolved_unknown');
+  });
+
+  it('distinguishes target_expired_or_unavailable from target_no_longer_available when omitted credit expired', () => {
+    const expiredOmitted = reconcileCodexResetUnknownOutcome({
+      targetCreditId: 'cred-1',
+      targetExpiresAtMs: nowMs - 1_000,
+      verification: {
+        isRealtime: true,
+        creditsObserved: true,
+        availableCount: 0,
+        rawCredits: [],
+      },
+      nowMs,
+    });
+    expect(expiredOmitted.status).toBe('target_expired_or_unavailable');
+
+    const unexpiredOmitted = reconcileCodexResetUnknownOutcome({
+      targetCreditId: 'cred-1',
+      targetExpiresAtMs: nowMs + 60_000,
+      verification: {
+        isRealtime: true,
+        creditsObserved: true,
+        availableCount: 0,
+        rawCredits: [],
+      },
+      nowMs,
+    });
+    expect(unexpiredOmitted.status).toBe('target_no_longer_available');
+  });
+
+  it('fails closed as unresolved_unknown when target is omitted from a truncated available list or payload has malformed available cards', () => {
+    const truncated = reconcileCodexResetUnknownOutcome({
+      targetCreditId: 'cred-target',
+      targetExpiresAtMs: nowMs + 60_000,
+      verification: {
+        isRealtime: true,
+        creditsObserved: true,
+        availableCount: 3,
+        rawCredits: [
+          {
+            id: 'cred-other-available',
+            resetType: 'codex_rate_limits',
+            status: 'available',
+            grantedAt: '2026-12-01T00:00:00Z',
+            expiresAt: '2026-12-06T00:00:00Z',
+          },
+          {
+            id: 'cred-old-redeemed-1',
+            resetType: 'codex_rate_limits',
+            status: 'redeemed',
+            grantedAt: '2026-11-01T00:00:00Z',
+            expiresAt: '2026-12-10T00:00:00Z',
+          },
+          {
+            id: 'cred-old-redeemed-2',
+            resetType: 'codex_rate_limits',
+            status: 'redeemed',
+            grantedAt: '2026-11-02T00:00:00Z',
+            expiresAt: '2026-12-11T00:00:00Z',
+          },
+        ],
+      },
+      nowMs,
+    });
+    expect(truncated.status).toBe('unresolved_unknown');
+
+    const malformed = reconcileCodexResetUnknownOutcome({
+      targetCreditId: 'cred-target',
+      targetExpiresAtMs: nowMs + 60_000,
+      verification: {
+        isRealtime: true,
+        creditsObserved: true,
+        availableCount: 2,
+        rawCredits: [
+          {
+            id: 'cred-other-available',
+            resetType: 'codex_rate_limits',
+            status: 'available',
+            grantedAt: '2026-12-01T00:00:00Z',
+            expiresAt: '2026-12-06T00:00:00Z',
+          },
+          {
+            id: 'cred-corrupt',
+            resetType: 'codex_rate_limits',
+            status: 'available',
+            grantedAt: '2026-12-01T00:00:00Z',
+            expiresAt: 'invalid-date',
+          },
+        ],
+      },
+      nowMs,
+    });
+    expect(malformed.status).toBe('unresolved_unknown');
   });
 });
 

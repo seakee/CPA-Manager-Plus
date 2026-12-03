@@ -28,6 +28,7 @@ import type {
 } from '@/utils/quota';
 import {
   buildCodexQuotaWindows,
+  compareConsumableCodexResetCredits,
   fetchAntigravityQuota,
   fetchClaudeQuota,
   fetchCodexQuota,
@@ -41,6 +42,7 @@ import {
   isCodexMainQuotaWindow,
   isCodexMainQuotaModelScope,
   isValidQuotaResetAtMs,
+  parseCodexResetCreditTimestampMs,
   resolveCodexUsageQuotaScope,
   resolveCodexPlanType,
   shouldClearInheritedCodexQuotaProgress,
@@ -600,6 +602,9 @@ export type CodexResetCreditExpiryInfo = {
   id: string;
   expiresAt: string;
   expiresAtMs: number;
+  grantedAtMs: number | null;
+  title?: string | null;
+  description?: string | null;
 };
 
 export const getSortedCodexResetCreditExpiries = (
@@ -607,18 +612,35 @@ export const getSortedCodexResetCreditExpiries = (
   nowMs = Date.now()
 ): CodexResetCreditExpiryInfo[] =>
   (credits ?? [])
-    .map((credit, index) => {
-      const expiresAt = String(credit.expiresAt ?? '').trim();
-      const expiresAtMs = expiresAt ? new Date(expiresAt).getTime() : Number.NaN;
-      if (!Number.isFinite(expiresAtMs) || expiresAtMs <= nowMs) return null;
-      return {
-        id: String(credit.id || index),
+    .map((credit) => {
+      const id = typeof credit.id === 'string' ? credit.id.trim() : '';
+      if (!id) return null;
+      const resetType =
+        typeof credit.resetType === 'string' ? credit.resetType.trim().toLowerCase() : '';
+      if (resetType && resetType !== 'codex_rate_limits') return null;
+      const status = typeof credit.status === 'string' ? credit.status.trim().toLowerCase() : '';
+      if (status && status !== 'available') return null;
+      const expiresAt = typeof credit.expiresAt === 'string' ? credit.expiresAt.trim() : '';
+      const expiresAtMs = parseCodexResetCreditTimestampMs(expiresAt);
+      if (expiresAtMs === null || expiresAtMs <= nowMs) return null;
+      const rawGrantedAt = typeof credit.grantedAt === 'string' ? credit.grantedAt.trim() : '';
+      let grantedAtMs: number | null = null;
+      if (rawGrantedAt) {
+        grantedAtMs = parseCodexResetCreditTimestampMs(rawGrantedAt);
+        if (grantedAtMs === null) return null;
+      }
+      const info: CodexResetCreditExpiryInfo = {
+        id,
         expiresAt,
         expiresAtMs,
+        grantedAtMs,
       };
+      if (credit.title !== undefined) info.title = credit.title;
+      if (credit.description !== undefined) info.description = credit.description;
+      return info;
     })
     .filter((credit): credit is CodexResetCreditExpiryInfo => Boolean(credit))
-    .sort((left, right) => left.expiresAtMs - right.expiresAtMs || left.id.localeCompare(right.id));
+    .sort(compareConsumableCodexResetCredits);
 
 export const CLAUDE_CONFIG: QuotaConfig<ClaudeQuotaState, ClaudeQuotaData> = {
   type: 'claude',
