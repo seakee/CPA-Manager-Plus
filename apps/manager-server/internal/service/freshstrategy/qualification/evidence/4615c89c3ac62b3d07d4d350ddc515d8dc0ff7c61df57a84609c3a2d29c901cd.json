@@ -1,0 +1,48 @@
+{
+  "schemaVersion": 1,
+  "contractId": "cpamp-cpa-v8-adoption-resource",
+  "revision": "fresh-legacy-client-api-keys-r1",
+  "candidate": {
+    "id": "CPA8-8.1.12-linux-amd64-plugin",
+    "os": "linux",
+    "arch": "amd64",
+    "platform": "linux/amd64",
+    "assetName": "CLIProxyAPI_8.1.12_linux_amd64.tar.gz",
+    "declaredSha256": "0632a5ddb077b2ed2e8be4545a555407d2117da2e976dd80ec200116817e42ec",
+    "artifactId": "sha256:7ab39886b124b7841534de2473cb56d2e06f3a645d9833b4e6587beb62f89c74"
+  },
+  "profiles": [
+    {
+      "id": "CPA8-ADOPT-RESOURCE-r1"
+    }
+  ],
+  "cases": [
+    {
+      "id": "fresh-legacy-client-api-keys-read",
+      "profileRefs": [
+        "CPA8-ADOPT-RESOURCE-r1"
+      ],
+      "proofScope": "source-read"
+    },
+    {
+      "id": "fresh-legacy-client-api-keys-replay",
+      "profileRefs": [
+        "CPA8-ADOPT-RESOURCE-r1"
+      ],
+      "proofScope": "destination-replay"
+    },
+    {
+      "id": "fresh-legacy-client-api-keys-verify",
+      "profileRefs": [
+        "CPA8-ADOPT-RESOURCE-r1"
+      ],
+      "proofScope": "destination-verify"
+    }
+  ],
+  "sourceClass": "legacy_managed",
+  "legacySource": {
+    "version": "v8.1.12",
+    "archiveSha256": "0632a5ddb077b2ed2e8be4545a555407d2117da2e976dd80ec200116817e42ec",
+    "binarySha256": "7ab39886b124b7841534de2473cb56d2e06f3a645d9833b4e6587beb62f89c74"
+  }
+}

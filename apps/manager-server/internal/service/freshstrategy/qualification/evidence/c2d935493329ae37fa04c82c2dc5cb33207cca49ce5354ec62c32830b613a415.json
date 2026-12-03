@@ -1,0 +1,22 @@
+{
+  "caseRef": "fresh-legacy-managed-stage-v8-r1",
+  "consumerImplementationSha256": "8b86b33537163681ae5b4b2ad85dfb7190e553cf3ac66f7a0b41f90730e56227",
+  "destinationVerified": true,
+  "gatewayPending": true,
+  "legacyArchiveSha256": "0632a5ddb077b2ed2e8be4545a555407d2117da2e976dd80ec200116817e42ec",
+  "legacyBinarySha256": "7ab39886b124b7841534de2473cb56d2e06f3a645d9833b4e6587beb62f89c74",
+  "legacyReadVerified": true,
+  "legacyVersion": "v8.1.12",
+  "platform": "linux/amd64",
+  "schemaVersion": 1,
+  "sourceClass": "legacy_managed",
+  "sourceHead": "5a4a780863268f8ecc3c7266675845a2b7fb71be",
+  "sourcePreserved": true,
+  "stagingV8Verified": true,
+  "targetArchiveSha256": "0632a5ddb077b2ed2e8be4545a555407d2117da2e976dd80ec200116817e42ec",
+  "targetArtifactId": "sha256:7ab39886b124b7841534de2473cb56d2e06f3a645d9833b4e6587beb62f89c74",
+  "targetBinarySha256": "7ab39886b124b7841534de2473cb56d2e06f3a645d9833b4e6587beb62f89c74",
+  "targetVersion": "v8.1.12",
+  "testedCommit": "5a4a780863268f8ecc3c7266675845a2b7fb71be",
+  "testedTree": "614139dcb0bc3d8c0740de9f89d675ccb5f2f798"
+}
