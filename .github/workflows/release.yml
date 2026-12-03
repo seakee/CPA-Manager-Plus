@@ -626,13 +626,23 @@ jobs:
             echo "dockerhub_enabled=${dockerhub_enabled}"
           } >> "${GITHUB_OUTPUT}"
 
+      - name: Require legacy GHCR publish credential
+        if: env.DRY_RUN != 'true'
+        env:
+          LEGACY_GHCR_TOKEN: ${{ secrets.LEGACY_GHCR_TOKEN }}
+        run: |
+          if [ -z "${LEGACY_GHCR_TOKEN}" ]; then
+            echo "LEGACY_GHCR_TOKEN is required to publish the v1 personal-account package." >&2
+            exit 1
+          fi
+
       - name: Login to GitHub Container Registry
         if: env.DRY_RUN != 'true'
         uses: docker/login-action@dbcb813823bdd20940b903addbd779551569679f # v4.6.0
         with:
           registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
+          username: seakee
+          password: ${{ secrets.LEGACY_GHCR_TOKEN }}
 
       - name: Login to Docker Hub
         if: env.DRY_RUN != 'true' && steps.docker_targets.outputs.dockerhub_enabled == 'true'
