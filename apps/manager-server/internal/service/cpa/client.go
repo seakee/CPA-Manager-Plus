@@ -95,6 +95,13 @@ func FetchManagementConfig(ctx context.Context, baseURL string, key string) (Man
 }
 
 func SetUsageStatisticsEnabled(ctx context.Context, baseURL string, key string, enabled bool) error {
+	normalizedURL := NormalizeBaseURL(baseURL)
+	if normalizedURL == "" {
+		return errors.New("CPA base URL cannot be empty")
+	}
+	if err := ValidateUpstreamHost(normalizedURL); err != nil {
+		return err
+	}
 	payload := map[string]bool{"value": enabled}
 	data, err := json.Marshal(payload)
 	if err != nil {
@@ -103,7 +110,7 @@ func SetUsageStatisticsEnabled(ctx context.Context, baseURL string, key string, 
 	req, err := http.NewRequestWithContext(
 		ctx,
 		http.MethodPut,
-		NormalizeBaseURL(baseURL)+"/v0/management/usage-statistics-enabled",
+		normalizedURL+"/v0/management/usage-statistics-enabled",
 		strings.NewReader(string(data)),
 	)
 	if err != nil {
