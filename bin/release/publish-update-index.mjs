@@ -64,7 +64,9 @@ export function verifyImage(inspected, info) {
       return (
         labels?.['org.opencontainers.image.revision'] !== info.release.source_commit ||
         labels?.['org.opencontainers.image.version'] !== tag.slice(1) ||
-        labels?.['org.opencontainers.image.source'] !== repository
+        ![repository, 'https://github.com/cpamp-hq/cpamp'].includes(
+          labels?.['org.opencontainers.image.source']
+        )
       );
     })
   )
@@ -100,10 +102,10 @@ export async function publishUpdateIndex({
   fetchImpl = fetch,
   exec = execFileSync,
 } = {}) {
-  if (env.GITHUB_REPOSITORY !== 'seakee/CPA-Manager-Plus') throw new Error('Unexpected repository');
+  if (env.GITHUB_REPOSITORY !== 'cpamp-hq/cpamp') throw new Error('Unexpected repository');
   const token = env.GITHUB_TOKEN;
   if (!token) throw new Error('Missing GitHub token');
-  const apiBase = 'https://api.github.com/repos/seakee/CPA-Manager-Plus';
+  const apiBase = 'https://api.github.com/repos/cpamp-hq/cpamp';
   const retryableMethods = new Set(['GET', 'PATCH']);
   const api = async (path, method = 'GET', body, allow404 = false) => {
     let res;
@@ -137,6 +139,23 @@ export async function publishUpdateIndex({
     return res.json();
   };
   const ref = await api('/git/ref/heads/update-channel', 'GET', undefined, true);
+  // Pin the shared update branch's tree before any release or registry mutation.
+  // Preserve all paths not owned by this v1 publication, including the v2 index.
+  let baseTree;
+  let hasStableVersion = false;
+  if (ref) {
+    const parent = await api('/git/commits/' + ref.object.sha);
+    baseTree = parent.tree?.sha;
+    if (!/^[0-9a-f]{40}$/.test(baseTree || ''))
+      throw new Error('Missing update-channel base tree');
+    const root = await api('/git/trees/' + baseTree);
+    if (root.sha !== baseTree || root.truncated || !Array.isArray(root.tree))
+      throw new Error('Invalid update-channel base tree');
+    const stableEntry = root.tree.find((entry) => entry.path === 'stable-version.txt');
+    if (stableEntry && stableEntry.type !== 'blob')
+      throw new Error('Invalid stable-version.txt entry');
+    hasStableVersion = Boolean(stableEntry);
+  }
   const read = async (path, fallback) => {
     if (!ref) return fallback;
     const file = await api('/contents/' + path + '?ref=' + ref.object.sha, 'GET', undefined, true);
@@ -156,7 +175,13 @@ export async function publishUpdateIndex({
   const withdraw = env.WITHDRAW_RELEASE || '',
     restore = env.RESTORE_RELEASE || '';
   if (withdraw && restore) throw new Error('Choose withdraw or restore');
-  for (const tag of [withdraw, restore].filter(Boolean)) parseVersion(tag);
+  // This index serves only legacy 1.x clients and images. Embedded v2
+  // releases have a different asset contract and their own update channel.
+  const isV1Tag = (tag) => /^v1\./.test(tag);
+  for (const tag of [withdraw, restore].filter(Boolean)) {
+    parseVersion(tag);
+    if (!isV1Tag(tag)) throw new Error('Withdraw/restore requires a v1 release tag');
+  }
   const releases = [];
   for (let page = 1; ; page++) {
     const batch = await api('/releases?per_page=100&page=' + page);
@@ -184,6 +209,7 @@ export async function publishUpdateIndex({
   const infos = [];
   for (const release of releases) {
     const tag = release.tag_name;
+    if (!isV1Tag(tag)) continue;
     // Historical releases lacking this asset are deliberately excluded.
     const asset = release.assets.find((a) => a.name === 'release-info.json');
     if (release.draft || !asset || withdrawn.includes(tag)) continue;
@@ -265,13 +291,19 @@ export async function publishUpdateIndex({
     // Minimal projection for POSIX installers without a JSON parser.
     ...(channels.stable ? { 'stable-version.txt': channels.stable.version + '\n' } : {}),
   };
+  const entries = Object.entries(files).map(([path, content]) => ({
+    path,
+    mode: '100644',
+    type: 'blob',
+    content,
+  }));
+  // An overlay retains omitted paths, so remove the old stable projection
+  // explicitly when the last stable recommendation is withdrawn.
+  if (!channels.stable && hasStableVersion)
+    entries.push({ path: 'stable-version.txt', mode: '100644', type: 'blob', sha: null });
   const tree = await api('/git/trees', 'POST', {
-    tree: Object.entries(files).map(([path, content]) => ({
-      path,
-      mode: '100644',
-      type: 'blob',
-      content,
-    })),
+    ...(baseTree ? { base_tree: baseTree } : {}),
+    tree: entries,
   });
   const commit = await api('/git/commits', 'POST', {
     message: 'chore(updates): refresh verified release channels',
