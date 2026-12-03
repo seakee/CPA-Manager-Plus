@@ -1277,9 +1277,9 @@ jobs:
             --release-json "${release_json}" \
             --prerelease "${EXPECTED_PRERELEASE}"
           jq -e --argjson expected "${EXPECTED_ASSET_MANIFEST}" '
-            .draft == false and
             . as $release |
             ($expected | map({key: .name, value: .}) | from_entries) as $expected_by_name |
+            ($release.draft == false) and
             ($release.assets | length == ($expected | length)) and
             ($release.assets | all(.[];
               .state == "uploaded" and
