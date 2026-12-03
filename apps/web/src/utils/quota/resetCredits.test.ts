@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   compareConsumableCodexResetCredits,
   formatCodexResetCreditShortId,
+  isTerminalCodexResetReconciliationStatus,
   normalizeCodexResetCreditsPayload,
   parseCodexResetCreditTimestampMs,
   reconcileCodexResetUnknownOutcome,
@@ -480,12 +481,77 @@ describe('compareConsumableCodexResetCredits & selectCodexResetCreditForConsumpt
     expect(result.reason).toBe('invalid_credit_payload');
     expect(result.selectedCredit).toBeNull();
   });
+
+  it('fails closed with incomplete_credit_details in auto_fefo when allowIncompleteList is false and availableCount exceeds returned candidates', () => {
+    const res = selectCodexResetCreditForConsumption({
+      isRealtime: true,
+      creditsObserved: true,
+      availableCount: 5,
+      rawCredits: [
+        {
+          id: 'c1',
+          resetType: 'codex_rate_limits',
+          status: 'available',
+          grantedAt: '',
+          expiresAt: '2026-12-10T00:00:00Z',
+        },
+        {
+          id: 'c2',
+          resetType: 'codex_rate_limits',
+          status: 'available',
+          grantedAt: '',
+          expiresAt: '2026-12-20T00:00:00Z',
+        },
+      ],
+      nowMs: Date.parse('2026-12-03T12:00:00Z'),
+      mode: 'auto_fefo',
+      allowIncompleteList: false,
+    });
+    expect(res.ok).toBe(false);
+    expect(res.reason).toBe('incomplete_credit_details');
+    expect(res.isListTruncated).toBe(true);
+    expect(res.observedCount).toBe(5);
+    expect(res.candidates).toHaveLength(2);
+    expect(res.selectedCredit).toBeNull();
+  });
+
+  it('allows truncated list when allowIncompleteList is true (manual selection) and marks selectedWasEarliest false', () => {
+    const res = selectCodexResetCreditForConsumption({
+      isRealtime: true,
+      creditsObserved: true,
+      availableCount: 5,
+      rawCredits: [
+        {
+          id: 'c1',
+          resetType: 'codex_rate_limits',
+          status: 'available',
+          grantedAt: '',
+          expiresAt: '2026-12-10T00:00:00Z',
+        },
+        {
+          id: 'c2',
+          resetType: 'codex_rate_limits',
+          status: 'available',
+          grantedAt: '',
+          expiresAt: '2026-12-20T00:00:00Z',
+        },
+      ],
+      nowMs: Date.parse('2026-12-03T12:00:00Z'),
+      mode: 'manual',
+      preferredCreditId: 'c1',
+      allowIncompleteList: true,
+    });
+    expect(res.ok).toBe(true);
+    expect(res.isListTruncated).toBe(true);
+    expect(res.selectedWasEarliest).toBe(false);
+    expect(res.selectedCredit?.id).toBe('c1');
+  });
 });
 
 describe('reconcileCodexResetUnknownOutcome', () => {
   const nowMs = Date.parse('2026-12-03T12:00:00Z');
 
-  it('returns confirmed_unconsumed when target credit remains available and unexpired', () => {
+  it('returns non-terminal still_available_unverified when target credit remains available and unexpired', () => {
     const res = reconcileCodexResetUnknownOutcome({
       targetCreditId: 'cred-1',
       verification: {
@@ -504,12 +570,13 @@ describe('reconcileCodexResetUnknownOutcome', () => {
       },
       nowMs,
     });
-    expect(res.status).toBe('confirmed_unconsumed');
+    expect(res.status).toBe('still_available_unverified');
+    expect(isTerminalCodexResetReconciliationStatus(res.status)).toBe(false);
     expect(res.remainingCandidates.map((c) => c.id)).toEqual(['cred-1']);
   });
 
-  it('returns target_redeemed_or_redeeming when rawCredits reports redeemed or redeeming', () => {
-    const res = reconcileCodexResetUnknownOutcome({
+  it('splits terminal target_redeemed from non-terminal target_redeeming', () => {
+    const redeemed = reconcileCodexResetUnknownOutcome({
       targetCreditId: 'cred-1',
       verification: {
         isRealtime: true,
@@ -535,11 +602,56 @@ describe('reconcileCodexResetUnknownOutcome', () => {
       },
       nowMs,
     });
-    expect(res.status).toBe('target_redeemed_or_redeeming');
-    expect(res.remainingCandidates.map((c) => c.id)).toEqual(['cred-2']);
+    expect(redeemed.status).toBe('target_redeemed');
+    expect(isTerminalCodexResetReconciliationStatus(redeemed.status)).toBe(true);
+    expect(redeemed.remainingCandidates.map((c) => c.id)).toEqual(['cred-2']);
+
+    const redeeming = reconcileCodexResetUnknownOutcome({
+      targetCreditId: 'cred-1',
+      verification: {
+        isRealtime: true,
+        creditsObserved: true,
+        availableCount: 1,
+        rawCredits: [
+          {
+            id: 'cred-1',
+            resetType: 'codex_rate_limits',
+            status: 'redeeming',
+            grantedAt: '2026-12-01T00:00:00Z',
+            expiresAt: '2026-12-10T00:00:00Z',
+            redeemStartedAt: '2026-12-03T11:59:55Z',
+          },
+        ],
+      },
+      nowMs,
+    });
+    expect(redeeming.status).toBe('target_redeeming');
+    expect(isTerminalCodexResetReconciliationStatus(redeeming.status)).toBe(false);
+
+    const redeemStartedOnly = reconcileCodexResetUnknownOutcome({
+      targetCreditId: 'cred-1',
+      verification: {
+        isRealtime: true,
+        creditsObserved: true,
+        availableCount: 1,
+        rawCredits: [
+          {
+            id: 'cred-1',
+            resetType: 'codex_rate_limits',
+            status: 'available',
+            grantedAt: '2026-12-01T00:00:00Z',
+            expiresAt: '2026-12-10T00:00:00Z',
+            redeemStartedAt: '2026-12-03T11:59:55Z',
+          },
+        ],
+      },
+      nowMs,
+    });
+    expect(redeemStartedOnly.status).toBe('target_redeeming');
+    expect(isTerminalCodexResetReconciliationStatus(redeemStartedOnly.status)).toBe(false);
   });
 
-  it('returns target_expired_or_unavailable when target credit expired in rawCredits', () => {
+  it('returns target_expired when target credit expired in rawCredits', () => {
     const res = reconcileCodexResetUnknownOutcome({
       targetCreditId: 'cred-1',
       verification: {
@@ -558,7 +670,8 @@ describe('reconcileCodexResetUnknownOutcome', () => {
       },
       nowMs,
     });
-    expect(res.status).toBe('target_expired_or_unavailable');
+    expect(res.status).toBe('target_expired');
+    expect(isTerminalCodexResetReconciliationStatus(res.status)).toBe(true);
   });
 
   it('returns target_no_longer_available when target credit is omitted from live credits list', () => {
@@ -573,6 +686,7 @@ describe('reconcileCodexResetUnknownOutcome', () => {
       nowMs,
     });
     expect(res.status).toBe('target_no_longer_available');
+    expect(isTerminalCodexResetReconciliationStatus(res.status)).toBe(true);
   });
 
   it('returns unresolved_unknown when verification failed, is non-realtime, count-only, or mismatched account', () => {
@@ -633,7 +747,7 @@ describe('reconcileCodexResetUnknownOutcome', () => {
     expect(res.status).toBe('unresolved_unknown');
   });
 
-  it('distinguishes target_expired_or_unavailable from target_no_longer_available when omitted credit expired', () => {
+  it('distinguishes target_expired from target_no_longer_available when omitted credit expired', () => {
     const expiredOmitted = reconcileCodexResetUnknownOutcome({
       targetCreditId: 'cred-1',
       targetExpiresAtMs: nowMs - 1_000,
@@ -645,7 +759,7 @@ describe('reconcileCodexResetUnknownOutcome', () => {
       },
       nowMs,
     });
-    expect(expiredOmitted.status).toBe('target_expired_or_unavailable');
+    expect(expiredOmitted.status).toBe('target_expired');
 
     const unexpiredOmitted = reconcileCodexResetUnknownOutcome({
       targetCreditId: 'cred-1',
@@ -724,6 +838,30 @@ describe('reconcileCodexResetUnknownOutcome', () => {
       nowMs,
     });
     expect(malformed.status).toBe('unresolved_unknown');
+  });
+
+  it('fails closed as unresolved_unknown when availableCount is 0 and a non-available row lacks an id', () => {
+    const result = reconcileCodexResetUnknownOutcome({
+      targetCreditId: 'cred-target',
+      targetExpiresAtMs: nowMs + 60_000,
+      verification: {
+        isRealtime: true,
+        creditsObserved: true,
+        availableCount: 0,
+        rawCredits: [
+          {
+            id: null,
+            resetType: 'codex_rate_limits',
+            status: 'redeeming',
+            grantedAt: '2026-12-01T00:00:00Z',
+            expiresAt: '2026-12-06T00:00:00Z',
+          },
+        ],
+      },
+      nowMs,
+    });
+    expect(result.status).toBe('unresolved_unknown');
+    expect(isTerminalCodexResetReconciliationStatus(result.status)).toBe(false);
   });
 });
 

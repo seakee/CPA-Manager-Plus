@@ -22,6 +22,13 @@ import { createScopedApiRequestConfig, type ApiClientRequestScope } from './clie
 
 export const CODEX_RESET_CREDITS_CONSUME_TIMEOUT_MS = 15_000;
 
+/**
+ * Parameters for consuming a specific Codex rate-limit reset credit.
+ *
+ * Both `creditId` and `redeemRequestId` must be non-empty strings (matching the
+ * upstream `openai/codex` non-empty string idempotency contract). UI flows
+ * generate RFC 4122 UUID v4 values via `createCodexRedeemRequestId()`.
+ */
 export interface ConsumeCodexResetCreditParams {
   creditId: string;
   redeemRequestId: string;
@@ -91,6 +98,10 @@ export const requestCodexUsagePayload = async (
   return payload;
 };
 
+/**
+ * Generates an RFC 4122 UUID v4 idempotency key for Codex reset-credit consumption.
+ * Uses `crypto.randomUUID()` when available, falling back to `crypto.getRandomValues()`.
+ */
 export const createCodexRedeemRequestId = (): string => {
   if (typeof globalThis.crypto?.randomUUID === 'function') {
     return globalThis.crypto.randomUUID();
@@ -183,6 +194,14 @@ const isUnsupportedCreditIdResponse = (
   return UNSUPPORTED_CREDIT_ID_SCHEMA_PATTERN.test(haystack);
 };
 
+/**
+ * Consumes an explicit Codex rate-limit reset credit via `/wham/rate-limit-reset-credits/consume`.
+ *
+ * Validates that `creditId` and `redeemRequestId` are non-empty strings (matching
+ * upstream's non-empty string contract; UI callers generate RFC 4122 UUID v4 values
+ * via `createCodexRedeemRequestId()`), always submits explicit `credit_id`, and
+ * never falls back to omitting `credit_id`.
+ */
 export const consumeCodexRateLimitResetCredit = async (
   file: AuthFileItem,
   params: ConsumeCodexResetCreditParams,

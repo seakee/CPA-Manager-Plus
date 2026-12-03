@@ -1,16 +1,18 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   CODEX_RESET_CREDIT_LOCK_TTL_MS,
-  CODEX_RESET_UNKNOWN_OUTCOME_GUARD_TTL_MS,
   acquireCodexResetCreditLock,
+  acquireCodexResetLockWithWebLock,
   buildCodexResetCreditLockKey,
-  clearCodexResetPendingUnknownOutcome,
-  getCodexResetPendingUnknownOutcome,
+  clearCodexResetPendingIntent,
+  createCodexResetTransactionId,
+  getCodexResetPendingIntent,
   isCodexResetCreditLocked,
-  recordCodexResetPendingUnknownOutcome,
+  recordCodexResetPendingIntent,
   releaseCodexResetCreditLock,
   renewCodexResetCreditLock,
   resetCodexResetCreditLocksForTests,
+  updateCodexResetPendingIntent,
 } from './resetCreditLock';
 
 const createMemoryStorage = (): Storage => {
@@ -171,69 +173,138 @@ describe('resetCreditLock', () => {
     expect(isCodexResetCreditLocked(lockKey, 10_000)).toBe(false);
   });
 
-  it('records, reads, expires, and clears pending unknown-outcome guards per account', () => {
+  it('persists cross-tab pending intents in localStorage without TTL expiry and enforces transactionId ownership', () => {
     const lockKey = buildCodexResetCreditLockKey({
       connectionFingerprint: 'conn-1',
-      accountId: 'acct-unknown',
+      accountId: 'acct-pending',
       storeKey: 'cred.json',
     });
+    const tx1 = createCodexResetTransactionId();
+    const tx2 = createCodexResetTransactionId();
 
-    const guard = recordCodexResetPendingUnknownOutcome(lockKey, {
+    const created = recordCodexResetPendingIntent(lockKey, {
+      transactionId: tx1,
+      ownerId: 'owner-1',
       creditId: 'cred-1',
       redeemRequestId: 'req-1',
+      accountId: 'acct-pending',
+      authIndex: 'auth-1',
+      expiresAtMs: 99_000_000,
+      status: 'in_flight',
       nowMs: 5_000,
     });
-    expect(guard).toMatchObject({
+    expect(created).toMatchObject({
       lockKey,
+      transactionId: tx1,
       creditId: 'cred-1',
       redeemRequestId: 'req-1',
+      status: 'in_flight',
+      createdAtMs: 5_000,
     });
 
-    expect(getCodexResetPendingUnknownOutcome(lockKey, 6_000)).toMatchObject({
-      creditId: 'cred-1',
-      redeemRequestId: 'req-1',
-    });
+    const rawStored = localStorage.getItem(`cpamp:codex-reset-pending:v2:${lockKey}`);
+    expect(rawStored).not.toBeNull();
 
+    // Pending intent never expires by TTL even after 30 days.
+    vi.useFakeTimers();
+    vi.setSystemTime(5_000 + 30 * 24 * 60 * 60 * 1000);
+    try {
+      expect(getCodexResetPendingIntent(lockKey)).toMatchObject({
+        transactionId: tx1,
+        creditId: 'cred-1',
+        redeemRequestId: 'req-1',
+        status: 'in_flight',
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+
+    // Non-owner update/clear must be rejected without touching tx1.
     expect(
-      getCodexResetPendingUnknownOutcome(
-        lockKey,
-        5_000 + CODEX_RESET_UNKNOWN_OUTCOME_GUARD_TTL_MS + 1
-      )
+      updateCodexResetPendingIntent(lockKey, tx2, {
+        status: 'still_available_unverified',
+      })
     ).toBeNull();
+    expect(clearCodexResetPendingIntent(lockKey, tx2)).toBe(false);
+    expect(getCodexResetPendingIntent(lockKey)?.status).toBe('in_flight');
 
-    recordCodexResetPendingUnknownOutcome(lockKey, {
-      creditId: 'cred-2',
-      redeemRequestId: 'req-2',
-      nowMs: 10_000,
+    // Owner update and clear succeed.
+    expect(
+      updateCodexResetPendingIntent(lockKey, tx1, {
+        status: 'still_available_unverified',
+        lastCheckedAtMs: 12_000,
+        lastObservedCreditStatus: 'available',
+      })
+    ).toMatchObject({
+      transactionId: tx1,
+      status: 'still_available_unverified',
+      lastCheckedAtMs: 12_000,
+      lastObservedCreditStatus: 'available',
     });
-    clearCodexResetPendingUnknownOutcome(lockKey);
-    expect(getCodexResetPendingUnknownOutcome(lockKey, 10_500)).toBeNull();
+    expect(getCodexResetPendingIntent(lockKey)).toMatchObject({
+      transactionId: tx1,
+      status: 'still_available_unverified',
+      lastCheckedAtMs: 12_000,
+      lastObservedCreditStatus: 'available',
+    });
+
+    expect(clearCodexResetPendingIntent(lockKey, tx1)).toBe(true);
+    expect(getCodexResetPendingIntent(lockKey)).toBeNull();
   });
 
-  it('fails closed when localStorage writes fail and drops stale in-memory lease when ownership is lost', () => {
+  it('degrades gracefully when localStorage throws SecurityError or QuotaExceededError and drops stale in-memory lease when lost', async () => {
     const lockKey = buildCodexResetCreditLockKey({
       connectionFingerprint: 'conn-1',
       accountId: 'acct-storage-fail',
       storeKey: 'cred.json',
     });
 
-    const throwingStorage: Storage = {
+    const throwingQuotaStorage: Storage = {
       length: 0,
       clear: () => undefined,
-      getItem: () => null,
+      getItem: () => {
+        throw new DOMException('blocked', 'SecurityError');
+      },
       key: () => null,
-      removeItem: () => undefined,
+      removeItem: () => {
+        throw new DOMException('blocked', 'SecurityError');
+      },
       setItem: () => {
-        throw new Error('QuotaExceededError');
+        throw new DOMException('quota exceeded', 'QuotaExceededError');
       },
     };
-    vi.stubGlobal('localStorage', throwingStorage);
-    const failedAcquire = acquireCodexResetCreditLock(lockKey, {
-      ownerId: 'owner-fail',
+    vi.stubGlobal('localStorage', throwingQuotaStorage);
+
+    const degradedAcquire = acquireCodexResetCreditLock(lockKey, {
+      ownerId: 'owner-degraded',
       nowMs: 1_000,
       ttlMs: 5_000,
     });
-    expect(failedAcquire.acquired).toBe(false);
+    expect(degradedAcquire.acquired).toBe(true);
+    expect(degradedAcquire.degradedStorage).toBe(true);
+    expect(degradedAcquire.lockMechanism).toBe('memory');
+    expect(degradedAcquire.renew(2_000)).toBe(true);
+    degradedAcquire.release();
+
+    // Pending intent also falls back cleanly to in-memory storage on SecurityError/QuotaExceededError.
+    const txFallback = createCodexResetTransactionId();
+    const fallbackIntent = recordCodexResetPendingIntent(lockKey, {
+      transactionId: txFallback,
+      ownerId: 'owner-degraded',
+      creditId: 'cred-mem',
+      redeemRequestId: 'req-mem',
+      authIndex: 'auth-mem',
+      status: 'in_flight',
+      nowMs: 3_000,
+    });
+    expect(fallbackIntent.creditId).toBe('cred-mem');
+    expect(getCodexResetPendingIntent(lockKey)).toMatchObject({
+      transactionId: txFallback,
+      creditId: 'cred-mem',
+      redeemRequestId: 'req-mem',
+    });
+    expect(clearCodexResetPendingIntent(lockKey, txFallback)).toBe(true);
+    expect(getCodexResetPendingIntent(lockKey)).toBeNull();
 
     // Restore working storage, acquire lock, then simulate takeover by another tab.
     const sharedStorage = createMemoryStorage();
@@ -244,6 +315,7 @@ describe('resetCreditLock', () => {
       ttlMs: 5_000,
     });
     expect(handle.acquired).toBe(true);
+    expect(handle.lockMechanism).toBe('local_storage');
 
     sharedStorage.setItem(
       `cpamp:codex-reset-credit-lock:${lockKey}`,
@@ -258,7 +330,7 @@ describe('resetCreditLock', () => {
     sharedStorage.removeItem(`cpamp:codex-reset-credit-lock:${lockKey}`);
     expect(handle.renew(2_600)).toBe(false);
 
-    // Storage write error during renewal must fail closed.
+    // Storage write error during renewal of a local_storage lock must fail closed.
     const handle2 = acquireCodexResetCreditLock(lockKey, {
       ownerId: 'owner-2',
       nowMs: 3_000,
@@ -270,5 +342,254 @@ describe('resetCreditLock', () => {
     });
     expect(handle2.renew(3_500)).toBe(false);
     handle2.release();
+  });
+
+  it('keeps newer write-degraded pending intent authoritative on QuotaExceededError and clears stale localStorage entry', () => {
+    const sharedStorage = createMemoryStorage();
+    vi.stubGlobal('localStorage', sharedStorage);
+
+    const lockKey = buildCodexResetCreditLockKey({
+      connectionFingerprint: 'conn-1',
+      accountId: 'acct-midflow-quota',
+      storeKey: 'cred.json',
+    });
+    const tx1 = createCodexResetTransactionId();
+    const tx2 = createCodexResetTransactionId();
+
+    recordCodexResetPendingIntent(lockKey, {
+      transactionId: tx1,
+      ownerId: 'owner-1',
+      creditId: 'cred-1',
+      redeemRequestId: 'req-1',
+      authIndex: 'auth-1',
+      status: 'still_available_unverified',
+      nowMs: 1_000,
+    });
+    expect(sharedStorage.getItem(`cpamp:codex-reset-pending:v2:${lockKey}`)).not.toBeNull();
+
+    // Mid-flow localStorage.setItem starts throwing QuotaExceededError while getItem/removeItem still work.
+    vi.spyOn(sharedStorage, 'setItem').mockImplementation(() => {
+      throw new DOMException('quota exceeded', 'QuotaExceededError');
+    });
+
+    const degradedTx2 = recordCodexResetPendingIntent(lockKey, {
+      transactionId: tx2,
+      ownerId: 'owner-2',
+      creditId: 'cred-1',
+      redeemRequestId: 'req-1',
+      authIndex: 'auth-1',
+      status: 'in_flight',
+      nowMs: 2_000,
+    });
+    expect(degradedTx2.transactionId).toBe(tx2);
+
+    // Reading must return newer in-memory tx2 rather than overwriting with stale localStorage tx1.
+    expect(getCodexResetPendingIntent(lockKey)).toMatchObject({
+      transactionId: tx2,
+      status: 'in_flight',
+    });
+
+    // Clearing by tx2 must succeed and remove BOTH in-memory fallback and stale localStorage key.
+    expect(clearCodexResetPendingIntent(lockKey, tx2)).toBe(true);
+    expect(sharedStorage.getItem(`cpamp:codex-reset-pending:v2:${lockKey}`)).toBeNull();
+    expect(getCodexResetPendingIntent(lockKey)).toBeNull();
+  });
+
+  it('enforces atomic contention with Web Locks API and degrades storage errors while retaining exclusive lock', async () => {
+    const heldWebLocks = new Set<string>();
+    const requestMock = vi.fn(
+      async (
+        name: string,
+        options: LockOptions,
+        callback: (lock: Lock | null) => Promise<unknown>
+      ) => {
+        if (options.ifAvailable && heldWebLocks.has(name)) {
+          return await callback(null);
+        }
+        heldWebLocks.add(name);
+        try {
+          return await callback({ name, mode: options.mode ?? 'exclusive' });
+        } finally {
+          heldWebLocks.delete(name);
+        }
+      }
+    );
+    vi.stubGlobal('navigator', {
+      locks: {
+        request: requestMock,
+      },
+    });
+
+    const lockKey = buildCodexResetCreditLockKey({
+      connectionFingerprint: 'conn-1',
+      accountId: 'acct-weblock',
+      storeKey: 'cred.json',
+    });
+
+    const [first, second] = await Promise.all([
+      acquireCodexResetLockWithWebLock(lockKey, { ownerId: 'tab-1' }),
+      acquireCodexResetLockWithWebLock(lockKey, { ownerId: 'tab-2' }),
+    ]);
+
+    expect(first.acquired).toBe(true);
+    expect(first.lockMechanism).toBe('web_locks');
+    expect(second.acquired).toBe(false);
+    expect(second.reason).toBe('web_lock_busy');
+
+    first.release();
+    // Await the actual Web Lock holder promise instead of a timer.
+    await requestMock.mock.results[0]?.value;
+
+    // Unexpired localStorage lease from a non-Web-Locks tab still blocks acquisition.
+    localStorage.setItem(
+      `cpamp:codex-reset-credit-lock:${lockKey}`,
+      JSON.stringify({
+        ownerId: 'legacy-tab',
+        acquiredAtMs: Date.now(),
+        expiresAtMs: Date.now() + 30_000,
+      })
+    );
+    const blockedByLegacyStorage = await acquireCodexResetLockWithWebLock(lockKey, {
+      ownerId: 'tab-blocked',
+    });
+    expect(blockedByLegacyStorage.acquired).toBe(false);
+    expect(blockedByLegacyStorage.reason).toBe('local_storage_busy');
+    localStorage.removeItem(`cpamp:codex-reset-credit-lock:${lockKey}`);
+
+    vi.spyOn(localStorage, 'setItem').mockImplementation(() => {
+      throw new DOMException('QuotaExceededError', 'QuotaExceededError');
+    });
+    const degradedWebLock = await acquireCodexResetLockWithWebLock(lockKey, {
+      ownerId: 'tab-3',
+    });
+    expect(degradedWebLock.acquired).toBe(true);
+    expect(degradedWebLock.lockMechanism).toBe('web_locks');
+    expect(degradedWebLock.degradedStorage).toBe(true);
+    expect(degradedWebLock.renew()).toBe(true);
+    degradedWebLock.release();
+  });
+
+  it('handles interleaved localStorage fallback acquisition and shared pending intent visibility after lease expiry', async () => {
+    // Simulate environment without navigator.locks (localStorage fallback).
+    vi.stubGlobal('navigator', {});
+    const lockKey = buildCodexResetCreditLockKey({
+      connectionFingerprint: 'conn-1',
+      accountId: 'acct-interleaved',
+      storeKey: 'cred.json',
+    });
+    // Simulate Tab 1 (separate process/tab) having persisted an active lock lease and pending intent in shared localStorage.
+    const txTab1 = createCodexResetTransactionId();
+    localStorage.setItem(
+      `cpamp:codex-reset-credit-lock:${lockKey}`,
+      JSON.stringify({
+        ownerId: 'tab-1',
+        acquiredAtMs: 1_000,
+        expiresAtMs: 6_000,
+      })
+    );
+    localStorage.setItem(
+      `cpamp:codex-reset-pending:v2:${lockKey}`,
+      JSON.stringify({
+        lockKey,
+        transactionId: txTab1,
+        ownerId: 'tab-1',
+        creditId: 'cred-interleaved',
+        redeemRequestId: 'req-interleaved',
+        accountId: 'acct-interleaved',
+        authIndex: 'auth-interleaved',
+        expiresAtMs: null,
+        status: 'in_flight',
+        createdAtMs: 1_100,
+        updatedAtMs: 1_100,
+        lastCheckedAtMs: 1_100,
+        lastObservedCreditStatus: 'available',
+      })
+    );
+
+    // Interleaved acquisition from Tab 2 while Tab 1 lease is unexpired is blocked by localStorage.
+    const tab2Blocked = await acquireCodexResetLockWithWebLock(lockKey, {
+      ownerId: 'tab-2',
+      nowMs: 3_000,
+      ttlMs: 5_000,
+    });
+    expect(tab2Blocked.acquired).toBe(false);
+    expect(tab2Blocked.reason).toBe('local_storage_busy');
+
+    // After Tab 1 lease expires (6_000), Tab 2 can acquire the lock,
+    // while Tab 1's pending intent remains visible in shared localStorage!
+    const tab2Takeover = await acquireCodexResetLockWithWebLock(lockKey, {
+      ownerId: 'tab-2',
+      nowMs: 7_000,
+      ttlMs: 5_000,
+    });
+    expect(tab2Takeover.acquired).toBe(true);
+    expect(tab2Takeover.lockMechanism).toBe('local_storage');
+    expect(getCodexResetPendingIntent(lockKey)).toMatchObject({
+      transactionId: txTab1,
+      creditId: 'cred-interleaved',
+      redeemRequestId: 'req-interleaved',
+      status: 'in_flight',
+    });
+    tab2Takeover.release();
+  });
+
+  it('keeps in-memory ownership paired with a live Web Lock past lease TTL until released', async () => {
+    const heldNames = new Set<string>();
+    vi.stubGlobal('navigator', {
+      locks: {
+        request: (
+          name: string,
+          options: { ifAvailable?: boolean; mode?: 'exclusive' | 'shared' },
+          callback: (lock: { name: string; mode: string } | null) => Promise<void> | void
+        ) => {
+          if (heldNames.has(name)) {
+            return options.ifAvailable ? Promise.resolve(callback(null)) : Promise.resolve();
+          }
+          heldNames.add(name);
+          return Promise.resolve(callback({ name, mode: options.mode ?? 'exclusive' })).finally(
+            () => {
+              heldNames.delete(name);
+            }
+          );
+        },
+      },
+    });
+
+    const lockKey = buildCodexResetCreditLockKey({
+      connectionFingerprint: 'conn-1',
+      accountId: 'acct-weblock-ttl',
+      storeKey: 'cred.json',
+    });
+    const first = await acquireCodexResetLockWithWebLock(lockKey, {
+      ownerId: 'owner-1',
+      nowMs: 1_000,
+      ttlMs: 5_000,
+    });
+    expect(first.acquired).toBe(true);
+    expect(first.lockMechanism).toBe('web_locks');
+
+    // Past nominal lease TTL (6_000), the live Web Lock must still be recognized as active
+    // and must not evict owner-1's in-memory record on contention checks.
+    expect(isCodexResetCreditLocked(lockKey, 10_000)).toBe(true);
+    const contended = await acquireCodexResetLockWithWebLock(lockKey, {
+      ownerId: 'owner-2',
+      nowMs: 10_000,
+      ttlMs: 5_000,
+    });
+    expect(contended.acquired).toBe(false);
+    expect(contended.reason).toBe('web_lock_busy');
+    expect(first.renew(10_500)).toBe(true);
+
+    first.release();
+    await Promise.resolve();
+    expect(heldNames.size).toBe(0);
+
+    const afterRelease = await acquireCodexResetLockWithWebLock(lockKey, {
+      ownerId: 'owner-2',
+      nowMs: 11_000,
+      ttlMs: 5_000,
+    });
+    expect(afterRelease.acquired).toBe(true);
+    afterRelease.release();
   });
 });

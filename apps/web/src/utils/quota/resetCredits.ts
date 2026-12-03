@@ -7,6 +7,7 @@ import type {
   CodexResetCreditSelectionResult,
   CodexResetCreditsSummary,
   CodexResetUnknownReconciliationResult,
+  CodexResetUnknownReconciliationStatus,
 } from '@/types';
 import { normalizeNumberValue, normalizeStringValue } from './parsers';
 
@@ -324,12 +325,14 @@ export interface SelectCodexResetCreditInput {
   nowMs?: number;
   mode?: CodexResetCreditSelectionMode;
   preferredCreditId?: string | null;
+  allowIncompleteList?: boolean;
 }
 
 const buildFailedSelection = (
   mode: CodexResetCreditSelectionMode,
   reason: CodexResetCreditSelectionFailureReason,
-  candidates: CodexConsumableResetCredit[] = []
+  candidates: CodexConsumableResetCredit[] = [],
+  options?: { isListTruncated?: boolean; observedCount?: number | null }
 ): CodexResetCreditSelectionResult => ({
   ok: false,
   mode,
@@ -337,6 +340,8 @@ const buildFailedSelection = (
   candidates,
   earliestCredit: candidates[0] ?? null,
   selectedWasEarliest: false,
+  isListTruncated: options?.isListTruncated ?? false,
+  observedCount: options?.observedCount ?? null,
   reason,
 });
 
@@ -380,25 +385,22 @@ export const selectCodexResetCreditForConsumption = (
   const nowMs = input.nowMs ?? Date.now();
   const expectedAccountId = normalizeStringValue(input.expectedAccountId);
   const payloadAccountId = normalizeStringValue(input.payloadAccountId);
+  const observedCount =
+    typeof input.availableCount === 'number' && Number.isFinite(input.availableCount)
+      ? input.availableCount
+      : null;
 
   if (!input.isRealtime) {
-    return buildFailedSelection(mode, 'not_realtime');
+    return buildFailedSelection(mode, 'not_realtime', [], { observedCount });
   }
   if (input.invalidPayload) {
-    return buildFailedSelection(mode, 'invalid_payload');
+    return buildFailedSelection(mode, 'invalid_payload', [], { observedCount });
   }
   if (!input.creditsObserved) {
-    return buildFailedSelection(mode, 'count_only_no_details');
+    return buildFailedSelection(mode, 'count_only_no_details', [], { observedCount });
   }
   if (expectedAccountId && payloadAccountId && payloadAccountId !== expectedAccountId) {
-    return buildFailedSelection(mode, 'account_mismatch');
-  }
-  if (
-    typeof input.availableCount === 'number' &&
-    Number.isFinite(input.availableCount) &&
-    input.availableCount <= 0
-  ) {
-    return buildFailedSelection(mode, 'no_valid_credits');
+    return buildFailedSelection(mode, 'account_mismatch', [], { observedCount });
   }
 
   const observations = toObservationList(input.rawCredits, input.credits);
@@ -406,14 +408,15 @@ export const selectCodexResetCreditForConsumption = (
   const candidates: CodexConsumableResetCredit[] = [];
   let hasMalformedCandidate = false;
   let hasExpiredAvailableCredit = false;
+  let expiredAvailableCount = 0;
 
   for (const obs of observations) {
     const obsAccountId = normalizeStringValue(obs.accountId);
     if (obsAccountId === '__conflicting__') {
-      return buildFailedSelection(mode, 'account_mismatch');
+      return buildFailedSelection(mode, 'account_mismatch', [], { observedCount });
     }
     if (expectedAccountId && obsAccountId && obsAccountId !== expectedAccountId) {
-      return buildFailedSelection(mode, 'account_mismatch');
+      return buildFailedSelection(mode, 'account_mismatch', [], { observedCount });
     }
 
     const id = normalizeStringValue(obs.id);
@@ -422,7 +425,7 @@ export const selectCodexResetCreditForConsumption = (
       const previousFingerprint = seenById.get(id);
       if (previousFingerprint !== undefined) {
         if (previousFingerprint !== fingerprint) {
-          return buildFailedSelection(mode, 'duplicate_conflicting_id');
+          return buildFailedSelection(mode, 'duplicate_conflicting_id', [], { observedCount });
         }
         continue;
       }
@@ -465,6 +468,7 @@ export const selectCodexResetCreditForConsumption = (
 
     if (expiresAtMs <= nowMs) {
       hasExpiredAvailableCredit = true;
+      expiredAvailableCount += 1;
       continue;
     }
 
@@ -490,25 +494,64 @@ export const selectCodexResetCreditForConsumption = (
   // Fail closed whenever any available codex_rate_limits card is malformed, even if
   // other valid cards exist: an unreadable card could expire earlier than visible cards.
   if (hasMalformedCandidate) {
-    return buildFailedSelection(mode, 'invalid_credit_payload');
+    return buildFailedSelection(mode, 'invalid_credit_payload', [], { observedCount });
   }
 
+  if (observedCount !== null && observedCount <= 0) {
+    return buildFailedSelection(mode, 'no_valid_credits', [], {
+      isListTruncated: false,
+      observedCount,
+    });
+  }
+
+  const isListTruncated = observedCount !== null && observedCount > candidates.length;
+  const hasRequestedCreditId =
+    input.preferredCreditId !== undefined && input.preferredCreditId !== null;
+  const allowIncompleteList = input.allowIncompleteList === true;
+
   if (candidates.length === 0) {
-    if (hasExpiredAvailableCredit) {
-      return buildFailedSelection(mode, 'all_credits_expired');
+    if (
+      hasExpiredAvailableCredit &&
+      (observedCount === null || observedCount <= expiredAvailableCount)
+    ) {
+      return buildFailedSelection(mode, 'all_credits_expired', [], {
+        isListTruncated: false,
+        observedCount,
+      });
     }
-    return buildFailedSelection(mode, 'no_valid_credits');
+    if (isListTruncated && !hasRequestedCreditId && !allowIncompleteList) {
+      return buildFailedSelection(mode, 'incomplete_credit_details', [], {
+        isListTruncated: true,
+        observedCount,
+      });
+    }
+    if (hasExpiredAvailableCredit) {
+      return buildFailedSelection(mode, 'all_credits_expired', [], {
+        isListTruncated,
+        observedCount,
+      });
+    }
+    return buildFailedSelection(mode, 'no_valid_credits', [], {
+      isListTruncated,
+      observedCount,
+    });
   }
 
   const earliestCredit = candidates[0];
-  if (input.preferredCreditId !== undefined && input.preferredCreditId !== null) {
-    const preferredId = input.preferredCreditId.trim();
+  if (hasRequestedCreditId) {
+    const preferredId = (input.preferredCreditId ?? '').trim();
     if (!preferredId) {
-      return buildFailedSelection(mode, 'selected_credit_unavailable', candidates);
+      return buildFailedSelection(mode, 'selected_credit_unavailable', candidates, {
+        isListTruncated,
+        observedCount,
+      });
     }
     const matched = candidates.find((candidate) => candidate.id === preferredId) ?? null;
     if (!matched) {
-      return buildFailedSelection(mode, 'selected_credit_unavailable', candidates);
+      return buildFailedSelection(mode, 'selected_credit_unavailable', candidates, {
+        isListTruncated,
+        observedCount,
+      });
     }
     return {
       ok: true,
@@ -516,12 +559,24 @@ export const selectCodexResetCreditForConsumption = (
       selectedCredit: matched,
       candidates,
       earliestCredit,
-      selectedWasEarliest: matched.id === earliestCredit.id,
+      selectedWasEarliest: !isListTruncated && matched.id === earliestCredit.id,
+      isListTruncated,
+      observedCount,
     };
   }
 
+  if (isListTruncated && !allowIncompleteList) {
+    return buildFailedSelection(mode, 'incomplete_credit_details', candidates, {
+      isListTruncated: true,
+      observedCount,
+    });
+  }
+
   if (mode === 'manual') {
-    return buildFailedSelection(mode, 'selected_credit_unavailable', candidates);
+    return buildFailedSelection(mode, 'selected_credit_unavailable', candidates, {
+      isListTruncated,
+      observedCount,
+    });
   }
 
   return {
@@ -530,7 +585,9 @@ export const selectCodexResetCreditForConsumption = (
     selectedCredit: earliestCredit,
     candidates,
     earliestCredit,
-    selectedWasEarliest: true,
+    selectedWasEarliest: !isListTruncated,
+    isListTruncated,
+    observedCount,
   };
 };
 
@@ -550,6 +607,13 @@ export interface ReconcileCodexResetUnknownOutcomeInput {
   expectedAccountId?: string | null;
   nowMs?: number;
 }
+
+export const isTerminalCodexResetReconciliationStatus = (
+  status: CodexResetUnknownReconciliationStatus
+): boolean =>
+  status === 'target_redeemed' ||
+  status === 'target_expired' ||
+  status === 'target_no_longer_available';
 
 export const reconcileCodexResetUnknownOutcome = (
   input: ReconcileCodexResetUnknownOutcomeInput
@@ -585,6 +649,7 @@ export const reconcileCodexResetUnknownOutcome = (
     expectedAccountId: input.expectedAccountId,
     nowMs,
     mode: 'auto_fefo',
+    allowIncompleteList: true,
   });
 
   if (
@@ -609,28 +674,72 @@ export const reconcileCodexResetUnknownOutcome = (
     (candidate) => candidate.id === targetCreditId
   );
 
-  if (stillConsumable) {
-    return {
-      status: 'confirmed_unconsumed',
-      targetCreditId,
-      matchedObservation,
-      remainingCandidates: selection.candidates,
-    };
-  }
-
   if (matchedObservation) {
     const status = normalizeStringValue(matchedObservation.status)?.toLowerCase() ?? '';
     const resetType = normalizeStringValue(matchedObservation.resetType)?.toLowerCase() ?? '';
     const obsExpiresAtMs = parseCodexResetCreditTimestampMs(matchedObservation.expiresAt);
+    const hasRedeemedAt = Boolean(normalizeStringValue(matchedObservation.redeemedAt));
+    const hasRedeemStartedAt = Boolean(normalizeStringValue(matchedObservation.redeemStartedAt));
 
-    if (
-      status === 'redeemed' ||
-      status === 'redeeming' ||
-      Boolean(normalizeStringValue(matchedObservation.redeemedAt)) ||
-      Boolean(normalizeStringValue(matchedObservation.redeemStartedAt))
-    ) {
+    if (status === 'redeemed') {
       return {
-        status: 'target_redeemed_or_redeeming',
+        status: 'target_redeemed',
+        targetCreditId,
+        matchedObservation,
+        remainingCandidates: selection.candidates,
+      };
+    }
+
+    if (status === 'redeeming') {
+      return {
+        status: 'target_redeeming',
+        targetCreditId,
+        matchedObservation,
+        remainingCandidates: selection.candidates,
+      };
+    }
+
+    if (hasRedeemStartedAt && !hasRedeemedAt && status !== 'expired') {
+      return {
+        status: 'target_redeeming',
+        targetCreditId,
+        matchedObservation,
+        remainingCandidates: selection.candidates,
+      };
+    }
+
+    if (status === CODEX_CREDIT_STATUS_AVAILABLE && hasRedeemedAt) {
+      return {
+        status: 'unresolved_unknown',
+        targetCreditId,
+        matchedObservation,
+        remainingCandidates: selection.candidates,
+      };
+    }
+
+    if (status === '' && hasRedeemedAt) {
+      return {
+        status: 'target_redeemed',
+        targetCreditId,
+        matchedObservation,
+        remainingCandidates: selection.candidates,
+      };
+    }
+
+    if (status === 'expired' || (obsExpiresAtMs !== null && obsExpiresAtMs <= nowMs)) {
+      return {
+        status: 'target_expired',
+        targetCreditId,
+        matchedObservation,
+        remainingCandidates: selection.candidates,
+      };
+    }
+
+    if (stillConsumable) {
+      // A single available observation after an uncertain POST does NOT prove the
+      // previous request will not complete upstream; keep the guard active.
+      return {
+        status: 'still_available_unverified',
         targetCreditId,
         matchedObservation,
         remainingCandidates: selection.candidates,
@@ -644,7 +753,7 @@ export const reconcileCodexResetUnknownOutcome = (
       obsExpiresAtMs > nowMs
     ) {
       // Contradictory state (e.g., available_count=0 while target card still reports available
-      // & unexpired, or malformed granted_at): fail closed as unresolved_unknown.
+      // & unexpired): fail closed as unresolved_unknown.
       return {
         status: 'unresolved_unknown',
         targetCreditId,
@@ -654,13 +763,14 @@ export const reconcileCodexResetUnknownOutcome = (
     }
 
     if (
-      status === 'expired' ||
-      (obsExpiresAtMs !== null && obsExpiresAtMs <= nowMs) ||
-      (status !== '' && status !== CODEX_CREDIT_STATUS_AVAILABLE) ||
-      (resetType !== '' && resetType !== CODEX_RATE_LIMITS_RESET_TYPE)
+      typeof input.targetExpiresAtMs === 'number' &&
+      Number.isFinite(input.targetExpiresAtMs) &&
+      input.targetExpiresAtMs <= nowMs &&
+      status !== CODEX_CREDIT_STATUS_AVAILABLE &&
+      status !== 'redeeming'
     ) {
       return {
-        status: 'target_expired_or_unavailable',
+        status: 'target_expired',
         targetCreditId,
         matchedObservation,
         remainingCandidates: selection.candidates,
@@ -675,13 +785,24 @@ export const reconcileCodexResetUnknownOutcome = (
     };
   }
 
+  if (observations.some((obs) => !normalizeStringValue(obs.id))) {
+    // A missing-id entry (even when availableCount === 0 or status is non-available such as
+    // redeeming) could correspond to the target credit; fail closed as unresolved_unknown.
+    return {
+      status: 'unresolved_unknown',
+      targetCreditId,
+      matchedObservation: null,
+      remainingCandidates: selection.candidates,
+    };
+  }
+
   if (
     typeof input.targetExpiresAtMs === 'number' &&
     Number.isFinite(input.targetExpiresAtMs) &&
     input.targetExpiresAtMs <= nowMs
   ) {
     return {
-      status: 'target_expired_or_unavailable',
+      status: 'target_expired',
       targetCreditId,
       matchedObservation: null,
       remainingCandidates: selection.candidates,
@@ -694,7 +815,7 @@ export const reconcileCodexResetUnknownOutcome = (
     verification.availableCount > selection.candidates.length
   ) {
     // Upstream reports more available credits than the valid available cards returned;
-    // treat a missing target in a potentially truncated list as unresolved_unknown.
+    // treat a missing target in a truncated list as unresolved_unknown.
     return {
       status: 'unresolved_unknown',
       targetCreditId,

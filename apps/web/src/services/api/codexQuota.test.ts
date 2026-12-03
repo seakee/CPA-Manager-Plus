@@ -464,4 +464,30 @@ describe('consumeCodexRateLimitResetCredit', () => {
       consumedCreditMismatch: true,
     });
   });
+
+  it('accepts arbitrary non-empty string redeem_request_id per upstream contract while rejecting empty or whitespace', async () => {
+    const file = { name: 'codex.json', type: 'codex', authIndex: 'auth-1' };
+    await expect(
+      consumeCodexRateLimitResetCredit(file, { creditId: 'cred-1', redeemRequestId: '   ' })
+    ).rejects.toThrow();
+
+    mocks.request.mockResolvedValueOnce({
+      statusCode: 200,
+      hasStatusCode: true,
+      header: {},
+      bodyText: '{"code":"reset","credit":{"id":"cred-1"}}',
+      body: { code: 'reset', credit: { id: 'cred-1' } },
+    });
+
+    const res = await consumeCodexRateLimitResetCredit(file, {
+      creditId: 'cred-1',
+      redeemRequestId: '  non-uuid-idempotency-key-42  ',
+    });
+    expect(res.outcome).toBe('reset');
+    expect(res.redeemRequestId).toBe('non-uuid-idempotency-key-42');
+    expect(JSON.parse(mocks.request.mock.calls[0][0].data)).toEqual({
+      redeem_request_id: 'non-uuid-idempotency-key-42',
+      credit_id: 'cred-1',
+    });
+  });
 });
