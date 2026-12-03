@@ -109,6 +109,7 @@ export interface UpdateStatus {
   current_version: string;
   source_commit: string;
   deployment_variant?: DeploymentVariant;
+  host_platform?: string;
   base_image_version?: string;
   active_slot?: string;
   channel_preference: UpdateChannel;

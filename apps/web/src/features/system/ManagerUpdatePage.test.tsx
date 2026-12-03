@@ -6505,4 +6505,186 @@ describe('ManagerUpdatePage', () => {
     });
     expect(text(drawer())).toContain('manager_updates.drawer_dropzone_title');
   });
+
+  it('selects matching linux/arm64 slot asset size and enables direct slot upgrade on dual-arch releases', async () => {
+    const target = release('v2.0.0-beta.3');
+    target.distribution.slot = {
+      assets: [
+        {
+          name: 'cpamp-slot_v2.0.0-beta.3_linux_amd64.tar.gz',
+          platform: 'linux/amd64',
+          sha256: 'sha256:' + 'c'.repeat(64),
+          size: 1024 * 1024,
+          min_base_epoch: 1,
+          schema_generation: 1,
+        },
+        {
+          name: 'cpamp-slot_v2.0.0-beta.3_linux_arm64.tar.gz',
+          platform: 'linux/arm64',
+          sha256: 'sha256:' + 'd'.repeat(64),
+          size: Math.round(3.5 * 1024 * 1024),
+          min_base_epoch: 1,
+          schema_generation: 1,
+        },
+      ],
+    };
+    mocks.updates.status = {
+      ...mocks.updates.status!,
+      host_platform: 'linux/arm64',
+      target,
+      self_update: {
+        supported: true,
+        state: 'none',
+        active_slot: '',
+        base_version: 'v2.0.0-beta.2',
+        rollback_available: false,
+        rollback_target_version: '',
+        rollback_same_schema: true,
+        rollback_blocked_reason: '',
+        staged_slots: [],
+        prepare_operation: null,
+        last_failure_code: '',
+        last_rolled_back_slot: '',
+        cdn_presets: ['https://ghfast.top/'],
+      },
+    };
+    await renderPage();
+    const cpampCard = renderer!.root.findByProps({ 'aria-labelledby': 'cpamp-update-title' });
+    const content = text(cpampCard);
+    expect(content).toContain('3.5 MB');
+    expect(content).not.toContain('1.0 MB');
+    expect(
+      cpampCard.findAll(
+        (node) => node.type === 'button' && text(node).includes('manager_updates.slot_source_github')
+      )
+    ).toHaveLength(1);
+  });
+
+  it('disables direct slot upgrade and omits amd64 slot size when host_platform is linux/arm64 and release only ships linux/amd64 slot', async () => {
+    const target = release('v2.0.0-beta.2');
+    mocks.updates.status = {
+      ...mocks.updates.status!,
+      host_platform: 'linux/arm64',
+      target,
+      self_update: {
+        supported: true,
+        state: 'none',
+        active_slot: '',
+        base_version: 'v2.0.0-beta.1',
+        rollback_available: false,
+        rollback_target_version: '',
+        rollback_same_schema: true,
+        rollback_blocked_reason: '',
+        staged_slots: [],
+        prepare_operation: null,
+        last_failure_code: '',
+        last_rolled_back_slot: '',
+        cdn_presets: ['https://ghfast.top/'],
+      },
+    };
+    await renderPage();
+    const cpampCard = renderer!.root.findByProps({ 'aria-labelledby': 'cpamp-update-title' });
+    const content = text(cpampCard);
+    expect(content).not.toContain('1.0 MB');
+    expect(
+      cpampCard.findAll(
+        (node) => node.type === 'button' && text(node).includes('manager_updates.slot_source_github')
+      )
+    ).toHaveLength(0);
+    expect(
+      cpampCard.findAll(
+        (node) => node.type === 'button' && text(node).includes('manager_updates.update_now_cta')
+      )
+    ).toHaveLength(0);
+  });
+
+  it('prefers server-reported host_platform over browser navigator when choosing default native asset in drawer', async () => {
+    const originalUserAgent = Object.getOwnPropertyDescriptor(globalThis.navigator, 'userAgent');
+    const originalPlatform = Object.getOwnPropertyDescriptor(globalThis.navigator, 'platform');
+    Object.defineProperty(globalThis.navigator, 'userAgent', {
+      configurable: true,
+      value: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)',
+    });
+    Object.defineProperty(globalThis.navigator, 'platform', {
+      configurable: true,
+      value: 'MacIntel',
+    });
+    try {
+      const target = release('v2.0.0-beta.3');
+      target.distribution.native.assets = [
+        'cpamp-native-v2_v2.0.0-beta.3_linux_amd64.tar.gz',
+        'cpamp-native-v2_v2.0.0-beta.3_linux_arm64.tar.gz',
+      ];
+      mocks.updates.status = {
+        ...mocks.updates.status!,
+        deployment_variant: 'native',
+        host_platform: 'linux/arm64',
+        target,
+      };
+      await renderPage();
+      await act(async () => {
+        button('manager_updates.open_release_drawer').props.onClick();
+      });
+
+      const assetSelect = renderer!.root.findByProps({ id: 'manager-native-asset' });
+      expect(assetSelect.props.value).toBe('cpamp-native-v2_v2.0.0-beta.3_linux_arm64.tar.gz');
+      const directLink = renderer!.root.find(
+        (node) =>
+          node.type === 'a' &&
+          typeof node.props.href === 'string' &&
+          node.props.href.includes(
+            'releases/download/v2.0.0-beta.3/cpamp-native-v2_v2.0.0-beta.3_linux_arm64.tar.gz'
+          )
+      );
+      expect(directLink).toBeDefined();
+      expect(text(drawer())).toContain('cpamp-native-v2_v2.0.0-beta.3_linux_arm64.tar.gz');
+    } finally {
+      if (originalUserAgent) {
+        Object.defineProperty(globalThis.navigator, 'userAgent', originalUserAgent);
+      }
+      if (originalPlatform) {
+        Object.defineProperty(globalThis.navigator, 'platform', originalPlatform);
+      }
+    }
+  });
+
+  it('falls back to browser navigator detection for default native asset when host_platform is absent', async () => {
+    const originalUserAgent = Object.getOwnPropertyDescriptor(globalThis.navigator, 'userAgent');
+    const originalPlatform = Object.getOwnPropertyDescriptor(globalThis.navigator, 'platform');
+    Object.defineProperty(globalThis.navigator, 'userAgent', {
+      configurable: true,
+      value: 'Mozilla/5.0 (X11; Linux aarch64)',
+    });
+    Object.defineProperty(globalThis.navigator, 'platform', {
+      configurable: true,
+      value: 'Linux aarch64',
+    });
+    try {
+      const target = release('v2.0.0-beta.3');
+      target.distribution.native.assets = [
+        'cpamp-native-v2_v2.0.0-beta.3_linux_amd64.tar.gz',
+        'cpamp-native-v2_v2.0.0-beta.3_linux_arm64.tar.gz',
+      ];
+      mocks.updates.status = {
+        ...mocks.updates.status!,
+        deployment_variant: 'native',
+        host_platform: undefined,
+        target,
+      };
+      await renderPage();
+      await act(async () => {
+        button('manager_updates.open_release_drawer').props.onClick();
+      });
+
+      const assetSelect = renderer!.root.findByProps({ id: 'manager-native-asset' });
+      expect(assetSelect.props.value).toBe('cpamp-native-v2_v2.0.0-beta.3_linux_arm64.tar.gz');
+    } finally {
+      if (originalUserAgent) {
+        Object.defineProperty(globalThis.navigator, 'userAgent', originalUserAgent);
+      }
+      if (originalPlatform) {
+        Object.defineProperty(globalThis.navigator, 'platform', originalPlatform);
+      }
+    }
+  });
 });
