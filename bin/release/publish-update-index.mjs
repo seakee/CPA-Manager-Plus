@@ -139,6 +139,23 @@ export async function publishUpdateIndex({
     return res.json();
   };
   const ref = await api('/git/ref/heads/update-channel', 'GET', undefined, true);
+  // Pin the shared update branch's tree before any release or registry mutation.
+  // Preserve all paths not owned by this v1 publication, including the v2 index.
+  let baseTree;
+  let hasStableVersion = false;
+  if (ref) {
+    const parent = await api('/git/commits/' + ref.object.sha);
+    baseTree = parent.tree?.sha;
+    if (!/^[0-9a-f]{40}$/.test(baseTree || ''))
+      throw new Error('Missing update-channel base tree');
+    const root = await api('/git/trees/' + baseTree);
+    if (root.sha !== baseTree || root.truncated || !Array.isArray(root.tree))
+      throw new Error('Invalid update-channel base tree');
+    const stableEntry = root.tree.find((entry) => entry.path === 'stable-version.txt');
+    if (stableEntry && stableEntry.type !== 'blob')
+      throw new Error('Invalid stable-version.txt entry');
+    hasStableVersion = Boolean(stableEntry);
+  }
   const read = async (path, fallback) => {
     if (!ref) return fallback;
     const file = await api('/contents/' + path + '?ref=' + ref.object.sha, 'GET', undefined, true);
@@ -274,13 +291,19 @@ export async function publishUpdateIndex({
     // Minimal projection for POSIX installers without a JSON parser.
     ...(channels.stable ? { 'stable-version.txt': channels.stable.version + '\n' } : {}),
   };
+  const entries = Object.entries(files).map(([path, content]) => ({
+    path,
+    mode: '100644',
+    type: 'blob',
+    content,
+  }));
+  // An overlay retains omitted paths, so remove the old stable projection
+  // explicitly when the last stable recommendation is withdrawn.
+  if (!channels.stable && hasStableVersion)
+    entries.push({ path: 'stable-version.txt', mode: '100644', type: 'blob', sha: null });
   const tree = await api('/git/trees', 'POST', {
-    tree: Object.entries(files).map(([path, content]) => ({
-      path,
-      mode: '100644',
-      type: 'blob',
-      content,
-    })),
+    ...(baseTree ? { base_tree: baseTree } : {}),
+    tree: entries,
   });
   const commit = await api('/git/commits', 'POST', {
     message: 'chore(updates): refresh verified release channels',

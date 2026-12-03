@@ -10,6 +10,11 @@ function scenario({
   failImage = false,
   conflict = false,
   existing = false,
+  existingStableVersion = true,
+  missingBaseTree = false,
+  invalidBaseTree = false,
+  sharedFiles = {},
+  sharedCatalog = {},
   withdrawn = [],
   withdraw = '',
   restore = '',
@@ -69,11 +74,21 @@ function scenario({
   };
   const files = {
     'update-index.json': oldIndex,
-    'release-catalog.json': Object.fromEntries(
-      candidates.map((c) => [c.info.release.version, { info: c.info, digest: c.digest }])
-    ),
+    'release-catalog.json': {
+      ...Object.fromEntries(
+        candidates.map((c) => [c.info.release.version, { info: c.info, digest: c.digest }])
+      ),
+      ...sharedCatalog,
+    },
     'withdrawn.json': withdrawn,
   };
+  const baseTreeSha = 'b'.repeat(40);
+  const baseFiles = {
+    ...Object.fromEntries(Object.entries(files).map(([name, value]) => [name, JSON.stringify(value)])),
+    ...(existingStableVersion ? { 'stable-version.txt': 'v1.13.0\n' } : {}),
+    ...sharedFiles,
+  };
+  let publishedFiles;
   let latest,
     remainingLatestTransportFailures = latestTransportFailures;
   const response = (body, status = 200) => new Response(JSON.stringify(body), { status });
@@ -82,6 +97,14 @@ function scenario({
     calls.push({ url, method, body: options.body && JSON.parse(options.body) });
     if (url.includes('/git/ref/heads/'))
       return existing ? response({ object: { sha: 'old-ref' } }) : response({}, 404);
+    if (url.endsWith('/git/commits/old-ref') && method === 'GET')
+      return response(missingBaseTree ? {} : { tree: { sha: baseTreeSha } });
+    if (url.endsWith('/git/trees/' + baseTreeSha) && method === 'GET')
+      return response({
+        sha: baseTreeSha,
+        truncated: invalidBaseTree,
+        tree: Object.keys(baseFiles).map((path) => ({ path, type: 'blob', mode: '100644' })),
+      });
     if (url.includes('/contents/')) {
       const name = new URL(url).pathname.split('/').at(-1);
       return response({ content: Buffer.from(JSON.stringify(files[name])).toString('base64') });
@@ -101,7 +124,22 @@ function scenario({
       latest = candidates.find((c) => String(c.release.id) === url.split('/').at(-1)).release;
       return response(latest);
     }
-    if (url.endsWith('/git/trees')) return response({ sha: 'tree' });
+    if (url.endsWith('/git/trees') && method === 'POST') {
+      const body = JSON.parse(options.body);
+      if (body.base_tree && body.base_tree !== baseTreeSha) throw new Error('Unexpected base tree');
+      // Model GitHub create-tree semantics: without base_tree, omitted files
+      // disappear; with base_tree, only listed entries are changed.
+      publishedFiles = body.base_tree ? { ...baseFiles } : {};
+      for (const entry of body.tree) {
+        if (entry.sha === null) {
+          if (!(entry.path in publishedFiles)) throw new Error('Cannot delete missing path');
+          delete publishedFiles[entry.path];
+        } else {
+          publishedFiles[entry.path] = entry.content;
+        }
+      }
+      return response({ sha: 'tree' });
+    }
     if (url.endsWith('/git/commits')) return response({ sha: 'commit' });
     if (url.includes('/git/refs')) return response({}, conflict ? 422 : 201);
     throw new Error('Unexpected request: ' + url);
@@ -146,6 +184,7 @@ function scenario({
   };
   return {
     calls,
+    get publishedFiles() { return publishedFiles; },
     run: () =>
       publishUpdateIndex({
         env: {
@@ -167,6 +206,7 @@ describe('update index publication', () => {
     expect(index.channels.stable.version).toBe('v1.14.0');
     expect(s.calls.at(-1).body).toEqual({ ref: 'refs/heads/update-channel', sha: 'commit' });
     const tree = s.calls.find((c) => c.url?.endsWith('/git/trees'));
+    expect(tree.body.base_tree).toBeUndefined();
     expect(tree.body.tree.find((f) => f.path === 'stable-version.txt').content).toBe('v1.14.0\n');
     const latest = s.calls.findIndex((c) => c.url?.endsWith('/releases/123'));
     expect(s.calls.slice(latest + 1).some((c) => c.docker)).toBe(false);
@@ -197,6 +237,45 @@ describe('update index publication', () => {
     const s = scenario({ withdraw: 'v2.0.0-beta.2' });
     await expect(s.run()).rejects.toThrow('requires a v1 release tag');
     expect(s.calls.some((c) => c.docker || (c.method && c.method !== 'GET'))).toBe(false);
+  });
+  it('overlays the pinned shared tree without altering v2 metadata or unrelated paths', async () => {
+    const v2Index = '{ "schema_version": 2, "channels": {"beta":{"version":"v2.0.0-beta.2"}} }\n';
+    const v2Catalog = {
+      'v2.0.0-beta.2': { info: { schema_version: 2, release: { version: 'v2.0.0-beta.2' } }, digest: 'sha256:' + 'c'.repeat(64) },
+    };
+    const s = scenario({
+      existing: true,
+      sharedFiles: { 'update-index-v2.json': v2Index, 'other.txt': 'preserve exactly\n' },
+      sharedCatalog: v2Catalog,
+    });
+    expect((await s.run()).channels.stable.version).toBe('v1.14.0');
+    const tree = s.calls.find((c) => c.url?.endsWith('/git/trees'));
+    expect(tree.body.base_tree).toBe('b'.repeat(40));
+    expect(s.publishedFiles['update-index-v2.json']).toBe(v2Index);
+    expect(s.publishedFiles['other.txt']).toBe('preserve exactly\n');
+    expect(JSON.parse(s.publishedFiles['release-catalog.json'])).toMatchObject(v2Catalog);
+    expect(s.publishedFiles['stable-version.txt']).toBe('v1.14.0\n');
+    expect(s.calls.find((c) => c.url?.endsWith('/git/commits') && c.method === 'POST').body.parents).toEqual(['old-ref']);
+    expect(s.calls.at(-1).body).toEqual({ sha: 'commit', force: false });
+  });
+  it.each([
+    [{ missingBaseTree: true }, 'Missing update-channel base tree'],
+    [{ invalidBaseTree: true }, 'Invalid update-channel base tree'],
+  ])('fails closed before registry or release mutations if the pinned tree is invalid: %j', async (options, error) => {
+    const s = scenario({ existing: true, ...options });
+    await expect(s.run()).rejects.toThrow(error);
+    expect(s.calls.some((c) => c.docker || (c.method && c.method !== 'GET'))).toBe(false);
+  });
+  it('does not delete an absent stable projection from an existing preview-only tree', async () => {
+    const s = scenario({
+      existing: true, existingStableVersion: false, tags: ['v1.14.0-beta.1'],
+      sharedFiles: { 'update-index-v2.json': 'unchanged' },
+    });
+    await s.run();
+    expect(s.publishedFiles['stable-version.txt']).toBeUndefined();
+    expect(s.publishedFiles['update-index-v2.json']).toBe('unchanged');
+    const tree = s.calls.find((c) => c.url?.endsWith('/git/trees'));
+    expect(tree.body.tree.some((f) => f.path === 'stable-version.txt')).toBe(false);
   });
   it('validates a distinct RC target before any alias or index mutation', async () => {
     const s = scenario({
@@ -262,11 +341,18 @@ describe('update index publication', () => {
     expect((await restored.run()).channels.beta.version).toBe(tags[1]);
   });
   it('allows withdrawing the only stable release and generates all-null channels without stable-version.txt', async () => {
-    const s = scenario({ existing: true, tags: ['v1.14.0'], withdraw: 'v1.14.0' });
+    const s = scenario({
+      existing: true, tags: ['v1.14.0'], withdraw: 'v1.14.0',
+      sharedFiles: { 'update-index-v2.json': 'unchanged' },
+    });
     const index = await s.run();
     expect(index.channels).toEqual({ stable: null, rc: null, beta: null });
+    expect(s.publishedFiles['update-index-v2.json']).toBe('unchanged');
     const tree = s.calls.find((c) => c.url?.endsWith('/git/trees'));
-    expect(tree.body.tree.some((f) => f.path === 'stable-version.txt')).toBe(false);
+    expect(tree.body.tree.find((f) => f.path === 'stable-version.txt')).toEqual({
+      path: 'stable-version.txt', mode: '100644', type: 'blob', sha: null,
+    });
+    expect(s.publishedFiles['stable-version.txt']).toBeUndefined();
     const withdrawnEntry = tree.body.tree.find((f) => f.path === 'withdrawn.json');
     expect(JSON.parse(withdrawnEntry.content)).toContain('v1.14.0');
   });
