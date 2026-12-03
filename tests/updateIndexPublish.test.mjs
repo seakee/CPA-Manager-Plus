@@ -364,7 +364,10 @@ describe('update index publication', () => {
     expect(index.channels.rc).toBeNull();
     expect(index.channels.beta.version).toBe('v1.15.0-beta.1');
     const tree = s.calls.find((c) => c.url?.endsWith('/git/trees'));
-    expect(tree.body.tree.some((f) => f.path === 'stable-version.txt')).toBe(false);
+    expect(tree.body.tree.find((f) => f.path === 'stable-version.txt')).toEqual({
+      path: 'stable-version.txt', mode: '100644', type: 'blob', sha: null,
+    });
+    expect(s.publishedFiles['stable-version.txt']).toBeUndefined();
     const withdrawnEntry = tree.body.tree.find((f) => f.path === 'withdrawn.json');
     expect(JSON.parse(withdrawnEntry.content)).toContain('v1.14.0');
   });
