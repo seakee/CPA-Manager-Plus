@@ -34,7 +34,14 @@ import {
 } from './base';
 import { sanitizeApiKeyDisplayText, type ApiKeyDisplayInfo } from './apiKeys';
 import { buildMonitoringAccountRowId, normalizeMonitoringProvider } from './accountIdentity';
-import { buildDayLabel, buildHourLabel, buildLocalDayKey, padNumber } from './range';
+import {
+  buildDayLabel,
+  buildHourBucketLabel,
+  buildHourLabel,
+  buildLocalDayKey,
+  isRollingHourRange,
+  padNumber,
+} from './range';
 import { buildMonitoringSourceDisplay } from './sourceDisplay';
 import type {
   MonitoringAccountModelSpendRow,
@@ -51,6 +58,7 @@ import type {
   MonitoringScopeFilters,
   MonitoringSummary,
   MonitoringTaskBucketRow,
+  MonitoringTimeRange,
   MonitoringTimelinePoint,
 } from './types';
 
@@ -457,17 +465,21 @@ export const buildSummaryFromAnalytics = (
 
 export const buildTimelineFromAnalytics = (
   points: MonitoringAnalyticsTimelinePoint[],
-  granularity: 'hour' | 'day' | string
-): MonitoringTimelinePoint[] =>
-  points.map((point) => ({
+  granularity: 'hour' | 'day' | string,
+  timeRange?: MonitoringTimeRange
+): MonitoringTimelinePoint[] => {
+  const hourLabel =
+    timeRange && isRollingHourRange(timeRange) ? buildHourBucketLabel : buildHourLabel;
+  return points.map((point) => ({
     label:
       granularity === 'hour'
-        ? buildHourLabel(point.bucket_ms)
+        ? hourLabel(point.bucket_ms)
         : buildDayLabel(buildLocalDayKey(point.bucket_ms)),
     requests: point.calls,
     tokens: point.tokens,
     cost: 0,
   }));
+};
 
 export const buildHourlyDistributionFromAnalytics = (
   points: MonitoringAnalyticsHourlyPoint[]

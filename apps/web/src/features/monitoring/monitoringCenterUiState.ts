@@ -1,12 +1,6 @@
+import type { MonitoringTimeRange } from './model/types';
+
 export type MonitoringDataTab = 'accounts' | 'apiKeys' | 'realtime';
-export type MonitoringCenterTimeRange =
-  | 'today'
-  | 'yesterday'
-  | '7d'
-  | '14d'
-  | '30d'
-  | 'all'
-  | 'custom';
 export type MonitoringCenterStatusFilter = 'all' | 'success' | 'failed';
 
 export const MONITORING_DATA_TABS: readonly MonitoringDataTab[] = [
@@ -16,7 +10,7 @@ export const MONITORING_DATA_TABS: readonly MonitoringDataTab[] = [
 ] as const;
 
 export const DEFAULT_MONITORING_DATA_TAB: MonitoringDataTab = 'accounts';
-export const DEFAULT_MONITORING_TIME_RANGE: MonitoringCenterTimeRange = 'today';
+export const DEFAULT_MONITORING_TIME_RANGE: MonitoringTimeRange = 'today';
 export const DEFAULT_MONITORING_AUTO_REFRESH_MS = '30000';
 export const DEFAULT_MONITORING_TABLE_PAGE_SIZE = 12;
 export const DEFAULT_MONITORING_REALTIME_PAGE_SIZE = 10;
@@ -25,7 +19,7 @@ export const MONITORING_CENTER_UI_STATE_STORAGE_KEY = 'monitoring.centerUiState'
 
 export type MonitoringCenterUiState = {
   activeDataTab: MonitoringDataTab;
-  timeRange: MonitoringCenterTimeRange;
+  timeRange: MonitoringTimeRange;
   customStartInput: string;
   customEndInput: string;
   searchInput: string;
@@ -42,9 +36,11 @@ export type MonitoringCenterUiState = {
 };
 
 const TAB_SET = new Set<MonitoringDataTab>(MONITORING_DATA_TABS);
-const TIME_RANGE_SET = new Set<MonitoringCenterTimeRange>([
+const TIME_RANGE_SET = new Set<MonitoringTimeRange>([
   'today',
   'yesterday',
+  '5h',
+  '10h',
   '7d',
   '14d',
   '30d',
@@ -61,9 +57,9 @@ export const normalizeMonitoringDataTab = (value: unknown): MonitoringDataTab =>
     ? (value as MonitoringDataTab)
     : DEFAULT_MONITORING_DATA_TAB;
 
-export const normalizeMonitoringTimeRange = (value: unknown): MonitoringCenterTimeRange =>
-  typeof value === 'string' && TIME_RANGE_SET.has(value as MonitoringCenterTimeRange)
-    ? (value as MonitoringCenterTimeRange)
+export const normalizeMonitoringTimeRange = (value: unknown): MonitoringTimeRange =>
+  typeof value === 'string' && TIME_RANGE_SET.has(value as MonitoringTimeRange)
+    ? (value as MonitoringTimeRange)
     : DEFAULT_MONITORING_TIME_RANGE;
 
 export const normalizeMonitoringStatusFilter = (value: unknown): MonitoringCenterStatusFilter =>

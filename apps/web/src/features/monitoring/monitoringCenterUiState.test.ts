@@ -75,6 +75,12 @@ describe('monitoringCenterUiState', () => {
     expect(normalizeMonitoringAutoRefreshMs('123')).toBe('30000');
   });
 
+  it.each(['5h', '10h'] as const)('restores the saved %s preset', (timeRange) => {
+    writeMonitoringCenterUiState({ ...getDefaultMonitoringCenterUiState(), timeRange });
+
+    expect(readMonitoringCenterUiState().timeRange).toBe(timeRange);
+  });
+
   it('normalizes ui state from arbitrary input', () => {
     expect(normalizeMonitoringCenterUiState(null)).toEqual(getDefaultMonitoringCenterUiState());
     expect(normalizeMonitoringCenterUiState({ activeDataTab: 'realtime' })).toEqual({

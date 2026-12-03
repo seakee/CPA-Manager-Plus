@@ -20,6 +20,7 @@ import {
   type MonitoringTimeRange,
   useMonitoringData,
 } from '@/features/monitoring/hooks/useMonitoringData';
+import { isRollingHourRange } from '@/features/monitoring/model/range';
 import {
   ACCOUNT_OVERVIEW_CARD_PAGE_SIZE_OPTIONS,
   ACCOUNT_OVERVIEW_TABLE_PAGE_SIZE_OPTIONS,
@@ -513,13 +514,18 @@ export function MonitoringCenterPage() {
     eventsTotalCount,
     eventsLoadedCount,
     lastRefreshedAt: monitoringLastRefreshedAt,
+    rollingRangeBounds,
     isTransitioningScope: monitoringScopeTransitioning,
     hasPresentationSnapshot: hasMonitoringPresentationSnapshot,
+    advanceRangeClock,
     refreshMeta,
     loadMoreEvents,
   } = useMonitoringData({
     config,
-    connectionScopeKey: connectionFingerprint,
+    connectionScopeKey: JSON.stringify([
+      connectionFingerprint,
+      requestMonitoringAvailability.serviceBase,
+    ]),
     modelPrices,
     apiKeyAliases,
     timeRange,
@@ -892,11 +898,15 @@ export function MonitoringCenterPage() {
   const accountStatusNowMs = monitoringLastRefreshedAt?.getTime() ?? Date.now();
   const accountStatusBounds = useMemo(
     () => {
+      if (rollingRangeBounds) {
+        // Status bars use inclusive bounds; the analytics request end is exclusive.
+        return { ...rollingRangeBounds, endMs: rollingRangeBounds.endMs - 1 };
+      }
       const bounds = getRangeBounds(timeRange, accountStatusNowMs, customTimeRange);
       if (!bounds || timeRange !== 'yesterday') return bounds;
       return { ...bounds, endMs: bounds.endMs - 1 };
     },
-    [accountStatusNowMs, customTimeRange, timeRange]
+    [accountStatusNowMs, customTimeRange, rollingRangeBounds, timeRange]
   );
   const accountOverviewScopeText = useMemo(
     () => formatAccountOverviewScopeText(accountStatusBounds, i18n.language, t),
@@ -1096,6 +1106,8 @@ export function MonitoringCenterPage() {
   const hasActiveDataFilter = hasSearchFilter || hasScopeFilter;
   const failedGroupCount = groupedRealtimeRows.filter((row) => row.failureCalls > 0).length;
   const failedOnlyActive = selectedStatus === 'failed';
+  const hasLoadedRollingSnapshot =
+    isRollingHourRange(timeRange) && monitoringLastRefreshedAt !== null;
   const hasMonitoringDisplayData =
     scopedSummary.totalCalls > 0 ||
     accountRows.length > 0 ||
@@ -1253,9 +1265,11 @@ export function MonitoringCenterPage() {
         return;
       }
       setIsCustomRangeModalOpen(false);
+      // Start rolling presets at selection time, even when auto-refresh is off.
+      if (isRollingHourRange(range)) advanceRangeClock();
       setTimeRange(range);
     },
-    [openCustomRangeModal]
+    [advanceRangeClock, openCustomRangeModal]
   );
 
   const handleCustomDraftStartChange = useCallback((event: ChangeEvent<HTMLInputElement>) => {
@@ -2060,6 +2074,7 @@ export function MonitoringCenterPage() {
         showLoadingOverlay={
           overallLoading &&
           !hasMonitoringDisplayData &&
+          !hasLoadedRollingSnapshot &&
           (!monitoringScopeTransitioning || !hasMonitoringPresentationSnapshot)
         }
         monitoringUnavailable={monitoringUnavailable}

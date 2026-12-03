@@ -1,5 +1,17 @@
 import type { MonitoringCustomTimeRange, MonitoringTimeRange } from './types';
 
+export const HOUR_MS = 60 * 60 * 1000;
+
+type RollingHourRange = Extract<MonitoringTimeRange, '5h' | '10h'>;
+
+export const isRollingHourRange = (range: MonitoringTimeRange): range is RollingHourRange =>
+  range === '5h' || range === '10h';
+
+export const getRollingHourBounds = (range: RollingHourRange, nowMs: number) => ({
+  startMs: nowMs - (range === '5h' ? 5 : 10) * HOUR_MS,
+  endMs: nowMs,
+});
+
 export const padNumber = (value: number) => String(value).padStart(2, '0');
 
 export const buildLocalDayKey = (timestampMs: number) => {
@@ -9,6 +21,11 @@ export const buildLocalDayKey = (timestampMs: number) => {
 
 export const buildHourLabel = (timestampMs: number) =>
   `${padNumber(new Date(timestampMs).getHours())}:00`;
+
+export const buildHourBucketLabel = (timestampMs: number) => {
+  const date = new Date(timestampMs);
+  return `${padNumber(date.getHours())}:${padNumber(date.getMinutes())}`;
+};
 
 export const buildDayLabel = (dayKey: string) => dayKey.slice(5).replace('-', '/');
 
@@ -45,6 +62,10 @@ export const getRangeBounds = (
       : null;
   }
 
+  if (isRollingHourRange(range)) {
+    return getRollingHourBounds(range, nowMs);
+  }
+
   const todayStart = startOfTodayMs(nowMs);
 
   switch (range) {
@@ -68,7 +89,9 @@ export const shouldUseHourlyTimeline = (
   range: MonitoringTimeRange,
   customRange?: MonitoringCustomTimeRange | null
 ) =>
-  (range === 'today' || range === 'yesterday') ||
+  range === 'today' ||
+  range === 'yesterday' ||
+  isRollingHourRange(range) ||
   (range === 'custom' &&
     isValidCustomTimeRange(customRange) &&
     buildLocalDayKey(customRange.startMs) === buildLocalDayKey(customRange.endMs));

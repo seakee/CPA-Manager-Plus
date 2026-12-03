@@ -213,6 +213,7 @@ describe('useUsageAnalytics request orchestration', () => {
                 }
               : null,
       dataStale: !main && !selectors && auxiliaryScopeStale,
+      dataMatchesRequest: false,
       lastRefreshedAt: null,
       serviceBase: 'http://manager.local',
       unavailableReason: '',

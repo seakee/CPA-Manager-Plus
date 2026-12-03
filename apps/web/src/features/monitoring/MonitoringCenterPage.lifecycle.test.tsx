@@ -3,6 +3,8 @@ import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AuthFileItem } from '@/types';
 import type { AccountQuotaState } from './components/accountOverviewPresentation';
+import { MonitoringFiltersPanel } from './components/MonitoringFiltersPanel';
+import { MonitoringStatusHeader } from './components/MonitoringStatusHeader';
 import { createCodexInspectionConnectionFingerprint } from './codexInspection';
 import { getQuotaCredentialStoreKey } from '@/utils/quota/credentialScope';
 import {
@@ -21,12 +23,14 @@ const mocks = vi.hoisted(() => ({
   managementKey: 'manager-key-a',
   authFiles: [] as AuthFileItem[],
   nextAuthFiles: null as AuthFileItem[] | null,
+  emptyAnalyticsLoad: null as 'initial' | 'refresh' | null,
   lastAccountOverviewProps: null as null | {
     accountQuotaStatesByRowId: Record<string, AccountQuotaState>;
     onLoadAccountQuota: (rowId: string, force: boolean) => void | Promise<void>;
   },
   lastHeaderRefresh: null as null | (() => void | Promise<void>),
   loadHeaderSnapshots: vi.fn(async () => undefined),
+  advanceRangeClock: vi.fn(),
   refreshMeta: vi.fn(),
   refreshQuotaWithConfig: vi.fn(),
 }));
@@ -134,14 +138,15 @@ vi.mock('@/features/monitoring/hooks/useMonitoringData', async () => {
         recentPattern: [true],
         models: [],
       };
+      const emptyAnalytics = mocks.emptyAnalyticsLoad !== null;
       return {
-        loading: false,
+        loading: emptyAnalytics,
         error: '',
         authFiles: mocks.authFiles,
         channels: [],
         summary: {
-          totalCalls: 1,
-          successCalls: 1,
+          totalCalls: emptyAnalytics ? 0 : 1,
+          successCalls: emptyAnalytics ? 0 : 1,
           failureCalls: 0,
           successRate: 1,
           inputTokens: 1,
@@ -183,7 +188,7 @@ vi.mock('@/features/monitoring/hooks/useMonitoringData', async () => {
         failureSourceRows: [],
         taskBuckets: [],
         recentFailures: [],
-        accountRows: [row],
+        accountRows: emptyAnalytics ? [] : [row],
         apiKeyRows: [],
         filterOptions: {
           accountRows: [row],
@@ -199,9 +204,10 @@ vi.mock('@/features/monitoring/hooks/useMonitoringData', async () => {
         eventsRetentionLimited: false,
         eventsTotalCount: 0,
         eventsLoadedCount: 0,
-        lastRefreshedAt: new Date(1),
+        lastRefreshedAt: mocks.emptyAnalyticsLoad === 'initial' ? null : new Date(1),
         isTransitioningScope: false,
         hasPresentationSnapshot: true,
+        advanceRangeClock: mocks.advanceRangeClock,
         refreshMeta,
         loadMoreEvents: vi.fn(),
       };
@@ -326,7 +332,7 @@ const deferred = <T,>() => {
   return { promise, resolve };
 };
 
-describe('MonitoringCenterPage credential quota revision lifecycle', () => {
+describe('MonitoringCenterPage lifecycle', () => {
   let renderer!: ReactTestRenderer;
   let rendererMounted = false;
   // Use fake timers so bounded retry delays are deterministic and instant.
@@ -347,9 +353,11 @@ describe('MonitoringCenterPage credential quota revision lifecycle', () => {
     mocks.managementKey = 'manager-key-a';
     mocks.authFiles = [makeCodexFile('1', 'codex-old.json')];
     mocks.nextAuthFiles = null;
+    mocks.emptyAnalyticsLoad = null;
     mocks.lastAccountOverviewProps = null;
     mocks.lastHeaderRefresh = null;
     mocks.loadHeaderSnapshots.mockClear();
+    mocks.advanceRangeClock.mockClear();
     // Default: refreshMeta resolves with a successful auth-files payload so the
     // production success-coverage path is exercised, not the failure path.
     mocks.refreshMeta.mockReset().mockImplementation(() => successMetaPayload(mocks.authFiles));
@@ -397,6 +405,31 @@ describe('MonitoringCenterPage credential quota revision lifecycle', () => {
       rendererMounted = true;
       await flushPromises();
     });
+  });
+
+  it.each(['5h', '10h'] as const)('starts a fresh clock when selecting %s', async (range) => {
+    await act(async () => {
+      renderer.root.findByType(MonitoringFiltersPanel).props.onTimeRangeChange(range);
+    });
+
+    expect(mocks.advanceRangeClock).toHaveBeenCalledOnce();
+    expect(renderer.root.findByType(MonitoringFiltersPanel).props.timeRange).toBe(range);
+  });
+
+  it('only shows the full-page loading overlay before the first rolling snapshot', async () => {
+    const overlayVisible = () =>
+      renderer.root.findByType(MonitoringStatusHeader).props.showLoadingOverlay;
+
+    mocks.emptyAnalyticsLoad = 'initial';
+    await act(async () => {
+      renderer.root.findByType(MonitoringFiltersPanel).props.onTimeRangeChange('5h');
+    });
+    expect(overlayVisible()).toBe(true);
+
+    mocks.emptyAnalyticsLoad = 'refresh';
+    await act(async () => renderer.update(<MonitoringCenterPage />));
+    expect(overlayVisible()).toBe(false);
+    expect(renderer.root.findByType(MonitoringFiltersPanel).props.overallLoading).toBe(true);
   });
 
   // Test 1: successful coverage triggers quota reload.

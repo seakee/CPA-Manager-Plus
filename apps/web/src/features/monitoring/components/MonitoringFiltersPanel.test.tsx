@@ -6,7 +6,7 @@ import { MonitoringFiltersPanel } from './MonitoringFiltersPanel';
 const t = ((key: string) => key) as TFunction;
 
 describe('MonitoringFiltersPanel time ranges', () => {
-  it('places yesterday after today in the Request Monitoring presets', () => {
+  it('keeps today and yesterday together, followed by the rolling presets', () => {
     const markup = renderToStaticMarkup(
       <MonitoringFiltersPanel
         timeRange="today"
@@ -45,6 +45,8 @@ describe('MonitoringFiltersPanel time ranges', () => {
     const rangeLabels = [
       'monitoring.range_today',
       'monitoring.range_yesterday',
+      'monitoring.range_5h',
+      'monitoring.range_10h',
       'monitoring.range_7d',
       'monitoring.range_14d',
       'monitoring.range_30d',

@@ -14,7 +14,7 @@ import {
   parseMonitoringAccountFilterValue,
 } from './analyticsAdapters';
 import { buildMonitoringAccountRowId, normalizeMonitoringProvider } from './accountIdentity';
-import { getRangeBounds } from './range';
+import { getRangeBounds, isRollingHourRange } from './range';
 import type {
   MonitoringAccountRow,
   MonitoringApiKeyRow,
@@ -50,9 +50,9 @@ export const buildRangeFilteredRows = (
   timeRange: MonitoringTimeRange,
   customTimeRange: MonitoringCustomTimeRange | null | undefined,
   searchQuery: string,
-  searchApiKeyHash?: string
+  searchApiKeyHash?: string,
+  nowMs = Date.now()
 ) => {
-  const nowMs = Date.now();
   const bounds = getRangeBounds(timeRange, nowMs, customTimeRange);
   const normalizedQuery = searchQuery.trim().toLowerCase();
   const normalizedSearchApiKeyHash = String(searchApiKeyHash || '')
@@ -60,11 +60,12 @@ export const buildRangeFilteredRows = (
     .toLowerCase();
   if (!bounds) return [];
 
+  // Manager Server reads [from_ms, to_ms). Apply the same cutoff for rolling presets.
+  const exclusiveEnd = timeRange === 'yesterday' || isRollingHourRange(timeRange);
   return rows.filter((row) => {
-    const outsideEnd =
-      timeRange === 'yesterday'
-        ? row.timestampMs >= bounds.endMs
-        : row.timestampMs > bounds.endMs;
+    const outsideEnd = exclusiveEnd
+      ? row.timestampMs >= bounds.endMs
+      : row.timestampMs > bounds.endMs;
     if (row.timestampMs < bounds.startMs || outsideEnd) {
       return false;
     }

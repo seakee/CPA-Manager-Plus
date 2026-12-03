@@ -7,7 +7,7 @@ import { collectUsageDetailsWithEndpoint, normalizeAuthIndex } from '@/utils/usa
 import { readString } from '../model/base';
 import { buildApiKeyDisplayMap } from '../model/apiKeys';
 import { buildMonitoringAuthMetaMap } from '../model/authMeta';
-import { getRangeBounds, shouldUseHourlyTimeline } from '../model/range';
+import { getRangeBounds, isRollingHourRange, shouldUseHourlyTimeline } from '../model/range';
 import {
   buildChannelRows,
   buildFailureRows,
@@ -112,7 +112,6 @@ interface MonitoringEventsPageState {
   beforeMs: number | null;
   beforeId: number | null;
   items: MonitoringAnalyticsEventRow[];
-  hasMore: boolean;
   loadingMore: boolean;
   lastPageKey: string;
 }
@@ -140,6 +139,7 @@ export type MonitoringPresentationSnapshot = Pick<
   | 'eventsTotalCount'
   | 'eventsLoadedCount'
   | 'lastRefreshedAt'
+  | 'rollingRangeBounds'
 >;
 
 export interface MonitoringPresentationSnapshotResolution {
@@ -158,7 +158,6 @@ const createEventsPageState = (scopeKey = ''): MonitoringEventsPageState => ({
   beforeMs: null,
   beforeId: null,
   items: [],
-  hasMore: false,
   loadingMore: false,
   lastPageKey: '',
 });
@@ -184,16 +183,20 @@ export const buildMonitoringEventsScopeKey = (
   searchQuery: string,
   searchApiKeyHash: string | undefined,
   filters: unknown,
-  granularity: string
+  granularity: string,
+  connectionScopeKey?: string | null,
+  activeDataTab?: UseMonitoringDataParams['activeDataTab']
 ) =>
   JSON.stringify({
     range: timeRange,
-    bounds:
-      timeRange === 'custom'
+    // A rolling preset stays selected when its request window advances.
+    bounds: isRollingHourRange(timeRange)
+      ? null
+      : timeRange === 'custom'
         ? analyticsBounds
-        : analyticsBounds
-          ? { startMs: analyticsBounds.startMs }
-          : null,
+        : analyticsBounds && { startMs: analyticsBounds.startMs },
+    connectionScopeKey,
+    activeDataTab: isRollingHourRange(timeRange) ? activeDataTab : undefined,
     searchQuery,
     searchApiKeyHash,
     filters,
@@ -355,6 +358,11 @@ export function useMonitoringData({
   const [eventsPageState, setEventsPageState] = useState<MonitoringEventsPageState>(() =>
     createEventsPageState()
   );
+  const advanceRangeClock = useCallback(() => {
+    setEventsPageState(resetMonitoringEventsPageCursor);
+    setAnalyticsNowMs(Date.now());
+  }, []);
+  const rollingRange = isRollingHourRange(timeRange);
   const [presentationSnapshotStore, setPresentationSnapshotStore] =
     useState<MonitoringPresentationSnapshotStore>(() => ({
       cachedSnapshots: new Map(),
@@ -400,15 +408,10 @@ export function useMonitoringData({
       setChannelsLoaded(channelsLoadedRef.current);
       setError(payload.error);
       setLoading(false);
-      setEventsPageState((previous) =>
-        previous.beforeMs === null && previous.beforeId === null && !previous.loadingMore
-          ? previous
-          : { ...previous, beforeMs: null, beforeId: null, loadingMore: false }
-      );
-      setAnalyticsNowMs(Date.now());
+      advanceRangeClock();
       return payload;
     },
-    [config, connectionScopeKey]
+    [advanceRangeClock, config, connectionScopeKey]
   );
 
   useEffect(() => {
@@ -513,29 +516,31 @@ export function useMonitoringData({
         searchQuery,
         searchApiKeyHash,
         analyticsFilters,
-        analyticsGranularity
+        analyticsGranularity,
+        connectionScopeKey,
+        activeDataTab
       ),
     [
+      activeDataTab,
       analyticsBounds,
       analyticsFilters,
       analyticsGranularity,
+      connectionScopeKey,
       searchApiKeyHash,
       searchQuery,
       timeRange,
     ]
   );
 
-  const activeEventsPageState = useMemo(
-    () =>
-      eventsPageState.scopeKey === eventsScopeKey
-        ? eventsPageState
-        : createEventsPageState(eventsScopeKey),
-    [eventsPageState, eventsScopeKey]
-  );
+  let activeEventsPageState = eventsPageState;
+  if (eventsPageState.scopeKey !== eventsScopeKey) {
+    // Invalidate the cursor before rendering or fetching the new scope.
+    activeEventsPageState = createEventsPageState(eventsScopeKey);
+    setEventsPageState(activeEventsPageState);
+  }
   const eventsBeforeMs = activeEventsPageState.beforeMs;
   const eventsBeforeId = activeEventsPageState.beforeId;
   const eventItems = activeEventsPageState.items;
-  const eventsHasMore = activeEventsPageState.hasMore;
   const eventsLoadingMore = activeEventsPageState.loadingMore;
 
   const analyticsInclude = useMemo(
@@ -559,6 +564,7 @@ export function useMonitoringData({
     toMs: analyticsBounds?.endMs,
     nowMs: analyticsNowMs,
     dataScopeKey: analyticsScopeKey,
+    supersedeOnBoundsChange: rollingRange,
     searchQuery,
     searchApiKeyHash,
     filters: analyticsFilters,
@@ -572,15 +578,17 @@ export function useMonitoringData({
         timeRange,
         analyticsBounds,
         searchQuery,
-        searchApiKeyHash
+        searchApiKeyHash,
+        connectionScopeKey
       ),
-    [analyticsBounds, searchApiKeyHash, searchQuery, timeRange]
+    [analyticsBounds, connectionScopeKey, searchApiKeyHash, searchQuery, timeRange]
   );
   const filterSelectorsAnalytics = useMonitoringAnalytics({
     fromMs: analyticsBounds?.startMs,
     toMs: analyticsBounds?.endMs,
     nowMs: analyticsNowMs,
     dataScopeKey: filterSelectorsScopeKey,
+    supersedeOnBoundsChange: rollingRange,
     searchQuery,
     searchApiKeyHash,
     include: filterSelectorsInclude,
@@ -591,35 +599,73 @@ export function useMonitoringData({
   const currentFilterSelectorsData = filterSelectorsAnalytics.dataStale
     ? null
     : filterSelectorsAnalytics.data;
-  const displayEventItems = useMemo(
-    () =>
-      resolveMonitoringDisplayEventItems({
-        analyticsData,
-        currentPageItems: currentAnalyticsData?.events?.items ?? null,
-        eventsPageItems: eventItems,
-        eventsBeforeMs: requestedEventsBeforeMs,
-        dataStale: analytics.dataStale,
-      }),
-    [
-      analytics.dataStale,
+  const currentPage = currentAnalyticsData?.events;
+  // Revalidation can retain the previous response, but only a response for the
+  // current window and cursor can replace or extend the rolling event list.
+  const acceptedPage = rollingRange && !analytics.dataMatchesRequest ? undefined : currentPage;
+  const displayEventItems = useMemo(() => {
+    if (rollingRange) {
+      if (!currentPage || !analyticsBounds) return EMPTY_MONITORING_ANALYTICS_EVENT_ROWS;
+      const items =
+        acceptedPage && requestedEventsBeforeMs === null
+          ? acceptedPage.items.slice(0, MONITORING_EVENTS_RETENTION_LIMIT)
+          : resolveMonitoringDisplayEventItems({
+              analyticsData: null,
+              currentPageItems: acceptedPage?.items ?? null,
+              eventsPageItems: eventItems.length ? eventItems : currentPage.items,
+              eventsBeforeMs: requestedEventsBeforeMs,
+              dataStale: false,
+            });
+      return items.filter(
+        (item) =>
+          item.timestamp_ms >= analyticsBounds.startMs && item.timestamp_ms < analyticsBounds.endMs
+      );
+    }
+    return resolveMonitoringDisplayEventItems({
       analyticsData,
-      currentAnalyticsData?.events?.items,
-      eventItems,
-      requestedEventsBeforeMs,
-    ]
-  );
+      currentPageItems: currentPage?.items ?? null,
+      eventsPageItems: eventItems,
+      eventsBeforeMs: requestedEventsBeforeMs,
+      dataStale: analytics.dataStale,
+    });
+  }, [
+    acceptedPage,
+    analytics.dataStale,
+    analyticsBounds,
+    analyticsData,
+    currentPage,
+    eventItems,
+    requestedEventsBeforeMs,
+    rollingRange,
+  ]);
   const eventsLoadedCount = displayEventItems.length;
-  const displayEventsTotalCount = currentAnalyticsData?.events?.total_count ?? eventsLoadedCount;
+  const displayEventsTotalCount = currentPage?.total_count ?? eventsLoadedCount;
+  const atEventsRetentionLimit = eventsLoadedCount >= MONITORING_EVENTS_RETENTION_LIMIT;
   const eventsRetentionLimited =
-    eventsLoadedCount >= MONITORING_EVENTS_RETENTION_LIMIT &&
-    (Boolean(currentAnalyticsData?.events?.has_more) ||
-      eventsHasMore ||
-      displayEventsTotalCount > MONITORING_EVENTS_RETENTION_LIMIT);
-  const displayEventsHasMore =
-    !eventsRetentionLimited && (currentAnalyticsData?.events?.has_more ?? eventsHasMore);
+    atEventsRetentionLimit &&
+    (Boolean(currentPage?.has_more) || displayEventsTotalCount > MONITORING_EVENTS_RETENTION_LIMIT);
+  const nextBeforeMs = currentPage?.next_before_ms ?? 0;
+  const nextBeforeId = currentPage?.next_before_id ?? null;
+  const canLoadMoreEvents =
+    activeDataTab === 'realtime' &&
+    analytics.enabled &&
+    !atEventsRetentionLimit &&
+    Boolean(currentPage?.has_more) &&
+    nextBeforeMs > 0;
+  const repeatsRequestedCursor =
+    nextBeforeMs === requestedEventsBeforeMs && nextBeforeId === requestedEventsBeforeId;
+  const canAppendEvents = canLoadMoreEvents && Boolean(acceptedPage) && !repeatsRequestedCursor;
+  // A stale page can justify retrying the current root (or a failed append), but
+  // its cursor must never advance pagination for the new rolling window.
+  const canRetryEvents =
+    canLoadMoreEvents &&
+    rollingRange &&
+    !acceptedPage &&
+    (requestedEventsBeforeMs === null || repeatsRequestedCursor);
+  const displayEventsHasMore = canAppendEvents || canRetryEvents;
 
   useEffect(() => {
-    const page = currentAnalyticsData?.events;
+    const page = acceptedPage;
     if (!page) return;
     const requestBeforeMs = requestedEventsBeforeMs;
     const requestBeforeId = requestedEventsBeforeId;
@@ -635,14 +681,16 @@ export function useMonitoringData({
       setEventsPageState((previous) => {
         const base =
           previous.scopeKey === eventsScopeKey ? previous : createEventsPageState(eventsScopeKey);
-        if (base.lastPageKey === pageKey) return base;
-        const items = mergeMonitoringEventsPageItems(base.items, page.items, requestBeforeMs);
+        const replace = rollingRange && requestBeforeMs === null;
+        if (!replace && base.lastPageKey === pageKey) return base;
+        const items = replace
+          ? page.items.slice(0, MONITORING_EVENTS_RETENTION_LIMIT)
+          : mergeMonitoringEventsPageItems(base.items, page.items, requestBeforeMs);
         return {
           scopeKey: eventsScopeKey,
           beforeMs: requestBeforeMs,
           beforeId: requestBeforeId,
           items,
-          hasMore: page.has_more && items.length < MONITORING_EVENTS_RETENTION_LIMIT,
           loadingMore: false,
           lastPageKey: pageKey,
         };
@@ -652,10 +700,11 @@ export function useMonitoringData({
       cancelled = true;
     };
   }, [
-    currentAnalyticsData?.events,
+    acceptedPage,
     eventsScopeKey,
     requestedEventsBeforeId,
     requestedEventsBeforeMs,
+    rollingRange,
   ]);
 
   useEffect(() => {
@@ -686,33 +735,36 @@ export function useMonitoringData({
     }
   }, [activeDataTab]);
 
+  const refreshAnalytics = analytics.refresh;
   const loadMoreEvents = useCallback(() => {
-    if (
-      activeDataTab !== 'realtime' ||
-      analytics.loading ||
-      eventsLoadingMore ||
-      !eventsHasMore ||
-      eventItems.length >= MONITORING_EVENTS_RETENTION_LIMIT
-    )
+    if (analytics.loading || eventsLoadingMore) return;
+    if (canRetryEvents) {
+      void refreshAnalytics({ force: true });
       return;
-    const nextBeforeMs = currentAnalyticsData?.events?.next_before_ms;
-    if (!nextBeforeMs) return;
-    const nextBeforeId = currentAnalyticsData?.events?.next_before_id ?? null;
+    }
+    if (!canAppendEvents) return;
     setEventsPageState((previous) => {
-      const base =
-        previous.scopeKey === eventsScopeKey ? previous : createEventsPageState(eventsScopeKey);
-      if (base.loadingMore) return base;
-      return { ...base, beforeMs: nextBeforeMs, beforeId: nextBeforeId, loadingMore: true };
+      if (
+        previous.scopeKey !== eventsScopeKey ||
+        previous.loadingMore ||
+        previous.beforeMs !== requestedEventsBeforeMs ||
+        previous.beforeId !== requestedEventsBeforeId
+      ) {
+        return previous;
+      }
+      return { ...previous, beforeMs: nextBeforeMs, beforeId: nextBeforeId, loadingMore: true };
     });
   }, [
-    activeDataTab,
-    currentAnalyticsData?.events?.next_before_ms,
-    currentAnalyticsData?.events?.next_before_id,
     analytics.loading,
-    eventItems.length,
-    eventsScopeKey,
-    eventsHasMore,
+    canAppendEvents,
+    canRetryEvents,
     eventsLoadingMore,
+    eventsScopeKey,
+    nextBeforeId,
+    nextBeforeMs,
+    refreshAnalytics,
+    requestedEventsBeforeId,
+    requestedEventsBeforeMs,
   ]);
 
   const allRows = useMemo(() => {
@@ -740,10 +792,18 @@ export function useMonitoringData({
     usage,
   ]);
 
+  const rollingNowMs = rollingRange ? analyticsNowMs : undefined;
   const rangeFilteredRows = useMemo(
     () =>
-      buildRangeFilteredRows(allRows, timeRange, customTimeRange, searchQuery, searchApiKeyHash),
-    [allRows, customTimeRange, searchApiKeyHash, searchQuery, timeRange]
+      buildRangeFilteredRows(
+        allRows,
+        timeRange,
+        customTimeRange,
+        searchQuery,
+        searchApiKeyHash,
+        rollingNowMs
+      ),
+    [allRows, customTimeRange, rollingNowMs, searchApiKeyHash, searchQuery, timeRange]
   );
   const filteredRows = useMemo(
     () => buildScopeFilteredRows(rangeFilteredRows, scopeFilters),
@@ -766,11 +826,12 @@ export function useMonitoringData({
               currentAnalyticsData.granularity === 'hour' ? ('hour' as const) : ('day' as const),
             points: buildTimelineFromAnalytics(
               currentAnalyticsData.timeline,
-              currentAnalyticsData.granularity
+              currentAnalyticsData.granularity,
+              timeRange
             ),
           }
-        : buildTimeline(statsRows, timeRange, customTimeRange),
-    [currentAnalyticsData, customTimeRange, statsRows, timeRange]
+        : buildTimeline(statsRows, timeRange, analyticsNowMs, customTimeRange),
+    [analyticsNowMs, currentAnalyticsData, customTimeRange, statsRows, timeRange]
   );
   const hourlyDistribution = useMemo(
     () =>
@@ -965,6 +1026,8 @@ export function useMonitoringData({
     sourceInfoMap,
   ]);
 
+  const rollingRangeBounds =
+    rollingNowMs === undefined ? undefined : (analyticsBounds ?? undefined);
   const computedPresentationSnapshot = useMemo<MonitoringPresentationSnapshot>(
     () => ({
       summary,
@@ -988,6 +1051,7 @@ export function useMonitoringData({
       eventsTotalCount: displayEventsTotalCount,
       eventsLoadedCount,
       lastRefreshedAt: analytics.lastRefreshedAt,
+      rollingRangeBounds,
     }),
     [
       analytics.lastRefreshedAt,
@@ -1007,6 +1071,7 @@ export function useMonitoringData({
       modelRows,
       modelShareRows,
       recentFailures,
+      rollingRangeBounds,
       summary,
       taskBuckets,
       timelineData.granularity,
@@ -1118,8 +1183,10 @@ export function useMonitoringData({
     eventsTotalCount: presentationSnapshot.eventsTotalCount,
     eventsLoadedCount: presentationSnapshot.eventsLoadedCount,
     lastRefreshedAt: presentationSnapshot.lastRefreshedAt,
+    rollingRangeBounds: presentationSnapshot.rollingRangeBounds,
     isTransitioningScope: analytics.dataStale,
     hasPresentationSnapshot: presentationResolution.hasPresentationSnapshot,
+    advanceRangeClock,
     refreshMeta,
     loadMoreEvents,
   };

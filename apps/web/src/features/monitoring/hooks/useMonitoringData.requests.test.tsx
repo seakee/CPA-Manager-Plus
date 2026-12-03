@@ -19,7 +19,7 @@ vi.mock('./useMonitoringAnalytics', () => ({
 }));
 
 import { useMonitoringData, type UseMonitoringDataReturn } from './useMonitoringData';
-import type { MonitoringMetaPayload } from '../model/types';
+import type { MonitoringMetaPayload, MonitoringTimeRange } from '../model/types';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -227,6 +227,7 @@ const resultFor = (params: UseMonitoringAnalyticsParams) => ({
         ? apiKeysResponse
         : realtimeResponse,
   dataStale: false,
+  dataMatchesRequest: true,
   lastRefreshedAt,
   serviceBase: 'http://manager.local',
   unavailableReason: '' as const,
@@ -247,15 +248,17 @@ describe('useMonitoringData analytics requests', () => {
   function Harness({
     activeDataTab,
     connectionScopeKey = null,
+    timeRange = 'today',
   }: {
     activeDataTab: MonitoringDataTab;
     connectionScopeKey?: string | null;
+    timeRange?: MonitoringTimeRange;
   }) {
     const result = useMonitoringData({
       config: null,
       connectionScopeKey,
       modelPrices,
-      timeRange: 'today',
+      timeRange,
       searchQuery: '',
       scopeFilters,
       activeDataTab,
@@ -292,22 +295,89 @@ describe('useMonitoringData analytics requests', () => {
 
   const renderTab = async (
     activeDataTab: MonitoringDataTab,
-    connectionScopeKey: string | null = null
+    connectionScopeKey: string | null = null,
+    timeRange?: MonitoringTimeRange,
+    selectRollingPreset = false
   ) => {
     await act(async () => {
+      if (selectRollingPreset) latestResult?.advanceRangeClock();
+      const harness = (
+        <Harness
+          activeDataTab={activeDataTab}
+          connectionScopeKey={connectionScopeKey}
+          timeRange={timeRange}
+        />
+      );
       if (renderer) {
-        renderer.update(
-          <Harness activeDataTab={activeDataTab} connectionScopeKey={connectionScopeKey} />
-        );
+        renderer.update(harness);
       } else {
-        renderer = create(
-          <Harness activeDataTab={activeDataTab} connectionScopeKey={connectionScopeKey} />
-        );
+        renderer = create(harness);
       }
       await Promise.resolve();
       await Promise.resolve();
     });
   };
+
+  it.each([
+    ['5h', 5],
+    ['10h', 10],
+  ] as const)('requests and charts the same cross-midnight %s window', async (range, hours) => {
+    const hourMs = 60 * 60 * 1000;
+    const nowMs = new Date(2026, 7, 28, 1, 40).getTime();
+    const startMs = nowMs - hours * hourMs;
+    const clock = vi.mocked(Date.now);
+    clock.mockReturnValue(nowMs - hourMs);
+    await renderTab('realtime');
+
+    clock.mockReturnValue(nowMs);
+    const items = [nowMs, nowMs - 1, startMs, startMs - 1].map((timestamp_ms, index) => ({
+      ...events.items[0],
+      event_hash: `rolling-${index}`,
+      timestamp_ms,
+    }));
+    const data = { ...mainResponse, events: { ...events, items } };
+    useMonitoringAnalyticsMock.mockImplementation((params: UseMonitoringAnalyticsParams) => {
+      const result = resultFor(params);
+      return params.include?.filter_selectors ? result : { ...result, data };
+    });
+    await renderTab('realtime', null, range, true);
+
+    const mainRequest = () => lastParams((params) => Boolean(params.include?.summary));
+    const selectorRequest = () => lastParams((params) => Boolean(params.include?.filter_selectors));
+    expect(mainRequest()).toMatchObject({
+      fromMs: startMs,
+      toMs: nowMs,
+      include: { granularity: 'hour' },
+    });
+    expect(selectorRequest()).toMatchObject({ fromMs: startMs, toMs: nowMs });
+    expect(latestResult?.rollingRangeBounds).toEqual({ startMs, endMs: nowMs });
+    expect(latestResult?.filteredRows.map((row) => row.timestampMs)).toEqual([nowMs - 1, startMs]);
+    expect(latestResult?.timelineGranularity).toBe('hour');
+    const firstBucket = new Date(startMs);
+    firstBucket.setMinutes(0, 0, 0);
+    expect(latestResult?.timeline.map((point) => point.label)).toEqual(
+      Array.from({ length: hours + 1 }, (_, index) =>
+        new Date(firstBucket.getTime() + index * hourMs).toTimeString().slice(0, 5)
+      )
+    );
+    expect(latestResult?.timeline.map((point) => point.requests)).toEqual([
+      1,
+      ...Array.from({ length: hours - 1 }, () => 0),
+      1,
+    ]);
+
+    // An unrelated render keeps the same cutoff; refresh advances both reads and rows.
+    clock.mockReturnValue(nowMs + 2);
+    await renderTab('realtime', null, range);
+    expect(mainRequest()?.toMs).toBe(nowMs);
+    await act(async () => {
+      await latestResult?.refreshMeta(false);
+    });
+    expect(mainRequest()).toMatchObject({ fromMs: startMs + 2, toMs: nowMs + 2 });
+    expect(selectorRequest()).toMatchObject({ fromMs: startMs + 2, toMs: nowMs + 2 });
+    expect(latestResult?.rollingRangeBounds).toEqual({ startMs: startMs + 2, endMs: nowMs + 2 });
+    expect(latestResult?.filteredRows.map((row) => row.timestampMs)).toEqual([nowMs, nowMs - 1]);
+  });
 
   it('switches the main include by tab while keeping one tab-independent selector scope', async () => {
     await renderTab('accounts');

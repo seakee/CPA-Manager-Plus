@@ -34,6 +34,8 @@ export type MonitoringAuthMeta = {
 export type MonitoringTimeRange =
   | 'today'
   | 'yesterday'
+  | '5h'
+  | '10h'
   | '7d'
   | '14d'
   | '30d'
@@ -437,6 +439,8 @@ export interface UseMonitoringDataReturn {
   eventsTotalCount: number;
   eventsLoadedCount: number;
   lastRefreshedAt: Date | null;
+  rollingRangeBounds?: MonitoringCustomTimeRange;
+  advanceRangeClock: () => void;
   isTransitioningScope: boolean;
   hasPresentationSnapshot: boolean;
   refreshMeta: (showLoading?: boolean) => Promise<MonitoringMetaPayload | null>;

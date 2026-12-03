@@ -2,6 +2,19 @@ import { describe, expect, it } from 'vitest';
 import { getRangeBounds, shouldUseHourlyTimeline } from './range';
 
 describe('monitoring range', () => {
+  it.each([
+    ['5h', 5],
+    ['10h', 10],
+  ] as const)('uses an elapsed %s window and hourly granularity', (range, hours) => {
+    const nowMs = new Date(2026, 7, 28, 1, 30).getTime();
+
+    expect(getRangeBounds(range, nowMs)).toEqual({
+      startMs: nowMs - hours * 60 * 60 * 1000,
+      endMs: nowMs,
+    });
+    expect(shouldUseHourlyTimeline(range)).toBe(true);
+  });
+
   it('uses the previous local calendar day for yesterday', () => {
     const nowMs = new Date(2026, 7, 28, 15, 30, 0, 0).getTime();
 

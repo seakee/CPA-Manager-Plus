@@ -19,7 +19,9 @@ import {
 import {
   buildAccountRowsFromAnalytics,
   buildApiKeyRowsFromAnalytics,
+  buildTimelineFromAnalytics,
 } from '../model/analyticsAdapters';
+import { buildTimeline } from '../model/chartBuilders';
 import { buildMonitoringCenterAnalyticsInclude } from '../model/monitoringAnalyticsModel';
 import { buildMonitoringAccountRowId } from '../model/accountIdentity';
 import type { MonitoringAnalyticsEventRow } from '@/services/api/usageService';
@@ -123,6 +125,86 @@ const createPresentationSnapshot = (id: string): MonitoringPresentationSnapshot 
     lastRefreshedAt: new Date(1_768_759_000_000),
   };
 };
+
+describe('monitoring timeline', () => {
+  it('does not include a bucket starting at the exclusive end', () => {
+    const nowMs = new Date(2026, 7, 28, 5).getTime();
+    const { points } = buildTimeline(
+      [createMonitoringEventRow({ timestampMs: nowMs })],
+      '5h',
+      nowMs
+    );
+    expect(points.map((point) => [point.label, point.requests])).toEqual([
+      ['00:00', 0],
+      ['01:00', 0],
+      ['02:00', 0],
+      ['03:00', 0],
+      ['04:00', 0],
+    ]);
+  });
+
+  const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const checkManagerBucket = (timestamps: string[], managerBucket: string, now: string) => {
+    const rows = timestamps.map((timestamp) =>
+      createMonitoringEventRow({ timestampMs: Date.parse(timestamp), totalCost: 0 })
+    );
+    const fallback = buildTimeline(rows, '5h', Date.parse(now)).points;
+    const server = buildTimelineFromAnalytics(
+      [{
+        bucket_ms: Date.parse(managerBucket),
+        label: '',
+        calls: 2,
+        tokens: 36,
+        success: 2,
+        failure: 0,
+      }],
+      'hour',
+      '5h'
+    );
+    expect(fallback.filter((point) => point.requests)).toEqual(server);
+    return fallback.map((point) => point.label);
+  };
+
+  // Expected epochs from Manager's AnalyticsBucketMS for the browser's requested zone.
+  it.runIf(timeZone === 'Asia/Kolkata' || timeZone === 'Asia/Calcutta')(
+    'matches Manager for events on both sides of an epoch hour in Kolkata',
+    () => {
+      expect(
+        checkManagerBucket(
+          ['2026-08-28T01:05:00+05:30', '2026-08-28T01:35:00+05:30'],
+          '2026-08-28T01:00:00+05:30',
+          '2026-08-28T01:40:00+05:30'
+        )
+      ).toEqual(['20:00', '21:00', '22:00', '23:00', '00:00', '01:00']);
+    }
+  );
+
+  it.runIf(timeZone === 'America/New_York')(
+    'matches Manager for both copies of the repeated New York hour',
+    () => {
+      expect(
+        checkManagerBucket(
+          ['2026-11-01T01:15:00-04:00', '2026-11-01T01:15:00-05:00'],
+          '2026-11-01T01:00:00-04:00',
+          '2026-11-01T04:00:00-05:00'
+        )
+      ).toEqual(['00:00', '01:00', '02:00', '03:00']);
+    }
+  );
+
+  it.each(['today', 'yesterday', 'custom'] as const)('preserves fixed local hours for %s', (range) => {
+    const nowMs = new Date(2026, 7, 28, 15, 30).getTime();
+    const { granularity, points } = buildTimeline([], range, nowMs, {
+      startMs: new Date(2026, 7, 28, 8).getTime(),
+      endMs: nowMs,
+    });
+
+    expect(granularity).toBe('hour');
+    expect(points.map((point) => point.label)).toEqual(
+      Array.from({ length: 24 }, (_, hour) => `${String(hour).padStart(2, '0')}:00`)
+    );
+  });
+});
 
 describe('analytics aggregate row adapters', () => {
   const authMetaMap = buildMonitoringAuthMetaMap([
@@ -1060,7 +1142,6 @@ describe('resetMonitoringEventsPageCursor and tab pagination lifecycle', () => {
           failed: 0,
         } as unknown as MonitoringAnalyticsEventRow,
       ],
-      hasMore: true,
       loadingMore: true,
       lastPageKey: 'page-1',
     };
@@ -1071,7 +1152,6 @@ describe('resetMonitoringEventsPageCursor and tab pagination lifecycle', () => {
     expect(switchedState.beforeId).toBeNull();
     expect(switchedState.loadingMore).toBe(false);
     expect(switchedState.items).toBe(realtimeState.items);
-    expect(switchedState.hasMore).toBe(true);
 
     // On non-realtime tabs, buildMonitoringCenterAnalyticsInclude does NOT include events_page
     const accountsInclude = buildMonitoringCenterAnalyticsInclude('accounts', 'hour', {
@@ -1100,7 +1180,6 @@ describe('resetMonitoringEventsPageCursor and tab pagination lifecycle', () => {
       beforeMs: null,
       beforeId: null,
       items: [],
-      hasMore: false,
       loadingMore: false,
       lastPageKey: '',
     };

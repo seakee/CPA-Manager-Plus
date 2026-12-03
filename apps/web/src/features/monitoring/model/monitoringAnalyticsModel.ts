@@ -49,13 +49,15 @@ export const buildMonitoringFilterSelectorsScopeKey = (
   timeRange: MonitoringTimeRange,
   bounds: { startMs: number; endMs: number } | null,
   searchQuery: string,
-  searchApiKeyHash?: string
+  searchApiKeyHash?: string,
+  connectionScopeKey?: string | null
 ) =>
   JSON.stringify({
     range: timeRange,
     bounds: timeRange === 'custom' ? bounds : null,
     searchQuery,
     searchApiKeyHash,
+    connectionScopeKey,
   });
 
 export const mergeMonitoringAccountOptionRows = (

@@ -20,6 +20,7 @@ export interface UseMonitoringAnalyticsParams {
   toMs?: number | null;
   nowMs?: number;
   dataScopeKey?: string;
+  supersedeOnBoundsChange?: boolean;
   searchQuery?: string;
   searchApiKeyHash?: string;
   filters?: MonitoringAnalyticsFilters;
@@ -38,6 +39,7 @@ export interface UseMonitoringAnalyticsReturn {
   error: string;
   data: MonitoringAnalyticsResponse | null;
   dataStale: boolean;
+  dataMatchesRequest: boolean;
   lastRefreshedAt: Date | null;
   serviceBase: string;
   unavailableReason: RequestMonitoringUnavailableReason | '';
@@ -59,7 +61,8 @@ const getBrowserTimeZone = () => {
 const buildInFlightRequestIdentityKey = (
   dataScopeKey: string | undefined,
   request: MonitoringAnalyticsRequest,
-  requestKey: string
+  requestKey: string,
+  supersedeOnBoundsChange: boolean
 ) => {
   if (!dataScopeKey) {
     return requestKey;
@@ -68,6 +71,7 @@ const buildInFlightRequestIdentityKey = (
   const eventsPage = request.include?.events_page;
   return stableJson({
     dataScopeKey,
+    bounds: supersedeOnBoundsChange ? [request.from_ms, request.to_ms] : undefined,
     eventsPage: eventsPage
       ? {
           limit: eventsPage.limit ?? null,
@@ -83,6 +87,7 @@ export function useMonitoringAnalytics({
   toMs,
   nowMs,
   dataScopeKey,
+  supersedeOnBoundsChange = false,
   searchQuery,
   searchApiKeyHash,
   filters,
@@ -94,7 +99,7 @@ export function useMonitoringAnalytics({
   const apiBase = useAuthStore((state) => state.apiBase);
   const availability = useRequestMonitoringAvailability();
   const [data, setData] = useState<MonitoringAnalyticsResponse | null>(null);
-  const [dataScopeStateKey, setDataScopeStateKey] = useState('');
+  const [dataIdentity, setDataIdentity] = useState({ scopeKey: '', requestKey: '' });
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [lastRefreshedAt, setLastRefreshedAt] = useState<Date | null>(null);
@@ -154,8 +159,16 @@ export function useMonitoringAnalytics({
 
   const requestKey = useMemo(() => (request ? stableJson(request) : ''), [request]);
   const inFlightRequestIdentityKey = useMemo(
-    () => (request ? buildInFlightRequestIdentityKey(dataScopeKey, request, requestKey) : ''),
-    [dataScopeKey, request, requestKey]
+    () =>
+      request
+        ? buildInFlightRequestIdentityKey(
+            dataScopeKey,
+            request,
+            requestKey,
+            supersedeOnBoundsChange
+          )
+        : '',
+    [dataScopeKey, request, requestKey, supersedeOnBoundsChange]
   );
   const activeDataScopeKey = dataScopeKey || requestKey;
   const serviceBase = availability.serviceBase;
@@ -171,7 +184,7 @@ export function useMonitoringAnalytics({
     lastRequestKeyRef.current = '';
     lastStartedAtRef.current = 0;
     setData(null);
-    setDataScopeStateKey('');
+    setDataIdentity({ scopeKey: '', requestKey: '' });
     setLastRefreshedAt(null);
     setError('');
     return () => {
@@ -189,7 +202,7 @@ export function useMonitoringAnalytics({
         inFlightRequestIdentityKeyRef.current = '';
         inFlightRequestIdRef.current = 0;
         setData(null);
-        setDataScopeStateKey('');
+        setDataIdentity({ scopeKey: '', requestKey: '' });
         setLastRefreshedAt(null);
         setLoading(false);
         return;
@@ -231,7 +244,7 @@ export function useMonitoringAnalytics({
         if (requestIdRef.current !== requestId || connectionScopeRef.current !== connectionScope)
           return;
         setData(response);
-        setDataScopeStateKey(activeDataScopeKey);
+        setDataIdentity({ scopeKey: activeDataScopeKey, requestKey });
         setLastRefreshedAt(new Date());
       } catch (err) {
         if (controller.signal.aborted) return;
@@ -279,8 +292,11 @@ export function useMonitoringAnalytics({
     []
   );
 
-  const dataStale = Boolean(dataScopeKey && data && dataScopeStateKey !== activeDataScopeKey);
-  const scopedData = dataScopeKey || dataScopeStateKey === activeDataScopeKey ? data : null;
+  const dataStale = Boolean(dataScopeKey && data && dataIdentity.scopeKey !== activeDataScopeKey);
+  const scopedData = dataScopeKey || dataIdentity.scopeKey === activeDataScopeKey ? data : null;
+  const dataMatchesRequest = Boolean(
+    scopedData && !dataStale && dataIdentity.requestKey === requestKey
+  );
 
   return useMemo(
     () => ({
@@ -289,6 +305,7 @@ export function useMonitoringAnalytics({
       error,
       data: scopedData,
       dataStale,
+      dataMatchesRequest,
       lastRefreshedAt,
       serviceBase,
       unavailableReason: availability.reason,
@@ -299,6 +316,7 @@ export function useMonitoringAnalytics({
       availability.reason,
       enabled,
       error,
+      dataMatchesRequest,
       dataStale,
       lastRefreshedAt,
       loading,

@@ -1,5 +1,13 @@
 import { joinUnique } from './base';
-import { buildDayLabel, padNumber, shouldUseHourlyTimeline } from './range';
+import {
+  buildDayLabel,
+  buildHourBucketLabel,
+  getRollingHourBounds,
+  HOUR_MS,
+  isRollingHourRange,
+  padNumber,
+  shouldUseHourlyTimeline,
+} from './range';
 import type {
   MonitoringChannelRow,
   MonitoringCustomTimeRange,
@@ -15,11 +23,58 @@ import type {
   MonitoringTimelinePoint,
 } from './types';
 
+const MINUTE_MS = 60 * 1000;
+const localOffsetMs = (timestampMs: number) =>
+  new Date(timestampMs).getTimezoneOffset() * MINUTE_MS;
+
+const managerHourBucketMs = (timestampMs: number) => {
+  const wallTimeMs = timestampMs - localOffsetMs(timestampMs);
+  const wallHourMs = Math.floor(wallTimeMs / HOUR_MS) * HOUR_MS;
+  // Match Manager's Go time.Date resolution: estimate the offset at the
+  // nominal wall hour, then use the offset at that estimated instant. JS's
+  // local setters always pick the earlier copy of a repeated hour; Go may not.
+  return wallHourMs + localOffsetMs(wallHourMs + localOffsetMs(wallHourMs));
+};
+
 export const buildTimeline = (
   rows: MonitoringEventRow[],
   timeRange: MonitoringTimeRange,
+  nowMs: number,
   customTimeRange?: MonitoringCustomTimeRange | null
 ): { granularity: 'hour' | 'day'; points: MonitoringTimelinePoint[] } => {
+  if (isRollingHourRange(timeRange)) {
+    const bounds = getRollingHourBounds(timeRange, nowMs);
+    const buckets = new Map<number, MonitoringTimelinePoint>();
+    const getBucket = (timestampMs: number) => {
+      const bucketMs = managerHourBucketMs(timestampMs);
+      let bucket = buckets.get(bucketMs);
+      if (!bucket) {
+        bucket = { label: buildHourBucketLabel(bucketMs), requests: 0, tokens: 0, cost: 0 };
+        buckets.set(bucketMs, bucket);
+      }
+      return bucket;
+    };
+
+    const startOffsetMs = localOffsetMs(bounds.startMs);
+    // Normally jump from one local hour to the next. Across a clock change,
+    // sample each minute of the short window so partial hours are filled too.
+    const stepMs = startOffsetMs === localOffsetMs(bounds.endMs - 1) ? HOUR_MS : MINUTE_MS;
+    for (let timestampMs = bounds.startMs; timestampMs < bounds.endMs; ) {
+      getBucket(timestampMs);
+      const stepIndex = Math.floor((timestampMs - startOffsetMs) / stepMs);
+      timestampMs = (stepIndex + 1) * stepMs + startOffsetMs;
+    }
+    rows.forEach((row) => {
+      if (row.timestampMs < bounds.startMs || row.timestampMs >= bounds.endMs) return;
+      const bucket = getBucket(row.timestampMs);
+      bucket.requests += 1;
+      bucket.tokens += row.totalTokens;
+      bucket.cost += row.totalCost;
+    });
+    const points = Array.from(buckets).sort(([left], [right]) => left - right);
+    return { granularity: 'hour', points: points.map(([, point]) => point) };
+  }
+
   if (shouldUseHourlyTimeline(timeRange, customTimeRange)) {
     const map = new Map<string, MonitoringTimelinePoint>();
 
