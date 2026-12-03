@@ -331,20 +331,27 @@ const v2ComposeContent = [
 ].join('\n');
 const v2ComposeDigest = `sha256:${createHash('sha256').update(v2ComposeContent).digest('hex')}`;
 const v2PairingRecord = () => ({
-  schema_version: 1,
+  schema_version: 2,
   version: v2Tag,
   source_commit: v2SourceCommit,
-  platform: 'linux/amd64',
+  platforms: ['linux/amd64', 'linux/arm64'],
   cpa: {
     version: '8.0.55',
-    artifact_id: 'sha256:e48c85c75a19adae186cbee590f6e6143fd8085417d8066b545e8533877175f7',
+    artifacts: {
+      'linux/amd64': {
+        artifact_id: 'sha256:e48c85c75a19adae186cbee590f6e6143fd8085417d8066b545e8533877175f7',
+      },
+      'linux/arm64': {
+        artifact_id: 'sha256:4a5b43cc3700d36c72b7c1953e9b11eca0888c13b789ea2f99471117504a7d5d',
+      },
+    },
   },
   fullweb: {
-    manifest_sha256: `sha256:${'1'.repeat(64)}`,
-    index_html_sha256: `sha256:${'2'.repeat(64)}`,
-    asset_count: 3,
+    manifest_sha256: `sha256:${'3'.repeat(64)}`,
+    index_html_sha256: `sha256:${'4'.repeat(64)}`,
+    asset_count: 12,
   },
-  api_contract: { sha256: `sha256:${'3'.repeat(64)}` },
+  api_contract: { sha256: `sha256:${'c'.repeat(64)}` },
   compose: {
     filename: 'docker-compose.v2-embedded.yml',
     sha256: v2ComposeDigest,
@@ -356,18 +363,40 @@ const v2PairingRecord = () => ({
       tag: v2DockerRoleTag(v2Tag, 'slim'),
       image_ref: `seakee/cpamp:2.0.0-beta.1@sha256:${'5'.repeat(64)}`,
       manifest_digest: `sha256:${'5'.repeat(64)}`,
-      image_config_digest: `sha256:${'7'.repeat(64)}`,
-      binary_sha256: `sha256:${'8'.repeat(64)}`,
-      release_provenance_sha256: `sha256:${'9'.repeat(64)}`,
+      platforms: {
+        'linux/amd64': {
+          manifest_digest: `sha256:${'5'.repeat(63)}1`,
+          image_config_digest: `sha256:${'7'.repeat(64)}`,
+          binary_sha256: `sha256:${'8'.repeat(64)}`,
+          release_provenance_sha256: `sha256:${'9'.repeat(64)}`,
+        },
+        'linux/arm64': {
+          manifest_digest: `sha256:${'5'.repeat(63)}2`,
+          image_config_digest: `sha256:${'7'.repeat(63)}2`,
+          binary_sha256: `sha256:${'8'.repeat(63)}2`,
+          release_provenance_sha256: `sha256:${'9'.repeat(63)}2`,
+        },
+      },
     },
     full: {
       repository: 'seakee/cpamp',
       tag: v2DockerRoleTag(v2Tag, 'full'),
       image_ref: `seakee/cpamp:2.0.0-beta.1-full@sha256:${'6'.repeat(64)}`,
       manifest_digest: `sha256:${'6'.repeat(64)}`,
-      image_config_digest: `sha256:${'a'.repeat(64)}`,
-      binary_sha256: `sha256:${'8'.repeat(64)}`,
-      release_provenance_sha256: `sha256:${'b'.repeat(64)}`,
+      platforms: {
+        'linux/amd64': {
+          manifest_digest: `sha256:${'6'.repeat(63)}1`,
+          image_config_digest: `sha256:${'a'.repeat(64)}`,
+          binary_sha256: `sha256:${'8'.repeat(63)}3`,
+          release_provenance_sha256: `sha256:${'b'.repeat(64)}`,
+        },
+        'linux/arm64': {
+          manifest_digest: `sha256:${'6'.repeat(63)}2`,
+          image_config_digest: `sha256:${'a'.repeat(63)}2`,
+          binary_sha256: `sha256:${'8'.repeat(63)}4`,
+          release_provenance_sha256: `sha256:${'b'.repeat(63)}2`,
+        },
+      },
     },
   },
 });
@@ -444,12 +473,12 @@ describe('v2 beta published release verification', () => {
     return assetsDir;
   };
 
-  it('verifies six local assets and all five checksums in both dry-run and real-publish modes', () => {
+  it('verifies seven local assets and all six checksums in both dry-run and real-publish modes', () => {
     const assetsDir = checksummedFixture();
     expect(verifyLocalReleaseAssets({ tag: v2Tag, assetsDir, dryRun: true, allowV2Beta: true }))
-      .toMatchObject({ mode: 'assets', expectedAssets: 6, complete: true });
+      .toMatchObject({ mode: 'assets', expectedAssets: 7, complete: true });
     expect(verifyLocalReleaseAssets({ tag: v2Tag, assetsDir, dryRun: false, allowV2Beta: true }))
-      .toMatchObject({ mode: 'assets', expectedAssets: 6, complete: true });
+      .toMatchObject({ mode: 'assets', expectedAssets: 7, complete: true });
     expect(() => verifyLocalReleaseAssets({ tag: v2Tag, assetsDir })).toThrow(/fail-closed/);
     expect(() =>
       verifyLocalReleaseAssets({
@@ -537,7 +566,7 @@ describe('v2 beta published release verification', () => {
         fileURLToPath(new URL('../bin/release/verify-published-release.mjs', import.meta.url)),
         '--tag', v2Tag, '--mode', 'assets', '--assets-dir', checksummedFixture(), ...flags,
       ], { encoding: 'utf8' });
-      expect(JSON.parse(result)).toMatchObject({ mode: 'assets', complete: true, expectedAssets: 6 });
+      expect(JSON.parse(result)).toMatchObject({ mode: 'assets', complete: true, expectedAssets: 7 });
     }
   );
 
@@ -545,9 +574,12 @@ describe('v2 beta published release verification', () => {
     const flatDir = mkdtempSync(path.join(tmpdir(), 'cpamp-flat-v2-bundle-'));
     temporaryDirectories.push(flatDir);
     const sourceDir = makeV2ReleaseFixture();
-    const nativeName = `cpamp-native-v2_${v2Tag}_linux_amd64.tar.gz`;
+    const nativeNames = [
+      `cpamp-native-v2_${v2Tag}_linux_amd64.tar.gz`,
+      `cpamp-native-v2_${v2Tag}_linux_arm64.tar.gz`,
+    ];
     const assetNames = [
-      nativeName,
+      ...nativeNames,
       'management.html',
       'docker-compose.v2-embedded.yml',
       'embedded-release-pairing.json',
@@ -555,10 +587,9 @@ describe('v2 beta published release verification', () => {
     ];
     const checksumLines = [];
     for (const name of assetNames) {
-      const src =
-        name === nativeName
-          ? path.join(sourceDir, 'native', name)
-          : path.join(sourceDir, name);
+      const src = nativeNames.includes(name)
+        ? path.join(sourceDir, 'native', name)
+        : path.join(sourceDir, name);
       const bytes = readFileSync(src);
       writeFileSync(path.join(flatDir, name), bytes);
       checksumLines.push(`${createHash('sha256').update(bytes).digest('hex')}  ${name}\n`);
@@ -586,7 +617,7 @@ describe('v2 beta published release verification', () => {
       const parsedStdout = JSON.parse(stdout);
       const parsedReport = JSON.parse(readFileSync(reportPath, 'utf8'));
       expect(parsedReport).toEqual(parsedStdout);
-      expect(parsedReport).toMatchObject({ mode: 'assets', complete: true, expectedAssets: 6 });
+      expect(parsedReport).toMatchObject({ mode: 'assets', complete: true, expectedAssets: 7 });
       // Every checksum line uses flat published basename (no native/ prefix)
       for (const line of readFileSync(path.join(flatDir, 'checksums.txt'), 'utf8').trimEnd().split('\n')) {
         expect(line).not.toContain('native/');
@@ -604,10 +635,13 @@ describe('v2 beta published release verification', () => {
     expect(assets.map(({ name }) => name)).toEqual(
       expectedReleaseAssetNames(v2Tag, { dryRun: true, allowV2Beta: true })
     );
-    expect(assets).toHaveLength(6);
+    expect(assets).toHaveLength(7);
     expect(assets.map(({ name }) => name)).toContain('docker-compose.v2-embedded.yml');
     expect(assets.map(({ name }) => name)).toContain(
       `cpamp-native-v2_${v2Tag}_linux_amd64.tar.gz`
+    );
+    expect(assets.map(({ name }) => name)).toContain(
+      `cpamp-native-v2_${v2Tag}_linux_arm64.tar.gz`
     );
     expect(() =>
       verifyPublishedRelease({
@@ -629,8 +663,8 @@ describe('v2 beta published release verification', () => {
         allowV2Beta: true,
       })
     ).toEqual({
-      expectedAssets: 6,
-      publishedAssets: 6,
+      expectedAssets: 7,
+      publishedAssets: 7,
       missingAssets: [],
       complete: true,
       immutable: true,
@@ -678,7 +712,7 @@ describe('v2 beta published release verification', () => {
 
     const crossPlatform = makeV2ReleaseFixture();
     writeFileSync(
-      path.join(crossPlatform, 'native', `cpamp-native-v2_${v2Tag}_linux_arm64.tar.gz`),
+      path.join(crossPlatform, 'native', `cpamp-native-v2_${v2Tag}_linux_386.tar.gz`),
       'x\n'
     );
     expect(() =>
@@ -846,7 +880,7 @@ describe('v2 beta published release verification', () => {
       [...baseArgs, '--allow-v2-beta', 'true'],
       { env, stdio: 'pipe' }
     ).toString();
-    expect(liveMetadataStdout).toContain('6/6');
+    expect(liveMetadataStdout).toContain('7/7');
 
     const livePublishedStdout = execFileSync(
       process.execPath,
@@ -869,14 +903,14 @@ describe('v2 beta published release verification', () => {
       ],
       { env, stdio: 'pipe' }
     ).toString();
-    expect(livePublishedStdout).toContain('6/6');
+    expect(livePublishedStdout).toContain('7/7');
 
     const dryRunStdout = execFileSync(
       process.execPath,
       [...baseArgs, '--allow-v2-beta', 'true', '--dry-run', 'true'],
       { env, stdio: 'pipe' }
     ).toString();
-    expect(dryRunStdout).toContain('6/6');
+    expect(dryRunStdout).toContain('7/7');
   });
 
   it('never reports an incomplete or mutated v2 asset set as complete', () => {
@@ -892,8 +926,8 @@ describe('v2 beta published release verification', () => {
       allowV2Beta: true,
     };
     expect(verifyPublishedRelease({ ...base, release: v2Release({ assets }), assets })).toEqual({
-      expectedAssets: 6,
-      publishedAssets: 6,
+      expectedAssets: 7,
+      publishedAssets: 7,
       missingAssets: [],
       complete: true,
       immutable: true,
@@ -1001,10 +1035,10 @@ describe('v2 beta published release verification', () => {
       env,
       stdio: 'pipe',
     }).toString();
-    expect(stdout).toContain('6/6');
+    expect(stdout).toContain('7/7');
     expect(JSON.parse(readFileSync(resultPath, 'utf8'))).toMatchObject({
-      expectedAssets: 6,
-      publishedAssets: 6,
+      expectedAssets: 7,
+      publishedAssets: 7,
       complete: true,
     });
 
@@ -1017,7 +1051,11 @@ describe('v2 beta published release verification', () => {
     ).toThrow(/does not allow missing assets/);
   });
 
-  const buildSignedSlotBytes = (targetTag) => {
+  const buildSignedSlotBytes = (
+    targetTag,
+    platform = 'linux/amd64',
+    keyPair = generateSlotKeypair('cpamp-dry-run-2026')
+  ) => {
     const stageRoot = mkdtempSync(path.join(tmpdir(), 'cpamp-pubstate-stage-'));
     temporaryDirectories.push(stageRoot);
     const writeMember = (rel, body, mode = 0o644) => {
@@ -1032,7 +1070,7 @@ describe('v2 beta published release verification', () => {
     writeMember('bin/cpamp-ingress', '#!/bin/sh\necho ingress\n', 0o755);
     writeMember(
       'share/cpamp/release/base-abi.json',
-      JSON.stringify({ schema_version: 1, base_epoch: 1, platform: 'linux/amd64' }) + '\n',
+      JSON.stringify({ schema_version: 1, base_epoch: 1, platform }) + '\n',
       0o444
     );
     writeMember('share/cpamp/release/fullweb-manifest.json', '{"schemaVersion":1}\n', 0o444);
@@ -1043,18 +1081,17 @@ describe('v2 beta published release verification', () => {
     writeMember('share/licenses/cpamp/LICENSE', 'MIT\n', 0o444);
     const outDir = mkdtempSync(path.join(tmpdir(), 'cpamp-pubstate-slotout-'));
     temporaryDirectories.push(outDir);
-    const pair = generateSlotKeypair('cpamp-dry-run-2026');
     const pkg = packageSlotArchive({
       root: stageRoot,
       version: targetTag,
       sourceCommit: v2SourceCommit,
-      platform: 'linux/amd64',
+      platform,
       keyId: 'cpamp-dry-run-2026',
-      privateKey: pair.privateKeyPem,
-      publicKeyHex: pair.publicKeyHex,
+      privateKey: keyPair.privateKeyPem,
+      publicKeyHex: keyPair.publicKeyHex,
       out: outDir,
     });
-    return { bytes: readFileSync(pkg.archivePath), publicKeyHex: pair.publicKeyHex, archivePath: pkg.archivePath };
+    return { bytes: readFileSync(pkg.archivePath), publicKeyHex: keyPair.publicKeyHex, archivePath: pkg.archivePath };
   };
 
   const makeV2TagFixture = (targetTag, { includeSlot = true, tamperSlotInInfo = false } = {}) => {
@@ -1069,22 +1106,35 @@ describe('v2 beta published release verification', () => {
       pairing.images[role].image_ref =
         `${pairing.images[role].repository}:${pairing.images[role].tag}@${pairing.images[role].manifest_digest}`;
     }
-    const slotName = v2SlotArchiveName(targetTag, 'amd64');
-    const slotFixture = includeSlot ? buildSignedSlotBytes(targetTag) : null;
-    const slotBytes = slotFixture ? slotFixture.bytes : Buffer.alloc(0);
-    const slotDigest = `sha256:${createHash('sha256').update(slotBytes).digest('hex')}`;
-    const slotInfo = includeSlot
+    const slotKeyPair = generateSlotKeypair('cpamp-dry-run-2026');
+    const slotFixtures = includeSlot
       ? {
-          assets: [
-            {
-              name: slotName,
-              platform: 'linux/amd64',
-              sha256: tamperSlotInInfo ? `sha256:${'f'.repeat(64)}` : slotDigest,
-              size: slotBytes.length,
-              min_base_epoch: 1,
-              schema_generation: 1,
-            },
-          ],
+          amd64: {
+            name: v2SlotArchiveName(targetTag, 'amd64'),
+            platform: 'linux/amd64',
+            ...buildSignedSlotBytes(targetTag, 'linux/amd64', slotKeyPair),
+          },
+          arm64: {
+            name: v2SlotArchiveName(targetTag, 'arm64'),
+            platform: 'linux/arm64',
+            ...buildSignedSlotBytes(targetTag, 'linux/arm64', slotKeyPair),
+          },
+        }
+      : null;
+    const slotName = v2SlotArchiveName(targetTag, 'amd64');
+    const slotInfo = slotFixtures
+      ? {
+          assets: ['amd64', 'arm64'].map((arch, index) => ({
+            name: slotFixtures[arch].name,
+            platform: slotFixtures[arch].platform,
+            sha256:
+              tamperSlotInInfo && index === 0
+                ? `sha256:${'f'.repeat(64)}`
+                : `sha256:${createHash('sha256').update(slotFixtures[arch].bytes).digest('hex')}`,
+            size: slotFixtures[arch].bytes.length,
+            min_base_epoch: 1,
+            schema_generation: 1,
+          })),
         }
       : undefined;
     const info = generateReleaseInfo(targetTag, v2SourceCommit, v2Notes(), {
@@ -1108,18 +1158,23 @@ describe('v2 beta published release verification', () => {
       ].includes(name)
         ? path.join(directory, name)
         : path.join(nativeDirectory, name);
+      const slotMatch = slotFixtures
+        ? Object.values(slotFixtures).find((entry) => entry.name === name)
+        : null;
       const body =
         name === 'embedded-release-pairing.json'
           ? JSON.stringify(pairing)
           : name === 'docker-compose.v2-embedded.yml'
             ? v2ComposeContent
-            : name === slotName
-              ? slotBytes
+            : slotMatch
+              ? slotMatch.bytes
               : `${name}\n`;
       recordAsset(assetPath, body);
     }
-    if (includeSlot && targetTag === v2Tag) {
-      recordAsset(path.join(nativeDirectory, slotName), slotBytes);
+    if (slotFixtures && targetTag === v2Tag) {
+      for (const entry of Object.values(slotFixtures)) {
+        recordAsset(path.join(nativeDirectory, entry.name), entry.bytes);
+      }
     }
     writeFileSync(
       path.join(directory, 'checksums.txt'),
@@ -1132,10 +1187,15 @@ describe('v2 beta published release verification', () => {
         )
         .join('')
     );
-    return { directory, slotName, slotPublicKeyHex: slotFixture?.publicKeyHex, slotArchivePath: slotFixture?.archivePath };
+    return {
+      directory,
+      slotName,
+      slotPublicKeyHex: slotFixtures ? slotKeyPair.publicKeyHex : undefined,
+      slotArchivePath: slotFixtures?.amd64.archivePath,
+    };
   };
 
-  it('verifies v2.0.0-beta.2 seven-asset releases including distribution.slot binding', () => {
+  it('verifies v2.0.0-beta.2 nine-asset dual-arch releases including distribution.slot binding', () => {
     const beta2Tag = 'v2.0.0-beta.2';
     const { directory, slotName, slotPublicKeyHex, slotArchivePath } = makeV2TagFixture(beta2Tag, { includeSlot: true });
     expect(() =>
@@ -1156,7 +1216,7 @@ describe('v2 beta published release verification', () => {
         allowEphemeralSlotKey: true,
         slotPublicKeyHex,
       })
-    ).toMatchObject({ mode: 'assets', expectedAssets: 7, complete: true });
+    ).toMatchObject({ mode: 'assets', expectedAssets: 9, complete: true });
 
     const assets = buildExpectedReleaseAssets(directory, beta2Tag, {
       dryRun: true,
@@ -1178,7 +1238,7 @@ describe('v2 beta published release verification', () => {
         allowV2Beta: true,
         dryRun: true,
       })
-    ).toMatchObject({ expectedAssets: 7, publishedAssets: 7, complete: true });
+    ).toMatchObject({ expectedAssets: 9, publishedAssets: 9, complete: true });
     expect(
       verifyPublishedReleaseMetadata({
         release,
@@ -1188,7 +1248,7 @@ describe('v2 beta published release verification', () => {
         allowV2Beta: true,
         dryRun: true,
       })
-    ).toMatchObject({ expectedAssets: 7, publishedAssets: 7, complete: true });
+    ).toMatchObject({ expectedAssets: 9, publishedAssets: 9, complete: true });
 
     // Reject tampered slot digest in release-info.json
     const { directory: badDigestDir, slotPublicKeyHex: badDigestPubKey } = makeV2TagFixture(beta2Tag, {
@@ -1311,7 +1371,7 @@ describe('v2 beta published release verification', () => {
     ).toThrow(/sha256 mismatch/);
   });
 
-  it('accepts optional 7-asset slot publication for v2.0.0-beta.1 and rejects half-wired slot state', () => {
+  it('accepts optional 9-asset dual-arch slot publication for v2.0.0-beta.1 and rejects half-wired slot state', () => {
     const { directory, slotName, slotPublicKeyHex } = makeV2TagFixture(v2Tag, { includeSlot: true });
     expect(
       verifyLocalReleaseAssets({
@@ -1322,7 +1382,7 @@ describe('v2 beta published release verification', () => {
         allowEphemeralSlotKey: true,
         slotPublicKeyHex,
       })
-    ).toMatchObject({ mode: 'assets', expectedAssets: 7, complete: true });
+    ).toMatchObject({ mode: 'assets', expectedAssets: 9, complete: true });
     const assets = buildExpectedReleaseAssets(directory, v2Tag, {
       dryRun: true,
       allowV2Beta: true,
@@ -1338,13 +1398,20 @@ describe('v2 beta published release verification', () => {
         allowV2Beta: true,
         dryRun: true,
       })
-    ).toMatchObject({ expectedAssets: 7, publishedAssets: 7, complete: true });
+    ).toMatchObject({ expectedAssets: 9, publishedAssets: 9, complete: true });
 
-    // Half-wired: slot file on disk when release-info.json omits distribution.slot
-    const sixFileDir = makeV2ReleaseFixture();
-    writeFileSync(path.join(sixFileDir, 'native', slotName), 'extra-slot\n');
+    // Half-wired: single slot file or both slot files on disk when release-info.json omits distribution.slot
+    const sevenFileDir = makeV2ReleaseFixture();
+    writeFileSync(path.join(sevenFileDir, 'native', slotName), 'extra-slot\n');
     expect(() =>
-      buildExpectedReleaseAssets(sixFileDir, v2Tag, { dryRun: true, allowV2Beta: true })
+      buildExpectedReleaseAssets(sevenFileDir, v2Tag, { dryRun: true, allowV2Beta: true })
+    ).toThrow(/Missing expected v2 release asset/);
+    writeFileSync(
+      path.join(sevenFileDir, 'native', v2SlotArchiveName(v2Tag, 'arm64')),
+      'extra-slot-arm64\n'
+    );
+    expect(() =>
+      buildExpectedReleaseAssets(sevenFileDir, v2Tag, { dryRun: true, allowV2Beta: true })
     ).toThrow(/lacks distribution\.slot/);
   });
 });

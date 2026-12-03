@@ -11,8 +11,12 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from image_evidence_fixtures import (ROOT, SHA, SOURCE_BYTES, VERSION, base_files,
-                                     collector, evidence, make_evidence)
+if __package__:
+    from .image_evidence_fixtures import (ROOT, SHA, SOURCE_BYTES, VERSION, base_files,
+                                          collector, evidence, make_evidence)
+else:
+    from image_evidence_fixtures import (ROOT, SHA, SOURCE_BYTES, VERSION, base_files,
+                                         collector, evidence, make_evidence)
 
 
 class CollectorTests(unittest.TestCase):
@@ -648,13 +652,24 @@ class ImageEvidenceTests(unittest.TestCase):
                     evidence.validate_provenance(provenance, role, VERSION, SHA, tampered.__getitem__,
                                                  require_base_abi=True)
 
-    def test_native_rejects_unsupported_platforms(self):
-        files, _, provenance = self.fixture("native")
-        for platform in ("linux/arm64", "darwin/arm64", "windows/amd64"):
+    def test_native_accepts_linux_arm64_and_rejects_unsupported_platforms(self):
+        files = make_evidence("native", base_files("native"), platform="linux/arm64")
+        provenance = json.loads(files["share/cpamp/provenance.json"])
+        base_abi = json.loads(files["share/cpamp/release/base-abi.json"])
+        self.assertEqual(provenance["platform"], "linux/arm64")
+        self.assertEqual(base_abi["platform"], "linux/arm64")
+        evidence.validate_provenance(provenance, "native", VERSION, SHA, files.__getitem__, require_base_abi=True)
+        mismatched = dict(files)
+        mismatched["share/cpamp/release/base-abi.json"] = evidence.encoded(
+            {"schema_version": 1, "base_epoch": 1, "platform": "linux/amd64"}
+        )
+        with self.assertRaisesRegex(ValueError, "base-abi platform mismatch"):
+            evidence.validate_provenance(provenance, "native", VERSION, SHA, mismatched.__getitem__, require_base_abi=True)
+        amd64_files, _, amd64_provenance = self.fixture("native")
+        for platform in ("linux/386", "darwin/arm64", "windows/amd64"):
             with self.subTest(platform=platform), self.assertRaisesRegex(ValueError, "invalid provenance platform"):
-                evidence.validate_provenance(dict(provenance, platform=platform), "native", VERSION, SHA,
-                                             files.__getitem__)
-
+                evidence.validate_provenance(dict(amd64_provenance, platform=platform), "native", VERSION, SHA,
+                                             amd64_files.__getitem__)
     def test_native_missing_license_text_fails(self):
         for component in evidence.COMPONENTS["native"]:
             files, inventory, _ = self.fixture("native")

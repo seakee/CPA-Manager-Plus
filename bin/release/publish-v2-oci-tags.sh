@@ -79,8 +79,24 @@ case "${REGISTRY_OPERATION}" in
 esac
 
 jq -e --arg version "${VERSION_TAG}" --arg sha "${GITHUB_SHA}" '
-  .schema_version == 1 and (.version == $version or .version == ("v" + $version)) and
-  .source_commit == $sha and .platform == "linux/amd64"
+  .schema_version == 2 and
+  (.version == $version or .version == ("v" + $version)) and
+  .source_commit == $sha and
+  .platforms == ["linux/amd64", "linux/arm64"] and
+  (.images | type == "object" and (keys | sort == ["full", "slim"])) and
+  (.images as $imgs |
+    ["slim", "full"] | all(
+      . as $role |
+      ($imgs[$role].manifest_digest | strings | test("^sha256:[0-9a-f]{64}$")) and
+      ($imgs[$role].platforms | type == "object" and (keys | sort == ["linux/amd64", "linux/arm64"])) and
+      ($imgs[$role].platforms["linux/amd64"].manifest_digest | strings | test("^sha256:[0-9a-f]{64}$")) and
+      ($imgs[$role].platforms["linux/arm64"].manifest_digest | strings | test("^sha256:[0-9a-f]{64}$")) and
+      ($imgs[$role].platforms["linux/amd64"].manifest_digest != $imgs[$role].platforms["linux/arm64"].manifest_digest)
+    )
+  ) and
+  .images.slim.manifest_digest != .images.full.manifest_digest and
+  .images.slim.platforms["linux/amd64"].manifest_digest != .images.full.platforms["linux/amd64"].manifest_digest and
+  .images.slim.platforms["linux/arm64"].manifest_digest != .images.full.platforms["linux/arm64"].manifest_digest
 ' "${pairing_file}" > /dev/null
 slim_digest="$(jq -er '.images.slim.manifest_digest' "${pairing_file}")"
 full_digest="$(jq -er '.images.full.manifest_digest' "${pairing_file}")"
@@ -132,13 +148,13 @@ PY
 # network and other lookup errors must never be treated as a missing tag.
 remote_digest() {
   local ref="$1" error lower_error sha
-  if error="$(skopeo --override-os linux --override-arch amd64 inspect \
+  if error="$(skopeo inspect \
     --retry-times 3 --authfile "${authfile}" --raw "docker://${ref}" 2>&1 > "${manifest}")"; then
     test -s "${manifest}" || return 1
     sha="$(sha256sum "${manifest}")" || return 1
     printf 'sha256:%s\n' "${sha%% *}"
   else
-    lower_error="${error,,}"
+    lower_error="$(printf '%s' "${error}" | tr '[:upper:]' '[:lower:]')"
     if [[ "${lower_error}" == *'manifest unknown'* || "${lower_error}" == *'manifest_unknown'* ]] &&
        [[ "${lower_error}" != *'unauthorized'* && "${lower_error}" != *'denied'* ]]; then
       echo "Registry manifest not found: ${ref}" >&2
@@ -207,9 +223,9 @@ fi
 
 legacy_latest_ref=docker.io/seakee/cpa-manager-plus:latest
 pre_latest_digest="$(remote_digest "${legacy_latest_ref}")"
-for i in "${writes[@]}"; do
+for i in ${writes[@]+"${writes[@]}"}; do
   echo "Copying verified digest ${digests[i]} to ${targets[i]}"
-  skopeo --override-os linux --override-arch amd64 copy --retry-times 3 --authfile "${authfile}" \
+  skopeo copy --all --retry-times 3 --authfile "${authfile}" \
     --preserve-digests "${sources[i]}" "docker://${targets[i]}"
 done
 for i in "${!targets[@]}"; do

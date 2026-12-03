@@ -189,7 +189,6 @@ type AcquisitionOption func(*artifactAcquisitionState)
 func WithOfficialAcquisitionSource(source OfficialAcquisitionSource) AcquisitionOption {
 	return func(s *artifactAcquisitionState) {
 		s.officialSource = source
-		s.customSource = true
 	}
 }
 
@@ -197,7 +196,6 @@ func WithOfficialAcquisitionSource(source OfficialAcquisitionSource) Acquisition
 func WithCDNAcquisitionSourceFactory(factory func(prefix string) (CDNAcquisitionSource, error)) AcquisitionOption {
 	return func(s *artifactAcquisitionState) {
 		s.cdnFactory = factory
-		s.customSource = true
 	}
 }
 
@@ -206,7 +204,6 @@ func WithCDNAcquisitionSourceFactory(factory func(prefix string) (CDNAcquisition
 func WithAcquisitionHTTPClient(client *http.Client) AcquisitionOption {
 	return func(s *artifactAcquisitionState) {
 		s.httpClient = client
-		s.customSource = true
 	}
 }
 
@@ -215,7 +212,6 @@ func WithAcquisitionHTTPClient(client *http.Client) AcquisitionOption {
 func WithAcquisitionRootCAs(roots *x509.CertPool) AcquisitionOption {
 	return func(s *artifactAcquisitionState) {
 		s.rootCAs = roots
-		s.customSource = true
 	}
 }
 
@@ -225,7 +221,6 @@ func WithAcquisitionPlatform(goos, goarch string) AcquisitionOption {
 	return func(s *artifactAcquisitionState) {
 		s.goos = goos
 		s.goarch = goarch
-		s.platformOverridden = true
 	}
 }
 
@@ -234,7 +229,6 @@ func WithAcquisitionPlatform(goos, goarch string) AcquisitionOption {
 func WithAcquisitionCDNAddrPolicy(policy runtimeupdate.CDNAddrPolicy) AcquisitionOption {
 	return func(s *artifactAcquisitionState) {
 		s.cdnAddrPolicy = policy
-		s.customSource = true
 	}
 }
 
@@ -243,7 +237,6 @@ func WithAcquisitionCDNAddrPolicy(policy runtimeupdate.CDNAddrPolicy) Acquisitio
 func WithAcquisitionCDNLookupIP(lookup runtimeupdate.CDNLookupIPAddrFunc) AcquisitionOption {
 	return func(s *artifactAcquisitionState) {
 		s.cdnLookupIP = lookup
-		s.customSource = true
 	}
 }
 
@@ -281,8 +274,6 @@ type artifactAcquisitionState struct {
 	pinned                    *ArtifactPinnedStatus
 	goos                      string
 	goarch                    string
-	platformOverridden        bool
-	customSource              bool
 	httpClient                *http.Client
 	rootCAs                   *x509.CertPool
 	officialSource            OfficialAcquisitionSource
@@ -333,10 +324,6 @@ func (e *Executor) EnableArtifactAcquisition(manifestPath string, sources ...Acq
 			opt(state)
 		}
 	}
-	if state.customSource && !state.platformOverridden && !runtimeupdate.SupportedPlatform(state.goos, state.goarch) {
-		state.goos = "linux"
-		state.goarch = "amd64"
-	}
 	if trimmedManifest != "" {
 		if pinned, err := loadPinnedArtifactManifest(trimmedManifest); err == nil {
 			state.pinned = &pinned
@@ -344,6 +331,13 @@ func (e *Executor) EnableArtifactAcquisition(manifestPath string, sources ...Acq
 	}
 	executorAcquisitions.Store(e, state)
 	return nil
+}
+
+func unsupportedAcquisitionPlatformError(goos, goarch string) error {
+	return &ArtifactError{
+		Code: ArtifactCodeUnsupportedPlatform,
+		Err:  fmt.Errorf("%w: %s/%s", runtimeupdate.ErrUnsupportedPlatform, goos, goarch),
+	}
 }
 
 func (e *Executor) acquisitionState() (*artifactAcquisitionState, error) {
@@ -380,7 +374,7 @@ func (s *artifactAcquisitionState) resolvePinnedLocked() (ArtifactPinnedStatus, 
 
 func (s *artifactAcquisitionState) resolveOfficialSourceLocked() (OfficialAcquisitionSource, error) {
 	if !runtimeupdate.SupportedPlatform(s.goos, s.goarch) {
-		return nil, &ArtifactError{Code: ArtifactCodeUnsupportedPlatform, Err: runtimeupdate.ErrUnsupportedPlatform}
+		return nil, unsupportedAcquisitionPlatformError(s.goos, s.goarch)
 	}
 	if s.officialSource != nil {
 		return s.officialSource, nil
@@ -426,7 +420,7 @@ func (s *artifactAcquisitionState) resolveCDNSource(ctx context.Context, prefix 
 		return nil, &ArtifactError{Code: ArtifactCodeInvalidRequest, Err: err}
 	}
 	if !runtimeupdate.SupportedPlatform(cfg.goos, cfg.goarch) {
-		return nil, &ArtifactError{Code: ArtifactCodeUnsupportedPlatform, Err: runtimeupdate.ErrUnsupportedPlatform}
+		return nil, unsupportedAcquisitionPlatformError(cfg.goos, cfg.goarch)
 	}
 	if cfg.cdnFactory != nil {
 		source, err := cfg.cdnFactory(prefix)
@@ -502,11 +496,9 @@ func (e *Executor) ArtifactStatus() (ArtifactStatusResponse, error) {
 	}
 	state.mu.Lock()
 	if !runtimeupdate.SupportedPlatform(state.goos, state.goarch) {
+		goos, goarch := state.goos, state.goarch
 		state.mu.Unlock()
-		return ArtifactStatusResponse{}, &ArtifactError{
-			Code: ArtifactCodeUnsupportedPlatform,
-			Err:  runtimeupdate.ErrUnsupportedPlatform,
-		}
+		return ArtifactStatusResponse{}, unsupportedAcquisitionPlatformError(goos, goarch)
 	}
 	pinned, err := state.resolvePinnedLocked()
 	var opCopy *ArtifactOperationStatus
@@ -576,11 +568,9 @@ func (e *Executor) ProbeArtifactSource(ctx context.Context) (ArtifactProbeRespon
 	}
 	state.mu.Lock()
 	if !runtimeupdate.SupportedPlatform(state.goos, state.goarch) {
+		goos, goarch := state.goos, state.goarch
 		state.mu.Unlock()
-		return ArtifactProbeResponse{}, &ArtifactError{
-			Code: ArtifactCodeUnsupportedPlatform,
-			Err:  runtimeupdate.ErrUnsupportedPlatform,
-		}
+		return ArtifactProbeResponse{}, unsupportedAcquisitionPlatformError(goos, goarch)
 	}
 	pinned, err := state.resolvePinnedLocked()
 	if err != nil {
@@ -657,11 +647,9 @@ func (e *Executor) AcquireArtifact(ctx context.Context, req ArtifactAcquireReque
 		return ArtifactOperationStatus{}, false, err
 	}
 	if !runtimeupdate.SupportedPlatform(state.goos, state.goarch) {
+		goos, goarch := state.goos, state.goarch
 		state.mu.Unlock()
-		return ArtifactOperationStatus{}, false, &ArtifactError{
-			Code: ArtifactCodeUnsupportedPlatform,
-			Err:  runtimeupdate.ErrUnsupportedPlatform,
-		}
+		return ArtifactOperationStatus{}, false, unsupportedAcquisitionPlatformError(goos, goarch)
 	}
 	pinned, err := state.resolvePinnedLocked()
 	if err != nil {
@@ -798,11 +786,9 @@ func (e *Executor) UploadArtifact(ctx context.Context, body io.Reader, contentLe
 
 	state.mu.Lock()
 	if !runtimeupdate.SupportedPlatform(state.goos, state.goarch) {
+		goos, goarch := state.goos, state.goarch
 		state.mu.Unlock()
-		return ArtifactOperationStatus{}, &ArtifactError{
-			Code: ArtifactCodeUnsupportedPlatform,
-			Err:  runtimeupdate.ErrUnsupportedPlatform,
-		}
+		return ArtifactOperationStatus{}, unsupportedAcquisitionPlatformError(goos, goarch)
 	}
 	pinned, err := state.resolvePinnedLocked()
 	if err != nil {

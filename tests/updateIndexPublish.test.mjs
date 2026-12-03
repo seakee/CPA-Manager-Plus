@@ -15,6 +15,8 @@ import {
   repository,
   resolveChannels,
   v2DockerRoleTag,
+  v2LegacyPlatforms,
+  v2Platforms,
   v2SlotArchiveName,
   v2SlotRequiresAsset,
 } from '../bin/release/update-contract.mjs';
@@ -333,11 +335,21 @@ const v2ComposeFor = (tag) => [
 ].join('\n');
 const v2ComposeDigest = sha256Of(v2ComposeFor(v2Tag));
 const v2Pairing = (tag) => ({
-  schema_version: 1,
+  schema_version: 2,
   version: tag,
   source_commit: v2Sha,
-  platform: 'linux/amd64',
-  cpa: { version: '8.0.55', artifact_id: sha256Of('cpa-artifact') },
+  platforms: ['linux/amd64', 'linux/arm64'],
+  cpa: {
+    version: '8.0.55',
+    artifacts: {
+      'linux/amd64': {
+        artifact_id: 'sha256:e48c85c75a19adae186cbee590f6e6143fd8085417d8066b545e8533877175f7',
+      },
+      'linux/arm64': {
+        artifact_id: 'sha256:4a5b43cc3700d36c72b7c1953e9b11eca0888c13b789ea2f99471117504a7d5d',
+      },
+    },
+  },
   fullweb: {
     manifest_sha256: sha256Of('fullweb-manifest'),
     index_html_sha256: sha256Of('management-html'),
@@ -357,9 +369,20 @@ const v2Pairing = (tag) => ({
         tag: v2DockerRoleTag(tag, role),
         image_ref: v2ImageRef(tag, role),
         manifest_digest: sha256Of(`${role}${tag}-manifest`),
-        image_config_digest: sha256Of(`${role}${tag}-config`),
-        binary_sha256: sha256Of(`${role}${tag}-binary`),
-        release_provenance_sha256: sha256Of(`${role}${tag}-provenance`),
+        platforms: {
+          'linux/amd64': {
+            manifest_digest: sha256Of(`${role}${tag}-amd64-manifest`),
+            image_config_digest: sha256Of(`${role}${tag}-amd64-config`),
+            binary_sha256: sha256Of(`${role}${tag}-amd64-binary`),
+            release_provenance_sha256: sha256Of(`${role}${tag}-amd64-provenance`),
+          },
+          'linux/arm64': {
+            manifest_digest: sha256Of(`${role}${tag}-arm64-manifest`),
+            image_config_digest: sha256Of(`${role}${tag}-arm64-config`),
+            binary_sha256: sha256Of(`${role}${tag}-arm64-binary`),
+            release_provenance_sha256: sha256Of(`${role}${tag}-arm64-provenance`),
+          },
+        },
       },
     ])
   ),
@@ -378,8 +401,15 @@ const v2Notes = (tag) =>
   }) +
   '\n-->';
 const slotBytesCache = new Map();
-const getSignedSlotEntry = (tag) => {
-  if (slotBytesCache.has(tag)) return slotBytesCache.get(tag);
+const slotKeyCache = new Map();
+const getSlotKeyPair = (tag) => {
+  if (!slotKeyCache.has(tag)) slotKeyCache.set(tag, generateSlotKeypair('cpamp-dry-run-2026'));
+  return slotKeyCache.get(tag);
+};
+const getSignedSlotEntry = (tag, arch = 'amd64') => {
+  const cacheKey = `${tag}:${arch}`;
+  if (slotBytesCache.has(cacheKey)) return slotBytesCache.get(cacheKey);
+  const platform = `linux/${arch}`;
   const tempBase = mkdtempSync(path.join(tmpdir(), 'cpamp-idx-slot-'));
   try {
     const stageRoot = path.join(tempBase, 'stage');
@@ -395,7 +425,7 @@ const getSignedSlotEntry = (tag) => {
     writeMember('bin/cpamp-ingress', '#!/bin/sh\necho ingress\n', 0o755);
     writeMember(
       'share/cpamp/release/base-abi.json',
-      JSON.stringify({ schema_version: 1, base_epoch: 1, platform: 'linux/amd64' }) + '\n',
+      JSON.stringify({ schema_version: 1, base_epoch: 1, platform }) + '\n',
       0o444
     );
     writeMember('share/cpamp/release/fullweb-manifest.json', '{"schemaVersion":1}\n', 0o444);
@@ -405,12 +435,12 @@ const getSignedSlotEntry = (tag) => {
     writeMember('share/cpamp/runtime/seed-lineage.json', '{"schema_version":1}\n', 0o644);
     writeMember('share/licenses/cpamp/LICENSE', 'MIT\n', 0o444);
     const outDir = path.join(tempBase, 'out');
-    const pair = generateSlotKeypair('cpamp-dry-run-2026');
+    const pair = getSlotKeyPair(tag);
     const pkg = packageSlotArchive({
       root: stageRoot,
       version: tag,
       sourceCommit: v2Sha,
-      platform: 'linux/amd64',
+      platform,
       keyId: 'cpamp-dry-run-2026',
       privateKey: pair.privateKeyPem,
       publicKeyHex: pair.publicKeyHex,
@@ -421,29 +451,27 @@ const getSignedSlotEntry = (tag) => {
       publicKeyHex: pair.publicKeyHex,
       publicRecord: pair.publicRecord,
     };
-    slotBytesCache.set(tag, entry);
+    slotBytesCache.set(cacheKey, entry);
     return entry;
   } finally {
     rmSync(tempBase, { recursive: true, force: true });
   }
 };
-const getSignedSlotBytes = (tag) => getSignedSlotEntry(tag).bytes;
-const v2SlotFor = (tag) => {
-  const name = v2SlotArchiveName(tag, 'amd64');
-  const bytes = getSignedSlotBytes(tag);
-  return {
-    assets: [
-      {
-        name,
-        platform: 'linux/amd64',
-        sha256: sha256Of(bytes),
-        size: bytes.length,
-        min_base_epoch: 1,
-        schema_generation: 1,
-      },
-    ],
-  };
-};
+const getSignedSlotBytes = (tag, arch = 'amd64') => getSignedSlotEntry(tag, arch).bytes;
+const v2SlotFor = (tag) => ({
+  assets: ['amd64', 'arm64'].map((arch) => {
+    const name = v2SlotArchiveName(tag, arch);
+    const bytes = getSignedSlotBytes(tag, arch);
+    return {
+      name,
+      platform: `linux/${arch}`,
+      sha256: sha256Of(bytes),
+      size: bytes.length,
+      min_base_epoch: 1,
+      schema_generation: 1,
+    };
+  }),
+});
 const makeV2Info = (tag = v2Tag, { includeSlot = v2SlotRequiresAsset(tag) } = {}) =>
   generateReleaseInfo(tag, v2Sha, v2Notes(tag), {
     dryRun: true,
@@ -465,13 +493,18 @@ const makeCandidateDirectory = (info) => {
   const directory = mkdtempSync(path.join(tmpdir(), 'cpamp-update-index-v2-'));
   temporaryCandidateDirectories.push(directory);
   const tag = info.release.version;
-  const slotName = v2SlotArchiveName(tag, 'amd64');
+  const slotNames = new Map([
+    [v2SlotArchiveName(tag, 'amd64'), 'amd64'],
+    [v2SlotArchiveName(tag, 'arm64'), 'arm64'],
+  ]);
   writeFileSync(path.join(directory, 'release-info.json'), JSON.stringify(info, null, 2));
   const checksumLines = [];
   for (const name of expectedReleaseAssetNames(tag, { allowV2Beta: true })) {
     if (name === 'checksums.txt') continue;
-    const relativePath = name.includes('_linux_amd64') ? `native/${name}` : name;
+    const relativePath =
+      name.includes('_linux_amd64') || name.includes('_linux_arm64') ? `native/${name}` : name;
     const target = path.join(directory, relativePath);
+    const slotArch = slotNames.get(name);
     const content =
       name === 'release-info.json'
         ? JSON.stringify(info, null, 2)
@@ -479,8 +512,8 @@ const makeCandidateDirectory = (info) => {
           ? JSON.stringify(v2Pairing(tag))
           : name === 'docker-compose.v2-embedded.yml'
             ? v2ComposeFor(tag)
-            : name === slotName
-              ? getSignedSlotBytes(tag)
+            : slotArch
+              ? getSignedSlotBytes(tag, slotArch)
               : `${name}\n`;
     if (name !== 'release-info.json') {
       mkdirSync(path.dirname(target), { recursive: true });
@@ -629,19 +662,44 @@ function v2Scenario({
     const reference = args[3];
     const image = images.find(({ name, tag }) => reference === name + ':' + tag);
     if (image) {
-      return JSON.stringify(adjustImage({
-        manifest: { digest: image.digest },
-        image: {
-          os: 'linux',
-          architecture: 'amd64',
-          config: { Labels: {
-            'org.opencontainers.image.revision': v2Sha,
-            'org.opencontainers.image.version': image.tag.replace(/-full$/, ''),
-            'org.opencontainers.image.source': repository,
-            'io.cpamp.candidate.role': image.role,
-          } },
-        },
-      }, image, images));
+      const labels = {
+        'org.opencontainers.image.revision': v2Sha,
+        'org.opencontainers.image.version': image.tag.replace(/-full$/, ''),
+        'org.opencontainers.image.source': repository,
+        'io.cpamp.candidate.role': image.role,
+      };
+      if (JSON.stringify(image.platforms) === JSON.stringify(v2LegacyPlatforms)) {
+        return JSON.stringify(
+          adjustImage(
+            {
+              manifest: { digest: image.digest },
+              image: { os: 'linux', architecture: 'amd64', config: { Labels: { ...labels } } },
+            },
+            image,
+            images
+          )
+        );
+      }
+      return JSON.stringify(
+        adjustImage(
+          {
+            manifest: {
+              digest: image.digest,
+              manifests: ['amd64', 'arm64'].map((architecture) => ({
+                platform: { os: 'linux', architecture },
+              })),
+            },
+            image: Object.fromEntries(
+              ['amd64', 'arm64'].map((arch) => [
+                'linux/' + arch,
+                { config: { Labels: { ...labels } } },
+              ])
+            ),
+          },
+          image,
+          images
+        )
+      );
     }
     if (aliases.has(reference)) return inspectPayload(aliases.get(reference));
     if (!reference.endsWith(':' + stableTag)) throw new Error('Unexpected image: ' + reference);
@@ -1057,32 +1115,191 @@ describe('v2 beta update index rehearsal', () => {
     expect(s.calls.some((call) => call.method && call.method !== 'GET')).toBe(false);
   });
 
-  it.each(['wrong digest', 'wrong manifest role', 'wrong config role', 'missing config role'])(
-    'rejects the slim tag with %s before publication', async (failure) => {
-      const s = v2Scenario({
-        ...publishedBeta(),
-        dryRun: false,
-        candidate: false,
-        adjustImage: (inspection, record, images) => {
-          if (record.role !== 'slim') return inspection;
-          if (failure === 'wrong digest') {
-            inspection.manifest.digest = images.find(({ role }) => role === 'full').digest;
-          } else if (failure === 'wrong manifest role') {
-            inspection.manifest.labels = { 'io.cpamp.candidate.role': 'full' };
-          } else if (failure === 'missing config role') {
-            inspection.manifest.labels = { 'io.cpamp.candidate.role': record.role };
-            delete inspection.image.config.Labels['io.cpamp.candidate.role'];
-          } else {
-            inspection.image.config.Labels['io.cpamp.candidate.role'] = 'full';
-          }
-          return inspection;
+  it.each([
+    'wrong digest',
+    'wrong manifest role',
+    'wrong config role',
+    'missing config role',
+    'single arch manifest',
+    'wrong arm64 revision',
+  ])('rejects the slim tag with %s before publication', async (failure) => {
+    const s = v2Scenario({
+      ...publishedBeta(),
+      dryRun: false,
+      candidate: false,
+      adjustImage: (inspection, record, images) => {
+        if (record.role !== 'slim') return inspection;
+        if (failure === 'wrong digest') {
+          inspection.manifest.digest = images.find(({ role }) => role === 'full').digest;
+        } else if (failure === 'wrong manifest role') {
+          inspection.manifest.labels = { 'io.cpamp.candidate.role': 'full' };
+        } else if (failure === 'missing config role') {
+          inspection.manifest.labels = { 'io.cpamp.candidate.role': record.role };
+          delete inspection.image['linux/arm64'].config.Labels['io.cpamp.candidate.role'];
+        } else if (failure === 'single arch manifest') {
+          return {
+            manifest: { digest: record.digest },
+            image: {
+              os: 'linux',
+              architecture: 'amd64',
+              config: { Labels: { ...inspection.image['linux/amd64'].config.Labels } },
+            },
+          };
+        } else if (failure === 'wrong arm64 revision') {
+          inspection.image['linux/arm64'].config.Labels['org.opencontainers.image.revision'] =
+            'f'.repeat(40);
+        } else {
+          inspection.image['linux/arm64'].config.Labels['io.cpamp.candidate.role'] = 'full';
+        }
+        return inspection;
+      },
+    });
+    await expect(s.run()).rejects.toThrow(/Image does not match verified release/);
+    expect(s.calls.some((call) => call.method && call.method !== 'GET')).toBe(false);
+    expect(s.calls.some((call) => call.docker?.[2] === 'create')).toBe(false);
+  });
+
+  it('keeps legacy single-arch v2.0.0-beta.1 published releases valid alongside new dual-arch v2.0.0-beta.3 releases', async () => {
+    const legacyFixtureInfo = JSON.parse(
+      readFileSync(new URL('./fixtures/release-v2.0.0-beta.1-info.json', import.meta.url), 'utf8')
+    );
+    const legacyPayload = JSON.stringify(legacyFixtureInfo);
+    const dualBeta3Tag = 'v2.0.0-beta.3';
+    const dualBeta3Info = makeV2Info(dualBeta3Tag);
+    const dualBeta3Payload = JSON.stringify(dualBeta3Info);
+    const legacyImages = legacyFixtureInfo.distribution.docker.images;
+    const dualImages = dualBeta3Info.distribution.docker.images;
+    const legacyAssets = expectedReleaseAssetNames(v2Tag, {
+      allowV2Beta: true,
+      platforms: v2LegacyPlatforms,
+    }).map((name) => ({
+      name,
+      state: 'uploaded',
+      size: name === 'release-info.json' ? Buffer.byteLength(legacyPayload) : 10,
+      browser_download_url: `https://github.com/cpamp-hq/cpamp/releases/download/${v2Tag}/${name}`,
+      digest:
+        name === 'release-info.json'
+          ? sha256Of(legacyPayload)
+          : name === 'docker-compose.v2-embedded.yml'
+            ? legacyFixtureInfo.distribution.compose.sha256
+            : sha256Of(name),
+    }));
+    const legacyRelease = {
+      id: 701,
+      tag_name: v2Tag,
+      draft: false,
+      immutable: true,
+      prerelease: true,
+      published_at: '2026-11-01T00:00:00Z',
+      assets: legacyAssets,
+    };
+    const dualRelease = {
+      id: 703,
+      tag_name: dualBeta3Tag,
+      draft: false,
+      immutable: true,
+      prerelease: true,
+      published_at: '2026-12-01T00:00:00Z',
+      assets: publishedV2Assets(
+        dualBeta3Tag,
+        dualBeta3Payload,
+        dualBeta3Info.distribution.compose.sha256
+      ).map((asset) => ({
+        ...asset,
+        browser_download_url: `https://github.com/cpamp-hq/cpamp/releases/download/${dualBeta3Tag}/${asset.name}`,
+      })),
+    };
+    const stableTag = 'v1.14.10';
+    const oldIndex = {
+      schema_version: 1,
+      revision: 7,
+      generated_at: '2026-10-01T00:00:00Z',
+      channels: {
+        stable: { version: stableTag },
+        rc: null,
+        beta: null,
+      },
+    };
+    const allImages = [...legacyImages, ...dualImages];
+    const inspectedRefs = [];
+    const jsonResponse = (body, status = 200) => new Response(JSON.stringify(body), { status });
+    const result = await publishUpdateIndex({
+      env: {
+        GITHUB_REPOSITORY: 'cpamp-hq/cpamp',
+        GITHUB_TOKEN: 'fixture',
+        WITHDRAW_RELEASE: '',
+        RESTORE_RELEASE: '',
+      },
+      dryRun: true,
+      allowV2Beta: true,
+      fetchImpl: async (url) => {
+        if (url.includes('/git/ref/heads/')) return jsonResponse({ object: { sha: 'old-ref' } });
+        if (url.includes('/contents/update-index.json'))
+          return jsonResponse({ content: Buffer.from(JSON.stringify(oldIndex)).toString('base64') });
+        if (url.includes('/contents/update-index-v2.json')) return jsonResponse({}, 404);
+        if (url.includes('/contents/release-catalog.json'))
+          return jsonResponse({ content: Buffer.from(JSON.stringify({})).toString('base64') });
+        if (url.includes('/contents/withdrawn.json'))
+          return jsonResponse({ content: Buffer.from(JSON.stringify([])).toString('base64') });
+        if (url.includes('/releases?')) return jsonResponse([dualRelease, legacyRelease]);
+        if (url.endsWith(`/releases/download/${v2Tag}/release-info.json`))
+          return new Response(legacyPayload);
+        if (url.endsWith(`/releases/download/${dualBeta3Tag}/release-info.json`))
+          return new Response(dualBeta3Payload);
+        if (url.includes(`/commits/${v2Tag}`))
+          return jsonResponse({ sha: legacyFixtureInfo.release.source_commit });
+        if (url.includes(`/commits/${dualBeta3Tag}`)) return jsonResponse({ sha: v2Sha });
+        throw new Error(`Unexpected url: ${url}`);
+      },
+      exec: (_cmd, args) => {
+        const ref = args[3];
+        inspectedRefs.push(ref);
+        const img = allImages.find(({ name, tag }) => ref === `${name}:${tag}`);
+        if (!img) throw new Error(`Unexpected inspect ref: ${ref}`);
+        const sourceSha = img.tag.startsWith('2.0.0-beta.1')
+          ? legacyFixtureInfo.release.source_commit
+          : v2Sha;
+        const labels = {
+          'org.opencontainers.image.revision': sourceSha,
+          'org.opencontainers.image.version': img.tag.replace(/-full$/, ''),
+          'org.opencontainers.image.source': repository,
+          'io.cpamp.candidate.role': img.role,
+        };
+        if (JSON.stringify(img.platforms) === JSON.stringify(v2LegacyPlatforms)) {
+          return JSON.stringify({
+            manifest: { digest: img.digest },
+            image: { os: 'linux', architecture: 'amd64', config: { Labels: labels } },
+          });
+        }
+        return JSON.stringify({
+          manifest: {
+            digest: img.digest,
+            manifests: ['amd64', 'arm64'].map((architecture) => ({
+              platform: { os: 'linux', architecture },
+            })),
+          },
+          image: Object.fromEntries(
+            ['amd64', 'arm64'].map((arch) => [`linux/${arch}`, { config: { Labels: labels } }])
+          ),
+        });
+      },
+    });
+    expect(result).toMatchObject({
+      schema_version: 2,
+      revision: 1,
+      channels: {
+        stable: null,
+        rc: null,
+        beta: {
+          version: dualBeta3Tag,
+          schema_version: 2,
+          release_info_path: `releases/download/${dualBeta3Tag}/release-info.json`,
+          release_info_sha256: sha256Of(dualBeta3Payload),
         },
-      });
-      await expect(s.run()).rejects.toThrow(/Image does not match verified release/);
-      expect(s.calls.some((call) => call.method && call.method !== 'GET')).toBe(false);
-      expect(s.calls.some((call) => call.docker?.[2] === 'create')).toBe(false);
-    }
-  );
+      },
+    });
+    expect(inspectedRefs).toHaveLength(8);
+  });
 
   it('keeps a plain 1.x run working and preserves existing update-index-v2.json while a remote v2 Beta exists', async () => {
     const payload = JSON.stringify(makeV2Info());
@@ -1230,6 +1447,7 @@ describe('v2 beta update index rehearsal', () => {
               sha256: sha256Of(bitFlipBytes),
               size: bitFlipBytes.length,
             },
+            beta2Info.distribution.slot.assets[1],
           ],
         },
       },

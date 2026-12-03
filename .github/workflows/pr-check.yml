@@ -49,6 +49,7 @@ jobs:
       docker: ${{ steps.classify.outputs.docker }}
       docker_all_images: ${{ steps.classify.outputs.docker_all_images }}
       release_content: ${{ steps.classify.outputs.release_content }}
+      arm64_linux: ${{ steps.classify.outputs.arm64_linux }}
 
     steps:
       - name: Checkout code
@@ -895,10 +896,10 @@ jobs:
       - name: Test native control scripts
         run: npx vitest run tests/nativeControlScripts.test.mjs
 
-      - name: Test v2 native linux/amd64 launcher and packaging
+      - name: Test v2 native launcher, migration, and packaging
         if: runner.os != 'Windows'
         shell: bash
-        run: node --test bin/native/native-launcher.test.mjs
+        run: node --test bin/native/native-launcher.test.mjs bin/native/migrate-from-v1.test.mjs
 
       - name: Validate native packaging script syntax
         if: runner.os != 'Windows'
@@ -907,6 +908,57 @@ jobs:
           for script in bin/native/cpamp-native-launcher bin/native/cpampctl.sh bin/release/package-native.sh; do
             bash -n "${script}"
           done
+
+  arm64-linux:
+    name: ARM64 Linux
+    needs: changes
+    if: needs.changes.outputs.arm64_linux == 'true'
+    runs-on: ubuntu-24.04-arm
+    env:
+      GOWORK: 'off'
+      GOFLAGS: -mod=readonly
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup Go
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: apps/manager-server/go.mod
+          cache-dependency-path: |
+            apps/manager-server/go.sum
+            apps/runtime-supervisor/go.sum
+
+      - name: Setup Node.js
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: '24.22.1'
+
+      - name: Verify architecture
+        shell: bash
+        run: |
+          set -euo pipefail
+          uname -m
+          test "$(uname -m)" = "aarch64" || test "$(uname -m)" = "arm64"
+
+      - name: Test Manager Server ARM64 core update packages
+        working-directory: apps/manager-server
+        run: go test -count=1 ./internal/service/updatecheck ./internal/service/upgradeworker
+
+      - name: Test Runtime Supervisor ARM64 core update packages
+        working-directory: apps/runtime-supervisor
+        run: |
+          go test -count=1 ./cmd/cpamp-launcher ./internal/update
+          go test -count=1 -run '^TestAcquireArtifact' ./internal/lifecycle
+      - name: Test native scripts and migration on ARM64
+        shell: bash
+        run: |
+          set -euo pipefail
+          for script in bin/native/cpamp-native-launcher bin/native/cpampctl.sh bin/release/package-native.sh; do
+            bash -n "${script}"
+          done
+          node --test bin/native/migrate-from-v1.test.mjs
 
   # The image only consumes the worktree, so it starts as soon as scope is known
   # instead of waiting out the Manager Server and Runtime gates at the end of
@@ -1105,6 +1157,7 @@ jobs:
       - ingress
       - manager-server-windows-sqlite
       - native-control
+      - arm64-linux
       - docker-build
       - release-content
     if: always()
@@ -1124,6 +1177,7 @@ jobs:
           INGRESS_RESULT: ${{ needs.ingress.result }}
           WINDOWS_SQLITE_RESULT: ${{ needs['manager-server-windows-sqlite'].result }}
           NATIVE_CONTROL_RESULT: ${{ needs['native-control'].result }}
+          ARM64_LINUX_RESULT: ${{ needs['arm64-linux'].result }}
           DOCKER_BUILD_RESULT: ${{ needs['docker-build'].result }}
           RELEASE_CONTENT_RESULT: ${{ needs['release-content'].result }}
         shell: bash
@@ -1146,6 +1200,7 @@ jobs:
             "Runtime Supervisor (Windows):${RUNTIME_SUPERVISOR_WINDOWS_RESULT}"
             "Ingress:${INGRESS_RESULT}"
             "Manager Server SQLite (Windows):${WINDOWS_SQLITE_RESULT}"
+            "ARM64 Linux:${ARM64_LINUX_RESULT}"
             "Native Control:${NATIVE_CONTROL_RESULT}"
             "Docker Build:${DOCKER_BUILD_RESULT}"
             "Release Content:${RELEASE_CONTENT_RESULT}"

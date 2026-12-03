@@ -44,6 +44,7 @@ type Status struct {
 	CurrentVersion    string            `json:"current_version"`
 	SourceCommit      string            `json:"source_commit"`
 	DeploymentVariant string            `json:"deployment_variant"`
+	HostPlatform      string            `json:"host_platform,omitempty"`
 	BaseImageVersion  string            `json:"base_image_version,omitempty"`
 	ActiveSlot        string            `json:"active_slot,omitempty"`
 	ChannelPreference string            `json:"channel_preference"`
@@ -79,6 +80,7 @@ type Service struct {
 	preSlotSnapshot   PreSlotSnapshotFunc
 	activating        atomic.Bool
 	currentSchemaGen  int
+	hostOS            string
 	slotArch          string
 	activateTimeout   time.Duration
 }
@@ -112,6 +114,7 @@ func New(store Store, current, commit string, automatic bool) *Service {
 		activeSlot:       strings.TrimSpace(os.Getenv(RunningSlotEnv)),
 		launcher:         launcher,
 		currentSchemaGen: 1,
+		hostOS:           runtime.GOOS,
 		slotArch:         runtime.GOARCH,
 		activateTimeout:  DefaultSlotActivateTimeout,
 		client: &http.Client{Timeout: 20 * time.Second, CheckRedirect: func(req *http.Request, via []*http.Request) error {
@@ -265,8 +268,27 @@ func (s *Service) deploymentVariant() string {
 		return DeploymentVariantUnknown
 	}
 }
+func (s *Service) resolvedSlotArchLocked() string {
+	if arch := strings.TrimSpace(s.slotArch); arch != "" {
+		return arch
+	}
+	return runtime.GOARCH
+}
+
+func (s *Service) hostPlatformLocked() string {
+	osName := strings.TrimSpace(s.hostOS)
+	if osName == "" {
+		osName = runtime.GOOS
+	}
+	arch := s.resolvedSlotArchLocked()
+	if osName == "" || arch == "" {
+		return ""
+	}
+	return osName + "/" + arch
+}
+
 func (s *Service) snapshot() Status {
-	out := Status{CurrentVersion: s.current, SourceCommit: s.commit, DeploymentVariant: s.deploymentVariant(), ChannelPreference: s.state.Preference, Channel: s.channel(), Automatic: s.automatic, State: "never_checked", LastSuccess: s.state.LastSuccess, LastError: s.state.LastError, Stale: s.state.LastSuccess.IsZero() || s.now().Sub(s.state.LastSuccess) > 7*time.Hour}
+	out := Status{CurrentVersion: s.current, SourceCommit: s.commit, DeploymentVariant: s.deploymentVariant(), HostPlatform: s.hostPlatformLocked(), ChannelPreference: s.state.Preference, Channel: s.channel(), Automatic: s.automatic, State: "never_checked", LastSuccess: s.state.LastSuccess, LastError: s.state.LastError, Stale: s.state.LastSuccess.IsZero() || s.now().Sub(s.state.LastSuccess) > 7*time.Hour}
 	if s.persistenceFailed {
 		out.LastError = "update state persistence failed"
 		out.LastErrorCode = "persistence_failed"

@@ -8,6 +8,7 @@ import (
 	"crypto/sha256"
 	"crypto/tls"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -16,11 +17,12 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
+	"strings"
 	"sync"
 	"testing"
 	"time"
-
 	"github.com/seakee/cpa-manager-plus/apps/runtime-supervisor/internal/artifact"
 	"github.com/seakee/cpa-manager-plus/apps/runtime-supervisor/internal/cpaprocess"
 	"github.com/seakee/cpa-manager-plus/apps/runtime-supervisor/internal/journal"
@@ -1926,4 +1928,194 @@ func TestSlimBaselineUpgradeUploadPreservesUserSelectionAndRollsBackUnreadyCandi
 			assertDestinationArtifact(t, env, env.pinnedID)
 		})
 	}
+}
+
+func TestAcquireArtifactPlatformSupportAndFailClosed(t *testing.T) {
+	supportedCases := []struct {
+		name      string
+		goos      string
+		goarch    string
+		assetName string
+	}{
+		{
+			name:      "linux/amd64",
+			goos:      "linux",
+			goarch:    "amd64",
+			assetName: "CLIProxyAPI_8.0.55_linux_amd64.tar.gz",
+		},
+		{
+			name:      "linux/arm64",
+			goos:      "linux",
+			goarch:    "arm64",
+			assetName: "CLIProxyAPI_8.0.55_linux_aarch64.tar.gz",
+		},
+	}
+
+	for _, tc := range supportedCases {
+		t.Run("supported_"+tc.name, func(t *testing.T) {
+			officialPath := "/router-for-me/CLIProxyAPI/releases/download/v8.0.55/" + tc.assetName
+			var (
+				mu             sync.Mutex
+				requestedPaths []string
+				archivePayload []byte
+			)
+			tlsServer := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				mu.Lock()
+				requestedPaths = append(requestedPaths, r.URL.Path)
+				payload := archivePayload
+				mu.Unlock()
+				switch r.URL.Path {
+				case officialPath, "/cdn/https://github.com" + officialPath:
+					w.Header().Set("Content-Length", strconv.Itoa(len(payload)))
+					_, _ = w.Write(payload)
+				default:
+					http.NotFound(w, r)
+				}
+			}))
+			defer tlsServer.Close()
+
+			client := newOfficialAndCDNTLSClient(tlsServer)
+
+			ghEnv := newSlimAcquireTestEnv(
+				t,
+				WithAcquisitionPlatform(tc.goos, tc.goarch),
+				WithAcquisitionHTTPClient(client),
+			)
+			mu.Lock()
+			archivePayload = ghEnv.archive
+			mu.Unlock()
+
+			probeRes, err := ghEnv.executor.ProbeArtifactSource(t.Context())
+			if err != nil || !probeRes.Reachable || probeRes.Code != "" {
+				t.Fatalf("ProbeArtifactSource(%s) = %+v, %v; want reachable", tc.name, probeRes, err)
+			}
+			op, started, err := ghEnv.executor.AcquireArtifact(t.Context(), ArtifactAcquireRequest{
+				Source: ArtifactSourceGitHub,
+			})
+			if err != nil || !started || op.Source != ArtifactSourceGitHub {
+				t.Fatalf("AcquireArtifact(github, %s) = %+v, started=%v, err=%v", tc.name, op, started, err)
+			}
+			ghSettled := awaitAcquisitionTerminal(t, ghEnv.executor)
+			if ghSettled.Operation == nil || ghSettled.Operation.Phase != ArtifactPhaseSucceeded ||
+				ghSettled.Required || ghSettled.Active == nil || ghSettled.Active.ArtifactID != ghEnv.pinnedID {
+				t.Fatalf("settled github status (%s) = %+v", tc.name, ghSettled)
+			}
+
+			cdnEnv := newSlimAcquireTestEnv(
+				t,
+				WithAcquisitionPlatform(tc.goos, tc.goarch),
+				WithAcquisitionHTTPClient(client),
+			)
+			mu.Lock()
+			archivePayload = cdnEnv.archive
+			mu.Unlock()
+
+			cdnOp, cdnStarted, err := cdnEnv.executor.AcquireArtifact(t.Context(), ArtifactAcquireRequest{
+				Source:    ArtifactSourceCDN,
+				CDNPrefix: tlsServer.URL + "/cdn",
+			})
+			if err != nil || !cdnStarted || cdnOp.Source != ArtifactSourceCDN {
+				t.Fatalf("AcquireArtifact(cdn, %s) = %+v, started=%v, err=%v", tc.name, cdnOp, cdnStarted, err)
+			}
+			cdnSettled := awaitAcquisitionTerminal(t, cdnEnv.executor)
+			if cdnSettled.Operation == nil || cdnSettled.Operation.Phase != ArtifactPhaseSucceeded ||
+				cdnSettled.Required || cdnSettled.Active == nil || cdnSettled.Active.ArtifactID != cdnEnv.pinnedID {
+				t.Fatalf("settled cdn status (%s) = %+v", tc.name, cdnSettled)
+			}
+
+			mu.Lock()
+			gotPaths := append([]string(nil), requestedPaths...)
+			mu.Unlock()
+			wantCDNPath := "/cdn/https://github.com" + officialPath
+			var sawOfficial, sawCDN bool
+			for _, p := range gotPaths {
+				if p == officialPath {
+					sawOfficial = true
+				}
+				if p == wantCDNPath {
+					sawCDN = true
+				}
+			}
+			if !sawOfficial || !sawCDN {
+				t.Fatalf("requested paths for %s = %v, want both %q and %q", tc.name, gotPaths, officialPath, wantCDNPath)
+			}
+		})
+	}
+
+	unsupportedCases := []struct {
+		goos   string
+		goarch string
+	}{
+		{goos: "darwin", goarch: "amd64"},
+		{goos: "darwin", goarch: "arm64"},
+		{goos: "linux", goarch: "386"},
+		{goos: "windows", goarch: "amd64"},
+	}
+
+	for _, tc := range unsupportedCases {
+		platformLabel := tc.goos + "/" + tc.goarch
+		t.Run("unsupported_"+platformLabel, func(t *testing.T) {
+			env := newSlimAcquireTestEnv(
+				t,
+				WithAcquisitionPlatform(tc.goos, tc.goarch),
+				WithOfficialAcquisitionSource(&stubAcquireSource{}),
+			)
+
+			checkUnsupported := func(opName string, err error) {
+				t.Helper()
+				if err == nil {
+					t.Fatalf("%s on %s succeeded unexpectedly", opName, platformLabel)
+				}
+				if ArtifactErrorCode(err) != ArtifactCodeUnsupportedPlatform {
+					t.Fatalf("%s on %s code = %q (err=%v), want %q", opName, platformLabel, ArtifactErrorCode(err), err, ArtifactCodeUnsupportedPlatform)
+				}
+				if !errors.Is(err, runtimeupdate.ErrUnsupportedPlatform) {
+					t.Fatalf("%s on %s err = %v, want wrapped ErrUnsupportedPlatform", opName, platformLabel, err)
+				}
+				if !strings.Contains(err.Error(), platformLabel) {
+					t.Fatalf("%s on %s err = %q, want platform %q in message", opName, platformLabel, err.Error(), platformLabel)
+				}
+			}
+
+			_, err := env.executor.ArtifactStatus()
+			checkUnsupported("ArtifactStatus", err)
+
+			_, err = env.executor.ProbeArtifactSource(t.Context())
+			checkUnsupported("ProbeArtifactSource", err)
+
+			_, _, err = env.executor.AcquireArtifact(t.Context(), ArtifactAcquireRequest{Source: ArtifactSourceGitHub})
+			checkUnsupported("AcquireArtifact(github)", err)
+
+			_, _, err = env.executor.AcquireArtifact(t.Context(), ArtifactAcquireRequest{
+				Source:    ArtifactSourceCDN,
+				CDNPrefix: "https://127.0.0.1/cdn",
+			})
+			checkUnsupported("AcquireArtifact(cdn)", err)
+
+			_, err = env.executor.UploadArtifact(t.Context(), bytes.NewReader(env.archive), int64(len(env.archive)))
+			checkUnsupported("UploadArtifact", err)
+		})
+	}
+
+	t.Run("custom_source_does_not_silently_fallback_to_linux_amd64", func(t *testing.T) {
+		if runtimeupdate.SupportedPlatform(runtime.GOOS, runtime.GOARCH) {
+			t.Skipf("host platform %s/%s is already supported", runtime.GOOS, runtime.GOARCH)
+		}
+		env := newSlimAcquireTestEnv(t)
+		if err := env.executor.EnableArtifactAcquisition(
+			env.manifestPath,
+			WithOfficialAcquisitionSource(&stubAcquireSource{}),
+			WithAcquisitionCDNAddrPolicy(runtimeupdate.AllowLoopbackCDNAddr),
+		); err != nil {
+			t.Fatalf("EnableArtifactAcquisition() error = %v", err)
+		}
+		_, err := env.executor.ArtifactStatus()
+		if ArtifactErrorCode(err) != ArtifactCodeUnsupportedPlatform || !errors.Is(err, runtimeupdate.ErrUnsupportedPlatform) {
+			t.Fatalf("ArtifactStatus() without platform override on %s/%s = %v, want unsupported_platform", runtime.GOOS, runtime.GOARCH, err)
+		}
+		_, _, err = env.executor.AcquireArtifact(t.Context(), ArtifactAcquireRequest{Source: ArtifactSourceGitHub})
+		if ArtifactErrorCode(err) != ArtifactCodeUnsupportedPlatform || !errors.Is(err, runtimeupdate.ErrUnsupportedPlatform) {
+			t.Fatalf("AcquireArtifact() without platform override on %s/%s = %v, want unsupported_platform", runtime.GOOS, runtime.GOARCH, err)
+		}
+	})
 }

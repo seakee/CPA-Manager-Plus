@@ -771,12 +771,13 @@ describe('GitHub Actions workflow integrity', () => {
     const requiredJob = jobBlock(readWorkflow('pr-check.yml'), 'required');
     const script = requiredJob.split('        run: |\n')[1].replace(/^ {10}/gm, '');
     const successResults = Object.fromEntries(
-      [...requiredJob.matchAll(/^\s+([A-Z_]+_RESULT):/gm)].map(([, name]) => [name, 'success'])
+      [...requiredJob.matchAll(/^\s+([A-Z0-9_]+_RESULT):/gm)].map(([, name]) => [name, 'success'])
     );
 
     for (const [resultName, checkName] of [
       ['RUNTIME_SUPERVISOR_RESULT', 'Runtime Supervisor'],
       ['RUNTIME_SUPERVISOR_WINDOWS_RESULT', 'Runtime Supervisor (Windows)'],
+      ['ARM64_LINUX_RESULT', 'ARM64 Linux'],
       ['DOCKER_BUILD_RESULT', 'Docker Build'],
       ['MANAGER_FRESH_RACE_RESULT', 'Manager Server Fresh race'],
       ['MANAGER_BUNDLE_RACE_RESULT', 'Manager Server bundle race'],
@@ -819,6 +820,33 @@ describe('GitHub Actions workflow integrity', () => {
     expect(requiredJob).toContain('- release-content');
     expect(requiredJob).toContain("RELEASE_CONTENT_RESULT: ${{ needs['release-content'].result }}");
     expect(requiredJob).toContain('"Release Content:${RELEASE_CONTENT_RESULT}"');
+  });
+
+  it('runs migration tests in Native Control and gates ARM64 Linux verification in pr-check.yml', () => {
+    const raw = readWorkflow('pr-check.yml');
+    const workflow = parseYaml(raw);
+    const changesJob = workflow.jobs.changes;
+    expect(changesJob.outputs.arm64_linux).toBe('${{ steps.classify.outputs.arm64_linux }}');
+
+    const nativeControl = jobBlock(raw, 'native-control');
+    expect(nativeControl).toContain('node --test bin/native/native-launcher.test.mjs bin/native/migrate-from-v1.test.mjs');
+
+    const arm64Job = workflow.jobs['arm64-linux'];
+    expect(arm64Job).toBeDefined();
+    expect(arm64Job['runs-on']).toBe('ubuntu-24.04-arm');
+    expect(arm64Job.needs).toBe('changes');
+    expect(arm64Job.if).toBe("needs.changes.outputs.arm64_linux == 'true'");
+    const arm64Block = jobBlock(raw, 'arm64-linux');
+    expect(arm64Block).toContain('go test -count=1 ./internal/service/updatecheck ./internal/service/upgradeworker');
+    expect(arm64Block).toContain('go test -count=1 ./cmd/cpamp-launcher ./internal/update');
+    expect(arm64Block).toContain("go test -count=1 -run '^TestAcquireArtifact' ./internal/lifecycle");
+    expect(arm64Block).toContain('node --test bin/native/migrate-from-v1.test.mjs');
+    expect(arm64Block).toContain('bash -n');
+
+    const requiredJob = jobBlock(raw, 'required');
+    expect(requiredJob).toContain('- arm64-linux');
+    expect(requiredJob).toContain("ARM64_LINUX_RESULT: ${{ needs['arm64-linux'].result }}");
+    expect(requiredJob).toContain('"ARM64 Linux:${ARM64_LINUX_RESULT}"');
   });
 
   it('prevents metadata-action from moving the mutable latest tag', () => {
@@ -986,14 +1014,20 @@ describe('GitHub Actions workflow integrity', () => {
     );
     const build = jobBlock(rawWorkflow, 'build_release_assets');
     expect(build).toContain("PACKAGE_MODE: ${{ needs.preflight.outputs.release_major == '2' && 'v2' || 'v1' }}");
-    expect(build).toContain('cpamp-native-v2_${RELEASE_TAG}_linux_amd64.tar.gz');
-    expect(build).toContain('cpamp-slot_${RELEASE_TAG}_linux_amd64.tar.gz');
+    expect(build).toContain('for arch in amd64 arm64; do');
+    expect(build).toContain('cpamp-native-v2_${RELEASE_TAG}_linux_${arch}.tar.gz');
+    expect(build).toContain('cpamp-slot_${RELEASE_TAG}_linux_${arch}.tar.gz');
+    expect(build).toContain('--platform "linux/${arch}"');
+    expect(build).toContain('slot_stage="${RUNNER_TEMP}/slot_stage_${arch}"');
+    expect(build).toContain('extractSlotMetadataFromArchive');
     expect(build).toContain('CPAMP_SLOT_SIGNING_PRIVATE_KEY secret is required to package ${RELEASE_TAG} slot archive.');
 
     const docker = jobs.build_and_push_docker.steps;
     expect(jobs.build_and_push_docker.env.REGISTRY_OPERATION).toBe(
       "${{ needs.inspect_github_release.outputs.state == 'artifact' && 'reuse' || 'publish' }}"
     );
+    const qemuStep = docker.find((step) => step.name === 'Set up QEMU');
+    expect(qemuStep.if).toBe("env.RELEASE_MAJOR == '1' || env.DRY_RUN == 'true' || needs.inspect_github_release.outputs.state != 'artifact'");
     expect(docker.find((step) => step.name === 'Build and publish Manager Server image').if).toBe("env.RELEASE_MAJOR == '1'");
     const candidate = docker.find((step) => step.name === 'Build and verify Embedded OCI candidate without publication');
     expect(candidate.if).toBe("env.RELEASE_MAJOR == '2' && (env.DRY_RUN == 'true' || needs.inspect_github_release.outputs.state != 'artifact')");
@@ -1006,7 +1040,7 @@ describe('GitHub Actions workflow integrity', () => {
     expect(immutablePush.if).toBe("env.RELEASE_MAJOR == '2' && env.DRY_RUN != 'true'");
     expect(immutablePush.run).toContain('bash bin/release/publish-v2-oci-tags.sh');
     expect(ociScript).toContain('docker.io/seakee/cpa-manager-plus:latest');
-    expect(ociScript).toContain('skopeo --override-os linux --override-arch amd64 copy');
+    expect(ociScript).toContain('skopeo copy --all --retry-times 3 --authfile "${authfile}"');
     expect(ociScript).toContain('--preserve-digests');
     expect(ociScript).toContain('ghcr.io/cpamp-hq/cpamp');
     expect(ociScript).toContain('docker.io/seakee/cpamp');
@@ -1041,7 +1075,11 @@ describe('GitHub Actions workflow integrity', () => {
     expect(pack).toContain('--mode assets');
     expect(pack).toContain('--dry-run --allow-v2-beta');
     expect(pack).toContain('--dry-run --allow-v2-beta-dry-run');
-    expect(pack).toContain('mv "dist/release/native/cpamp-native-v2_${RELEASE_TAG}_linux_amd64.tar.gz" dist/release/');
+    expect(pack).toContain('mv "dist/release/native/cpamp-native-v2_${RELEASE_TAG}_linux_${arch}.tar.gz" dist/release/');
+    expect(pack).toContain('--native-archive "${native_archive}"');
+    expect(pack).toContain('--slot-archive "${slot_archive}"');
+    expect(pack).toContain('"cpamp-native-v2_${RELEASE_TAG}_linux_arm64.tar.gz"');
+    expect(pack).toContain('"cpamp-slot_${RELEASE_TAG}_linux_arm64.tar.gz"');
     expect(pack).toContain('test -s "${RUNNER_TEMP}/v2-asset-verification.json"');
     expect(pack).toContain('test -s "${RUNNER_TEMP}/versions.json"');
     expect(pack).toContain('Create or update v2 draft GitHub Release');

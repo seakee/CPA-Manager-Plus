@@ -129,23 +129,62 @@ function normalizeComposeServiceName(raw: string): string {
   return /^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(trimmed) ? trimmed : 'cpamp';
 }
 
-function pickDefaultNativeAsset(assets: string[]): string {
+function parseHostPlatform(hostPlatform?: string): { os?: string; arch?: string } | null {
+  const normalized = hostPlatform?.trim().toLowerCase();
+  if (!normalized) return null;
+  const parts = normalized
+    .split('/')
+    .map((part) => part.trim())
+    .filter(Boolean);
+  const normalizeOS = (raw?: string): string | undefined => {
+    if (!raw) return undefined;
+    if (raw === 'linux' || raw === 'darwin' || raw === 'windows') return raw;
+    return undefined;
+  };
+  const normalizeArch = (raw?: string): string | undefined => {
+    if (!raw) return undefined;
+    if (raw === 'arm64' || raw === 'aarch64') return 'arm64';
+    if (raw === 'amd64' || raw === 'x86_64' || raw === 'x64') return 'amd64';
+    return undefined;
+  };
+  if (parts.length >= 2) {
+    const os = normalizeOS(parts[0]);
+    const arch = normalizeArch(parts[1]);
+    if (os || arch) return { os, arch };
+    return null;
+  }
+  const arch = normalizeArch(parts[0]);
+  if (arch) return { arch };
+  const os = normalizeOS(parts[0]);
+  if (os) return { os };
+  return null;
+}
+
+function pickDefaultNativeAsset(assets: string[], hostPlatform?: string): string {
   if (assets.length === 0) return '';
-  if (typeof navigator === 'undefined') return assets[0];
-  const hint = `${navigator.userAgent} ${navigator.platform}`.toLowerCase();
-  const os =
-    hint.includes('mac') || hint.includes('darwin')
-      ? 'darwin'
-      : hint.includes('win')
-        ? 'windows'
-        : 'linux';
-  const arch = hint.includes('arm64') || hint.includes('aarch64') ? 'arm64' : 'amd64';
+  const parsedHost = parseHostPlatform(hostPlatform);
+  let os = parsedHost?.os;
+  let arch = parsedHost?.arch;
+  if (!parsedHost && typeof navigator !== 'undefined') {
+    const hint = `${navigator.userAgent} ${navigator.platform}`.toLowerCase();
+    os =
+      hint.includes('mac') || hint.includes('darwin')
+        ? 'darwin'
+        : hint.includes('win')
+          ? 'windows'
+          : 'linux';
+    arch = hint.includes('arm64') || hint.includes('aarch64') ? 'arm64' : 'amd64';
+  }
+  if (!os && !arch) return assets[0];
   return (
-    assets.find((asset) => {
-      const lower = asset.toLowerCase();
-      return lower.includes(os) && lower.includes(arch);
-    }) ||
-    assets.find((asset) => asset.toLowerCase().includes(os)) ||
+    (os && arch
+      ? assets.find((asset) => {
+          const lower = asset.toLowerCase();
+          return lower.includes(os) && lower.includes(arch);
+        })
+      : undefined) ||
+    (os ? assets.find((asset) => asset.toLowerCase().includes(os)) : undefined) ||
+    (arch ? assets.find((asset) => asset.toLowerCase().includes(arch)) : undefined) ||
     assets[0]
   );
 }
@@ -164,11 +203,13 @@ function DrawerReleaseDetails({
   info,
   action,
   deploymentVariant,
+  hostPlatform,
   upgradeAllowed,
 }: {
   info: ReleaseInfo;
   action: UpdateStatus['upgrade_action'];
   deploymentVariant: UpdateStatus['deployment_variant'];
+  hostPlatform?: UpdateStatus['host_platform'];
   upgradeAllowed: boolean;
 }) {
   const { t, i18n } = useTranslation();
@@ -236,22 +277,22 @@ function DrawerReleaseDetails({
   const releaseNotes = (info.content.notes[language] || info.content.notes.en || '').trim();
   const nativeAssets = info.distribution.native.assets;
   const nativeAssetsKey = nativeAssets.join('\0');
+  const assetSelectionKey = `${hostPlatform ?? ''}\0${nativeAssetsKey}`;
   const defaultSelectedAsset = useMemo(
-    () => pickDefaultNativeAsset(nativeAssets),
+    () => pickDefaultNativeAsset(nativeAssets, hostPlatform),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [nativeAssetsKey]
+    [assetSelectionKey]
   );
   const [selectedAssetOverride, setSelectedAssetOverride] = useState<{
     key: string;
     value: string;
   } | null>(null);
   const selectedAsset =
-    selectedAssetOverride && selectedAssetOverride.key === nativeAssetsKey
+    selectedAssetOverride && selectedAssetOverride.key === assetSelectionKey
       ? selectedAssetOverride.value
       : defaultSelectedAsset;
   const setSelectedAsset = (value: string) =>
-    setSelectedAssetOverride({ key: nativeAssetsKey, value });
-
+    setSelectedAssetOverride({ key: assetSelectionKey, value });
   useEffect(
     () => () => {
       if (copyTimerRef.current !== undefined) globalThis.clearTimeout(copyTimerRef.current);
@@ -1235,6 +1276,7 @@ export function ManagerUpdateDrawer({
                 info={info}
                 action={status?.upgrade_action}
                 deploymentVariant={status?.deployment_variant}
+                hostPlatform={status?.host_platform}
                 upgradeAllowed={upgradeAllowed}
               />
             ) : (

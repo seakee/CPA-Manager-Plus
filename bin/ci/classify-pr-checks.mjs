@@ -16,6 +16,7 @@ const CHECK_NAMES = [
   'docker',
   'docker_all_images',
   'release_content',
+  'arm64_linux',
 ];
 
 const FORBIDDEN_INVISIBLE_CODE_POINTS = new Set([
@@ -242,6 +243,14 @@ const triggersReleaseContent = (filePath) =>
   startsWithPath(filePath, 'docs/release-posts') ||
   filePath === 'bin/release/validate-release.mjs';
 
+const triggersArm64Linux = (filePath) =>
+  startsWithPath(filePath, 'apps/manager-server') ||
+  startsWithPath(filePath, 'apps/runtime-supervisor') ||
+  startsWithPath(filePath, 'bin/native') ||
+  filePath === 'bin/release/package-native.sh' ||
+  filePath === 'Dockerfile' ||
+  startsWithPath(filePath, 'docker/runtime');
+
 export const classifyChangedFiles = (changedFiles) => {
   const files = normalizeChangedFiles(changedFiles);
   if (files.length === 0 || files.some(triggersAllChecks)) return allChecks(true);
@@ -263,6 +272,7 @@ export const classifyChangedFiles = (changedFiles) => {
     docker: files.some(triggersDocker),
     docker_all_images: files.some(triggersDockerAllImages),
     release_content: files.some(triggersReleaseContent),
+    arm64_linux: files.some(triggersArm64Linux),
   };
 };
 
