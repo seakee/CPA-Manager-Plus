@@ -149,6 +149,9 @@ export interface AccountDetailQuotaWindow extends Omit<
 export interface AccountDetailResetCreditExpiry {
   id: string;
   expiresAtMs: number;
+  grantedAtMs?: number | null;
+  title?: string | null;
+  description?: string | null;
 }
 
 export interface AccountDetailActionCandidateSummary {
@@ -1568,7 +1571,13 @@ export const buildAccountDetailViewModel = (
       resetCreditsAvailableCount: options.codexQuota?.rateLimitResetCreditsAvailableCount ?? null,
       resetCreditExpiries: getSortedCodexResetCreditExpiries(
         options.codexQuota?.rateLimitResetCredits
-      ).map((item) => ({ id: item.id, expiresAtMs: item.expiresAtMs })),
+      ).map((item) => ({
+        id: item.id,
+        expiresAtMs: item.expiresAtMs,
+        grantedAtMs: item.grantedAtMs,
+        title: item.title,
+        description: item.description,
+      })),
     },
     auth: {
       fields: buildAuthFields(row),

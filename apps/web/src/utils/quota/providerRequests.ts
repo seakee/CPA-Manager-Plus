@@ -10,6 +10,7 @@ import type {
   ClaudeQuotaWindow,
   ClaudeUsagePayload,
   CodexRateLimitResetCredit,
+  CodexRateLimitResetCreditObservation,
   CodexQuotaWindow,
   CodexSpendControlLimit,
   CodexUsagePayload,
@@ -75,13 +76,18 @@ import {
   parseKimiUsagePayload,
   parseXaiBillingPayload,
 } from './parsers';
-import { resolveCodexChatgptAccountId, resolveCodexPlanType } from './resolvers';
+import {
+  isCodexChatgptAccountIdInvalid,
+  resolveCodexChatgptAccountId,
+  resolveCodexPlanType,
+} from './resolvers';
 import { buildCodexQuotaWindowInfos, type CodexQuotaScopeResolution } from './codexQuota';
 import {
   buildCodexResetCreditsRequestHeaders,
   buildCodexUsageRequestHeaders,
 } from './codexRequestHeaders';
 import {
+  hasCodexResetCreditsAccountMismatch,
   normalizeCodexResetCreditsPayload,
   resolveCodexResetCreditsObservationCount,
 } from './resetCredits';
@@ -113,6 +119,10 @@ export type CodexQuotaData = {
   resetCreditsCountEvidenceAtMs?: number | null;
   resetCreditsDetailEvidenceAtMs?: number | null;
   resetCreditsDetailStale?: boolean;
+  rateLimitResetCreditsRaw?: CodexRateLimitResetCreditObservation[];
+  rateLimitResetCreditsPayloadAccountId?: string | null;
+  rateLimitResetCreditsObserved?: boolean;
+  rateLimitResetCreditsIsRealtime?: boolean;
 };
 
 const isCodexRateLimitInventory = (value: unknown): boolean =>
@@ -504,14 +514,16 @@ const resolveCodexSpendControlInfo = (payload: CodexUsagePayload) => {
 export type CodexResetCreditsData = {
   availableCount: number | null;
   credits: CodexRateLimitResetCredit[];
+  rawCredits?: CodexRateLimitResetCreditObservation[];
+  payloadAccountId?: string | null;
   creditsObserved: boolean;
+  isRealtime?: boolean;
   error: string | null;
   observedAtMs?: number;
   resetCreditsEvidenceAtMs?: number | null;
   resetCreditsCountEvidenceAtMs?: number | null;
   resetCreditsDetailEvidenceAtMs?: number | null;
 };
-
 
 export const fetchCodexResetCredits = async (
   file: AuthFileItem,
@@ -522,6 +534,20 @@ export const fetchCodexResetCredits = async (
   const authIndex = normalizeAuthIndex(rawAuthIndex);
   if (!authIndex) {
     throw new Error(t('codex_quota.missing_auth_index'));
+  }
+
+  if (isCodexChatgptAccountIdInvalid(file)) {
+    return {
+      availableCount: null,
+      credits: [],
+      rawCredits: [],
+      payloadAccountId: null,
+      creditsObserved: false,
+      isRealtime: false,
+      error: t('codex_quota.invalid_account_id', {
+        defaultValue: 'Codex credential has a conflicting or invalid ChatGPT account ID',
+      }),
+    };
   }
 
   const accountId = resolveCodexChatgptAccountId(file);
@@ -542,7 +568,10 @@ export const fetchCodexResetCredits = async (
       return {
         availableCount: null,
         credits: [],
+        rawCredits: [],
+        payloadAccountId: null,
         creditsObserved: false,
+        isRealtime: false,
         error: getApiCallErrorMessage(result),
       };
     }
@@ -552,7 +581,10 @@ export const fetchCodexResetCredits = async (
       return {
         availableCount: null,
         credits: [],
+        rawCredits: [],
+        payloadAccountId: null,
         creditsObserved: false,
+        isRealtime: false,
         error: t('codex_quota.reset_credits_invalid_payload'),
       };
     }
@@ -565,7 +597,10 @@ export const fetchCodexResetCredits = async (
     return {
       availableCount: payload.availableCount,
       credits: payload.credits,
+      rawCredits: payload.rawCredits,
+      payloadAccountId: payload.payloadAccountId,
       creditsObserved: payload.creditsObserved,
+      isRealtime: true,
       error: null,
       observedAtMs,
       resetCreditsEvidenceAtMs:
@@ -577,7 +612,10 @@ export const fetchCodexResetCredits = async (
     return {
       availableCount: null,
       credits: [],
+      rawCredits: [],
+      payloadAccountId: null,
       creditsObserved: false,
+      isRealtime: false,
       error: err instanceof Error ? err.message : 'Failed to fetch Codex reset credits',
     };
   }
@@ -648,18 +686,25 @@ export const fetchCodexQuota = async (
 ): Promise<CodexQuotaData> => {
   const summary = await fetchCodexQuotaSummary(file, t, requestScope);
   const resetCredits = await fetchCodexResetCredits(file, t, requestScope);
+  const expectedAccountId = resolveCodexChatgptAccountId(file);
+  const accountMismatched =
+    !resetCredits.error && hasCodexResetCreditsAccountMismatch(resetCredits, expectedAccountId);
 
   const hasResetDetailObservation =
     !resetCredits.error &&
+    !accountMismatched &&
     resetCredits.creditsObserved &&
     resetCredits.resetCreditsDetailEvidenceAtMs != null;
 
-  const detailCount = resolveCodexResetCreditsObservationCount(
-    resetCredits.availableCount,
-    resetCredits.credits,
-    resetCredits.creditsObserved
-  );
-  const hasResetCountObservation = !resetCredits.error && detailCount !== null;
+  const detailCount =
+    !resetCredits.error && !accountMismatched
+      ? resolveCodexResetCreditsObservationCount(
+          resetCredits.availableCount,
+          resetCredits.credits,
+          resetCredits.creditsObserved
+        )
+      : null;
+  const hasResetCountObservation = !resetCredits.error && !accountMismatched && detailCount !== null;
 
   const rateLimitResetCreditsAvailableCount = hasResetCountObservation
     ? detailCount
@@ -670,7 +715,12 @@ export const fetchCodexQuota = async (
     rateLimitResetCreditsAvailableCount,
     resetCreditsCountSource: hasResetCountObservation ? 'dedicated' : 'summary',
     rateLimitResetCredits: hasResetDetailObservation ? resetCredits.credits : [],
-    rateLimitResetCreditsError: resetCredits.error,
+    rateLimitResetCreditsError: accountMismatched
+      ? t('codex_quota.reset_blocked_account_mismatch', {
+          name: file.name,
+          defaultValue: 'Live reset credit payload does not match this ChatGPT account',
+        })
+      : resetCredits.error,
     resetCreditsEvidenceAtMs: hasResetDetailObservation
       ? resetCredits.resetCreditsEvidenceAtMs
       : hasResetCountObservation
@@ -683,6 +733,14 @@ export const fetchCodexQuota = async (
       ? (resetCredits.resetCreditsDetailEvidenceAtMs ?? resetCredits.observedAtMs ?? null)
       : null,
     resetCreditsDetailStale: hasResetDetailObservation ? false : undefined,
+    ...(hasResetDetailObservation
+      ? {
+          rateLimitResetCreditsRaw: resetCredits.rawCredits,
+          rateLimitResetCreditsPayloadAccountId: resetCredits.payloadAccountId,
+          rateLimitResetCreditsObserved: resetCredits.creditsObserved,
+          rateLimitResetCreditsIsRealtime: resetCredits.isRealtime,
+        }
+      : {}),
   };
 };
 
