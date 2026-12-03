@@ -132,6 +132,19 @@ func (s *Service) WithArtifactClient(client BaselineArtifactClient) *Service {
 	return s
 }
 
+// WithClock overrides the clock used for discovery cooldown and freshness
+// evaluation. Passing nil restores time.Now.
+func (s *Service) WithClock(now func() time.Time) *Service {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if now == nil {
+		s.now = time.Now
+		return s
+	}
+	s.now = now
+	return s
+}
+
 func (s *Service) currentMode() model.RuntimeMode {
 	if s.modeResolver != nil {
 		return s.modeResolver()

@@ -24,6 +24,7 @@ import (
 
 	"github.com/seakee/cpa-manager-plus/apps/runtime-supervisor/internal/artifact"
 	"golang.org/x/sys/unix"
+	"gopkg.in/yaml.v3"
 )
 
 const (
@@ -293,7 +294,7 @@ func prepareContext(ctx context.Context, cfg PrepareConfig, sys System) (*Prepar
 	bootstrapState := v8BootstrapReady
 	if enforceV8 {
 		bootstrapIdentity = computeBootstrapIdentity(seedBytes)
-		bootstrapState, err = checkV8Bootstrap(layout, bootstrapIdentity, cfg.SeedLineagePath, sys)
+		bootstrapState, err = checkV8Bootstrap(layout, seedBytes, bootstrapIdentity, cfg.SeedLineagePath, sys)
 		if err != nil {
 			return nil, err
 		}
@@ -788,7 +789,7 @@ func acceptsHistoricalBootstrap(identity, seedLineagePath string, sys System) (b
 
 // checkV8Bootstrap performs every v8 refusal check without mutating the volume,
 // so an untrusted volume is refused before any chown or write happens.
-func checkV8Bootstrap(layout RuntimeLayout, identity, seedLineagePath string, sys System) (v8BootstrapState, error) {
+func checkV8Bootstrap(layout RuntimeLayout, seedBytes []byte, identity, seedLineagePath string, sys System) (v8BootstrapState, error) {
 	rootStat, rootErr := sys.Lstat(layout.RuntimeRoot)
 	rootExists := rootErr == nil
 	if rootErr != nil && !errors.Is(rootErr, fs.ErrNotExist) {
@@ -853,7 +854,11 @@ func checkV8Bootstrap(layout RuntimeLayout, identity, seedLineagePath string, sy
 			return v8BootstrapReady, v8Refuse("invalid bootstrap config size")
 		}
 		cfgBytes, err := sys.ReadFile(layout.GatewayConfigPath)
-		if err != nil || computeBootstrapIdentity(cfgBytes) != markerContent {
+		if err != nil {
+			return v8BootstrapReady, v8Refuse("modified or incompatible bootstrap config")
+		}
+		if computeBootstrapIdentity(cfgBytes) != markerContent &&
+			!(markerContent == identity && matchesBootstrapSeedWithPersistedServerID(seedBytes, cfgBytes)) {
 			return v8BootstrapReady, v8Refuse("modified or incompatible bootstrap config")
 		}
 		return v8BootstrapReady, nil
@@ -869,6 +874,130 @@ func checkV8Bootstrap(layout RuntimeLayout, identity, seedLineagePath string, sy
 		}
 	}
 	return v8BootstrapInitialize, nil
+}
+
+// matchesBootstrapSeedWithPersistedServerID reports whether cfgBytes is the
+// byte-exact CPA v8.1+ startup rewrite of seedBytes that only adds a canonical
+// nonzero lowercase hyphenated UUID at server.server-id (preserving the rest
+// of the packaged bootstrap seed verbatim).
+func matchesBootstrapSeedWithPersistedServerID(seedBytes, cfgBytes []byte) bool {
+	cfgDoc, ok := decodeSingleYAMLDocument(cfgBytes)
+	if !ok {
+		return false
+	}
+	cfgServer, ok := lookupUniqueMappingChild(cfgDoc.Content[0], "server")
+	if !ok || cfgServer.Kind != yaml.MappingNode {
+		return false
+	}
+	serverIDNode, ok := lookupUniqueMappingChild(cfgServer, "server-id")
+	if !ok || serverIDNode.Kind != yaml.ScalarNode || serverIDNode.Tag != "!!str" || serverIDNode.Anchor != "" {
+		return false
+	}
+	serverID := serverIDNode.Value
+	if !isCanonicalNonzeroLowercaseUUID(serverID) {
+		return false
+	}
+
+	seedDoc, ok := decodeSingleYAMLDocument(seedBytes)
+	if !ok {
+		return false
+	}
+	seedServer, ok := lookupUniqueMappingChild(seedDoc.Content[0], "server")
+	if !ok || seedServer.Kind != yaml.MappingNode {
+		return false
+	}
+	if hasMappingKey(seedServer, "server-id") {
+		return false
+	}
+	seedServer.Content = append(
+		seedServer.Content,
+		&yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: "server-id"},
+		&yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: serverID},
+	)
+	var expected bytes.Buffer
+	enc := yaml.NewEncoder(&expected)
+	enc.SetIndent(2)
+	if err := enc.Encode(seedDoc); err != nil {
+		_ = enc.Close()
+		return false
+	}
+	if err := enc.Close(); err != nil {
+		return false
+	}
+	return bytes.Equal(cfgBytes, expected.Bytes())
+}
+
+func decodeSingleYAMLDocument(data []byte) (*yaml.Node, bool) {
+	dec := yaml.NewDecoder(bytes.NewReader(data))
+	var doc yaml.Node
+	if err := dec.Decode(&doc); err != nil {
+		return nil, false
+	}
+	var trailing yaml.Node
+	if err := dec.Decode(&trailing); !errors.Is(err, io.EOF) {
+		return nil, false
+	}
+	if doc.Kind != yaml.DocumentNode || len(doc.Content) != 1 || doc.Content[0].Kind != yaml.MappingNode {
+		return nil, false
+	}
+	return &doc, true
+}
+
+func hasMappingKey(m *yaml.Node, key string) bool {
+	if m == nil || m.Kind != yaml.MappingNode || len(m.Content)%2 != 0 {
+		return false
+	}
+	for i := 0; i < len(m.Content); i += 2 {
+		k := m.Content[i]
+		if k.Kind == yaml.ScalarNode && k.Value == key {
+			return true
+		}
+	}
+	return false
+}
+
+func lookupUniqueMappingChild(m *yaml.Node, key string) (*yaml.Node, bool) {
+	if m == nil || m.Kind != yaml.MappingNode || len(m.Content)%2 != 0 {
+		return nil, false
+	}
+	var found *yaml.Node
+	for i := 0; i < len(m.Content); i += 2 {
+		k := m.Content[i]
+		if k.Kind == yaml.ScalarNode && k.Tag == "!!str" && k.Anchor == "" && k.Value == key {
+			if found != nil {
+				return nil, false
+			}
+			found = m.Content[i+1]
+		}
+	}
+	if found == nil {
+		return nil, false
+	}
+	return found, true
+}
+
+func isCanonicalNonzeroLowercaseUUID(s string) bool {
+	if len(s) != 36 {
+		return false
+	}
+	nonZero := false
+	for i := range len(s) {
+		c := s[i]
+		switch i {
+		case 8, 13, 18, 23:
+			if c != '-' {
+				return false
+			}
+		default:
+			if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) {
+				return false
+			}
+			if c != '0' {
+				nonZero = true
+			}
+		}
+	}
+	return nonZero
 }
 
 // initV8Bootstrap atomically installs the trusted bootstrap identity marker
