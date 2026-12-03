@@ -50,8 +50,41 @@ const validReleaseTags = (git) =>
     });
 
 export const resolvePreviousReleaseTag = ({ tag, git = runGit }) => {
-  parseReleaseTag(tag);
-  const previousTag = validReleaseTags(git).find((candidate) => candidate !== tag);
+  const { prerelease } = parseReleaseTag(tag);
+  const versionParts = (value) => {
+    const [core, ...suffix] = value.slice(1).split('-');
+    return { core: core.split('.').map(Number), suffix: suffix.join('-') };
+  };
+  const current = versionParts(tag);
+  const compare = (a, b) => {
+    for (let i = 0; i < 3; i += 1) {
+      if (a.core[i] !== b.core[i]) return a.core[i] - b.core[i];
+    }
+    if (!a.suffix || !b.suffix) return Number(!a.suffix) - Number(!b.suffix);
+    const left = a.suffix.split('.');
+    const right = b.suffix.split('.');
+    for (let i = 0; i < Math.min(left.length, right.length); i += 1) {
+      if (left[i] === right[i]) continue;
+      const leftNumeric = /^\d+$/.test(left[i]);
+      const rightNumeric = /^\d+$/.test(right[i]);
+      if (leftNumeric && rightNumeric) {
+        return left[i].length - right[i].length || (left[i] < right[i] ? -1 : 1);
+      }
+      if (leftNumeric !== rightNumeric) return leftNumeric ? -1 : 1;
+      return left[i] < right[i] ? -1 : 1;
+    }
+    return left.length - right.length;
+  };
+  // Keep stable and prerelease histories separated across major release lines.
+  // A stable release compares against an earlier stable release, not a beta.
+  const previousTag = validReleaseTags(git)
+    .filter((candidate) => {
+      const version = versionParts(candidate);
+      return version.core[0] === current.core[0] &&
+        (prerelease || !parseReleaseTag(candidate).prerelease) &&
+        compare(version, current) < 0;
+    })
+    .sort((a, b) => compare(versionParts(b), versionParts(a)))[0];
   if (!previousTag) fail(`No previous release tag is available before ${tag}`);
   return previousTag;
 };
@@ -98,6 +131,9 @@ export const discoverExternalContributors = async ({
   ]);
   const integrationMerges = mergeOutput ? mergeOutput.split(/\r?\n/).filter(Boolean) : [];
   const owner = repository.split('/')[0].toLowerCase();
+  const maintainers = new Set([owner]);
+  // The original repository owner remains the maintainer after the org transfer.
+  if (repository.toLowerCase() === 'cpamp-hq/cpamp') maintainers.add('seakee');
   const contributors = new Map();
 
   for (const mergeSha of integrationMerges) {
@@ -131,7 +167,7 @@ export const discoverExternalContributors = async ({
     const login = pull?.user?.login;
     const userType = pull?.user?.type;
     if (!login) fail(`Pull request #${pull.number} has no author login`);
-    if (login.toLowerCase() === owner || userType === 'Bot' || login.endsWith('[bot]')) continue;
+    if (maintainers.has(login.toLowerCase()) || userType === 'Bot' || login.endsWith('[bot]')) continue;
 
     if (!contributors.has(login)) {
       contributors.set(login, {
