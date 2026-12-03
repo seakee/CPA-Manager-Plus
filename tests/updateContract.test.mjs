@@ -24,6 +24,10 @@ import {
   v2DockerVersionTag,
   v2ImageRepositoryName,
   v2ImageRoles,
+  v2LegacyPlatforms,
+  v2NativeArchiveNames,
+  v2Platforms,
+  v2SlotArchiveNames,
   v2NativeArchiveName,
   v2ReleaseInfoPath,
   v2SlotArchiveName,
@@ -196,14 +200,21 @@ const v2ComposeContent = [
   '',
 ].join('\n');
 const sha256Of = (value) => `sha256:${createHash('sha256').update(value).digest('hex')}`;
-const v2Pairing = () => ({
-  schema_version: 1,
-  version: v2Tag,
+const v2Pairing = (tag = v2Tag) => ({
+  schema_version: 2,
+  version: tag,
   source_commit: v2SourceCommit,
-  platform: 'linux/amd64',
+  platforms: ['linux/amd64', 'linux/arm64'],
   cpa: {
     version: '8.0.55',
-    artifact_id: 'sha256:e48c85c75a19adae186cbee590f6e6143fd8085417d8066b545e8533877175f7',
+    artifacts: {
+      'linux/amd64': {
+        artifact_id: 'sha256:e48c85c75a19adae186cbee590f6e6143fd8085417d8066b545e8533877175f7',
+      },
+      'linux/arm64': {
+        artifact_id: 'sha256:4a5b43cc3700d36c72b7c1953e9b11eca0888c13b789ea2f99471117504a7d5d',
+      },
+    },
   },
   fullweb: {
     manifest_sha256: sha256Of('fullweb-manifest'),
@@ -224,12 +235,23 @@ const v2Pairing = () => ({
       role,
       {
         repository: `seakee/${v2ImageRepositoryName}`,
-        tag: v2DockerRoleTag(v2Tag, role),
-        image_ref: `seakee/${v2ImageRepositoryName}:${v2DockerRoleTag(v2Tag, role)}@${sha256Of(`${role}-manifest`)}`,
+        tag: v2DockerRoleTag(tag, role),
+        image_ref: `seakee/${v2ImageRepositoryName}:${v2DockerRoleTag(tag, role)}@${sha256Of(`${role}-manifest`)}`,
         manifest_digest: sha256Of(`${role}-manifest`),
-        image_config_digest: sha256Of(`${role}-config`),
-        binary_sha256: sha256Of(`${role}-binary`),
-        release_provenance_sha256: sha256Of(`${role}-provenance`),
+        platforms: {
+          'linux/amd64': {
+            manifest_digest: sha256Of(`${role}-amd64-manifest`),
+            image_config_digest: sha256Of(`${role}-amd64-config`),
+            binary_sha256: sha256Of(`${role}-amd64-binary`),
+            release_provenance_sha256: sha256Of(`${role}-amd64-provenance`),
+          },
+          'linux/arm64': {
+            manifest_digest: sha256Of(`${role}-arm64-manifest`),
+            image_config_digest: sha256Of(`${role}-arm64-config`),
+            binary_sha256: sha256Of(`${role}-arm64-binary`),
+            release_provenance_sha256: sha256Of(`${role}-arm64-provenance`),
+          },
+        },
       },
     ])
   ),
@@ -385,7 +407,7 @@ describe('v2 beta release contract', () => {
       },
       compatibility: { minimum_cpa_version: 'v8.0.55' },
       supported_modes: ['docker', 'native', 'panel-only'],
-      supported_platforms: { docker: ['linux/amd64'], native: ['linux/amd64'] },
+      supported_platforms: { docker: ['linux/amd64', 'linux/arm64'], native: ['linux/amd64', 'linux/arm64'] },
     });
     expect(info.content.summary).toEqual({
       zh: '首个 v2 Beta：单镜像双变体（slim/full）、Full Web/API 配对与 linux/amd64 Native 包。',
@@ -398,7 +420,7 @@ describe('v2 beta release contract', () => {
       ja: `https://github.com/cpamp-hq/cpamp/blob/${v2Tag}/docs/release-notes/${v2Tag}-ja.md`,
     });
     expect(info.distribution.docker.version_tag).toBe('2.0.0-beta.1');
-    expect(info.distribution.native.assets).toEqual([v2NativeArchiveName(v2Tag)]);
+    expect(info.distribution.native.assets).toEqual(v2NativeArchiveNames(v2Tag, v2Platforms));
     expect(info.distribution.compose).toEqual({
       filename: 'docker-compose.v2-embedded.yml',
       sha256: sha256Of(v2ComposeContent),
@@ -416,31 +438,32 @@ describe('v2 beta release contract', () => {
         name: 'seakee/cpamp',
         tag: '2.0.0-beta.1',
         digest: sha256Of('slim-manifest'),
-        platforms: ['linux/amd64'],
+        platforms: ['linux/amd64', 'linux/arm64'],
       },
       {
         role: 'full',
         name: 'seakee/cpamp',
         tag: '2.0.0-beta.1-full',
         digest: sha256Of('full-manifest'),
-        platforms: ['linux/amd64'],
+        platforms: ['linux/amd64', 'linux/arm64'],
       },
       {
         role: 'slim',
         name: 'ghcr.io/cpamp-hq/cpamp',
         tag: '2.0.0-beta.1',
         digest: sha256Of('slim-manifest'),
-        platforms: ['linux/amd64'],
+        platforms: ['linux/amd64', 'linux/arm64'],
       },
       {
         role: 'full',
         name: 'ghcr.io/cpamp-hq/cpamp',
         tag: '2.0.0-beta.1-full',
         digest: sha256Of('full-manifest'),
-        platforms: ['linux/amd64'],
+        platforms: ['linux/amd64', 'linux/arm64'],
       },
     ]);
     expect(validateInfo(info, v2Tag, { allowV2Beta: true })).toBe(info);
+    expect(validateInfo(info, v2Tag, { allowV2Beta: true, requireDualArch: true })).toBe(info);
 
     // null and SemVer strings are valid for minimum_direct_upgrade_version; undefined is rejected.
     const withNullMin = { ...info, update: { ...info.update, migration_required: true, minimum_direct_upgrade_version: null } };
@@ -513,20 +536,23 @@ describe('v2 beta release contract', () => {
     ).toThrow(/image set/);
   });
 
-  it('rejects 1.x-only and non-linux/amd64 assets in the v2 asset set', () => {
+  it('enforces dual-arch linux/amd64 + linux/arm64 v2 assets by default and allows legacy single-arch explicitly', () => {
     const expected = expectedV2AssetNames(v2Tag);
+    expect(expected).toHaveLength(7);
+    expect(expected).toContain(v2NativeArchiveName(v2Tag, 'amd64'));
+    expect(expected).toContain(v2NativeArchiveName(v2Tag, 'arm64'));
     expect(assertV2AssetSet(expected, v2Tag)).toEqual(expected);
     expect(() => assertV2AssetSet([...expected, 'stable-version.txt'], v2Tag)).toThrow(
       /stable-version.txt/
     );
     const replaceNative = (name) =>
-      expected.map((asset) => (asset === v2NativeArchiveName(v2Tag) ? name : asset));
+      expected.map((asset) => (asset === v2NativeArchiveName(v2Tag, 'amd64') ? name : asset));
     expect(() =>
       assertV2AssetSet(replaceNative(`cpa-manager-plus_${v2Tag}_darwin_arm64.tar.gz`), v2Tag)
     ).toThrow(/1.x native asset/);
     expect(() =>
       assertV2AssetSet(
-        replaceNative(`cpamp-native-v2_${v2Tag}_linux_arm64.tar.gz`),
+        replaceNative(`cpamp-native-v2_${v2Tag}_linux_386.tar.gz`),
         v2Tag
       )
     ).toThrow(/Unsupported v2 native platform/);
@@ -538,10 +564,29 @@ describe('v2 beta release contract', () => {
     ).toThrow(/Unsupported v2 native platform/);
     expect(() =>
       assertV2AssetSet(
+        expected.filter((asset) => asset !== v2NativeArchiveName(v2Tag, 'arm64')),
+        v2Tag
+      )
+    ).toThrow(/asset set mismatch/);
+    expect(() =>
+      assertV2AssetSet(
         expected.filter((asset) => asset !== 'management.html'),
         v2Tag
       )
     ).toThrow(/asset set mismatch/);
+
+    const legacyExpected = expectedV2AssetNames(v2Tag, { platforms: v2LegacyPlatforms });
+    expect(legacyExpected).toHaveLength(6);
+    expect(assertV2AssetSet(legacyExpected, v2Tag, { platforms: v2LegacyPlatforms })).toEqual(
+      legacyExpected
+    );
+    expect(() =>
+      assertV2AssetSet(
+        [...legacyExpected, v2NativeArchiveName(v2Tag, 'arm64')],
+        v2Tag,
+        { platforms: v2LegacyPlatforms }
+      )
+    ).toThrow(/Unsupported v2 native platform/);
   });
 
   it('binds the compose bytes and pairing record to the release info', () => {
@@ -611,10 +656,38 @@ describe('v2 beta release contract', () => {
     // Unprefixed pairing version and role tags are also accepted.
     const unprefixed = v2Pairing();
     unprefixed.version = '2.0.0-beta.1';
-    delete unprefixed.images.slim.binary_sha256;
+    delete unprefixed.images.slim.platforms['linux/amd64'].binary_sha256;
+    delete unprefixed.images.slim.platforms['linux/arm64'].binary_sha256;
     expect(validateV2Pairing(unprefixed, { tag: v2Tag, sourceCommit: v2SourceCommit })).toBe(
       unprefixed
     );
+
+    // Schema v1 and single-arch hybrid fields fail closed in validateV2Pairing.
+    expect(() =>
+      validateV2Pairing({ ...v2Pairing(), schema_version: 1 }, { tag: v2Tag, sourceCommit: v2SourceCommit })
+    ).toThrow(/Invalid v2 pairing record/);
+    const withLegacyTopLevel = v2Pairing();
+    withLegacyTopLevel.images.slim.image_config_digest = sha256Of('legacy');
+    expect(() =>
+      validateV2Pairing(withLegacyTopLevel, { tag: v2Tag, sourceCommit: v2SourceCommit })
+    ).toThrow(/must not set top-level image_config_digest/);
+    const duplicateCpa = v2Pairing();
+    duplicateCpa.cpa.artifacts['linux/arm64'].artifact_id =
+      duplicateCpa.cpa.artifacts['linux/amd64'].artifact_id;
+    expect(() =>
+      validateV2Pairing(duplicateCpa, { tag: v2Tag, sourceCommit: v2SourceCommit })
+    ).toThrow(/CPA artifact digests must be distinct/);
+    const duplicateArchManifest = v2Pairing();
+    duplicateArchManifest.images.full.platforms['linux/arm64'].manifest_digest =
+      duplicateArchManifest.images.full.platforms['linux/amd64'].manifest_digest;
+    expect(() =>
+      validateV2Pairing(duplicateArchManifest, { tag: v2Tag, sourceCommit: v2SourceCommit })
+    ).toThrow(/per-platform manifest digests must be distinct/);
+    const missingArm = v2Pairing();
+    delete missingArm.images.slim.platforms['linux/arm64'];
+    expect(() =>
+      validateV2Pairing(missingArm, { tag: v2Tag, sourceCommit: v2SourceCommit })
+    ).toThrow(/platforms mismatch/);
   });
 
   it('rejects version tags without role normalization and mismatched pinned references', () => {
@@ -703,20 +776,77 @@ describe('v2 beta release contract', () => {
     );
   });
 
-  it('regenerates the shared consumer fixture from independent golden inputs', () => {
-    // Use the candidate pairing and the actual release notes, not a second notes source.
+  it('keeps historical v2.0.0-beta.1 single-arch fixture valid under backward compatibility while requiring dual-arch Schema v2 for new generation', () => {
     const fixtureRoot = new URL('./fixtures/', import.meta.url);
     const fixtureBytes = readFileSync(new URL('release-v2.0.0-beta.1-info.json', fixtureRoot));
     const fixtureInfo = JSON.parse(fixtureBytes);
-    const pairingPath = fileURLToPath(new URL('v2-beta-pairing.json', fixtureRoot));
-    const pairing = JSON.parse(readFileSync(pairingPath, 'utf8'));
-    const composeBytes = readFileSync(new URL('v2-beta-compose.yml', fixtureRoot));
-    expect(`sha256:${createHash('sha256').update(composeBytes).digest('hex')}`).toBe(
-      pairing.compose.sha256
-    );
-    expect(composeBytes.byteLength).toBe(pairing.compose.size);
-    expect(composeBytes.toString()).toContain(`image: '${pairing.images.full.image_ref}'`);
+    expect(validateInfo(fixtureInfo, v2Tag, { allowV2Beta: true })).toBe(fixtureInfo);
+    expect(() =>
+      validateInfo(fixtureInfo, v2Tag, { allowV2Beta: true, requireDualArch: true })
+    ).toThrow(/Unsupported v2 platform set/);
 
+    // Half-baked mix (e.g. dual-arch docker + single-arch native) is always rejected.
+    const halfBaked = structuredClone(fixtureInfo);
+    halfBaked.supported_platforms.docker = [...v2Platforms];
+    expect(() => validateInfo(halfBaked, v2Tag, { allowV2Beta: true })).toThrow(
+      /Unsupported v2 platform set/
+    );
+    const mismatchNative = structuredClone(fixtureInfo);
+    mismatchNative.supported_platforms = { docker: [...v2Platforms], native: [...v2Platforms] };
+    for (const image of mismatchNative.distribution.docker.images) {
+      image.platforms = [...v2Platforms];
+    }
+    expect(() => validateInfo(mismatchNative, v2Tag, { allowV2Beta: true })).toThrow(
+      /Invalid v2 native distribution/
+    );
+
+    // Legacy single-arch v2.0.0-beta.2 (1 native + 1 slot) passes validateInfo without requireDualArch
+    // and rejects half-baked dual-arch slot mismatch.
+    const legacyBeta2 = structuredClone(fixtureInfo);
+    legacyBeta2.release.version = 'v2.0.0-beta.2';
+    legacyBeta2.release.release_info_path = 'releases/download/v2.0.0-beta.2/release-info.json';
+    legacyBeta2.content.notes = Object.fromEntries(
+      Object.entries(legacyBeta2.content.notes).map(([lang, url]) => [
+        lang,
+        url.replaceAll('v2.0.0-beta.1', 'v2.0.0-beta.2'),
+      ])
+    );
+    legacyBeta2.distribution.docker.version_tag = '2.0.0-beta.2';
+    legacyBeta2.distribution.docker.images = legacyBeta2.distribution.docker.images.map((image) => ({
+      ...image,
+      tag: image.role === 'full' ? '2.0.0-beta.2-full' : '2.0.0-beta.2',
+    }));
+    legacyBeta2.distribution.native.assets = [v2NativeArchiveName('v2.0.0-beta.2', 'amd64')];
+    legacyBeta2.distribution.slot = {
+      assets: [
+        {
+          name: v2SlotArchiveName('v2.0.0-beta.2', 'amd64'),
+          platform: 'linux/amd64',
+          sha256: sha256Of('legacy-beta2-slot'),
+          size: 4096,
+          min_base_epoch: 1,
+          schema_generation: 1,
+        },
+      ],
+    };
+    expect(validateInfo(legacyBeta2, 'v2.0.0-beta.2', { allowV2Beta: true })).toBe(legacyBeta2);
+    expect(() =>
+      validateInfo(legacyBeta2, 'v2.0.0-beta.2', { allowV2Beta: true, requireDualArch: true })
+    ).toThrow(/Unsupported v2 platform set/);
+    const mismatchedSlotBeta2 = structuredClone(legacyBeta2);
+    mismatchedSlotBeta2.distribution.slot.assets.push({
+      name: v2SlotArchiveName('v2.0.0-beta.2', 'arm64'),
+      platform: 'linux/arm64',
+      sha256: sha256Of('legacy-beta2-slot-arm64'),
+      size: 4096,
+      min_base_epoch: 1,
+      schema_generation: 1,
+    });
+    expect(() =>
+      validateInfo(mismatchedSlotBeta2, 'v2.0.0-beta.2', { allowV2Beta: true })
+    ).toThrow(/platforms mismatch/);
+
+    const legacyPairingPath = fileURLToPath(new URL('v2-beta-pairing.json', fixtureRoot));
     const notes = readFileSync(new URL(`../docs/release-notes/${v2Tag}-zh.md`, import.meta.url), 'utf8');
     const producer = fileURLToPath(
       new URL('../bin/release/generate-release-info.mjs', import.meta.url)
@@ -728,7 +858,7 @@ describe('v2 beta release contract', () => {
         path.join(workdir, 'docs', 'release-notes', `${fixtureInfo.release.version}-zh.md`),
         notes
       );
-      const generate = (output, pairingFile = pairingPath) => {
+      const generate = (output, pairingFile) => {
         execFileSync(
           process.execPath,
           [
@@ -745,33 +875,132 @@ describe('v2 beta release contract', () => {
         return readFileSync(output);
       };
 
-      // The real producer CLI, driven only by the golden inputs, must reproduce
-      // the shared consumer fixture exactly.
-      expect(generate(path.join(workdir, 'release-info.json'))).toEqual(fixtureBytes);
+      // Legacy schema_version 1 pairing is rejected by Schema v2 producer.
+      expect(() =>
+        generate(path.join(workdir, 'legacy-rejected.json'), legacyPairingPath)
+      ).toThrow(/Invalid v2 pairing record/);
 
-      // Single-field tampering must surface as drift, not silently pass.
-      const tamperedCompose = structuredClone(pairing);
+      // Schema v2 pairing drives deterministic dual-arch release-info.json generation.
+      const schemaV2Pairing = v2Pairing(v2Tag);
+      schemaV2Pairing.source_commit = fixtureInfo.release.source_commit;
+      const v2PairingPath = path.join(workdir, 'pairing-v2.json');
+      writeFileSync(v2PairingPath, JSON.stringify(schemaV2Pairing, null, 2));
+      const generatedBytes = generate(path.join(workdir, 'release-info.json'), v2PairingPath);
+      const generatedInfo = JSON.parse(generatedBytes);
+      expect(generatedInfo.supported_platforms).toEqual({
+        docker: ['linux/amd64', 'linux/arm64'],
+        native: ['linux/amd64', 'linux/arm64'],
+      });
+      expect(generatedInfo.distribution.native.assets).toEqual(
+        v2NativeArchiveNames(v2Tag, v2Platforms)
+      );
+      expect(validateInfo(generatedInfo, v2Tag, { allowV2Beta: true, requireDualArch: true })).toEqual(
+        generatedInfo
+      );
+
+      // Single-field tampering must surface as drift or rejection.
+      const tamperedCompose = structuredClone(schemaV2Pairing);
       tamperedCompose.compose.sha256 = sha256Of('tampered-compose');
       const composePath = path.join(workdir, 'tampered-compose-pairing.json');
       writeFileSync(composePath, JSON.stringify(tamperedCompose));
-      const driftedCompose = JSON.parse(generate(path.join(workdir, 'drifted-compose.json'), composePath));
+      const driftedCompose = JSON.parse(
+        generate(path.join(workdir, 'drifted-compose.json'), composePath)
+      );
       expect(driftedCompose.distribution.compose.sha256).toBe(sha256Of('tampered-compose'));
-      expect(driftedCompose).not.toEqual(fixtureInfo);
+      expect(driftedCompose).not.toEqual(generatedInfo);
 
-      const tamperedImage = structuredClone(pairing);
+      const tamperedImage = structuredClone(schemaV2Pairing);
       tamperedImage.images.full.manifest_digest = sha256Of('tampered-full');
       const imagePath = path.join(workdir, 'tampered-image-pairing.json');
       writeFileSync(imagePath, JSON.stringify(tamperedImage));
-      expect(() => generate(path.join(workdir, 'drifted-image.json'), imagePath)).toThrow(/full image_ref mismatch/);
+      expect(() => generate(path.join(workdir, 'drifted-image.json'), imagePath)).toThrow(
+        /full image_ref mismatch/
+      );
 
-      // The CLI is itself fail-closed on a pairing that does not bind the commit.
-      const wrongCommit = structuredClone(pairing);
+      const wrongCommit = structuredClone(schemaV2Pairing);
       wrongCommit.source_commit = 'b'.repeat(40);
       const commitPath = path.join(workdir, 'wrong-commit-pairing.json');
       writeFileSync(commitPath, JSON.stringify(wrongCommit));
       expect(() => generate(path.join(workdir, 'wrong-commit.json'), commitPath)).toThrow(
         /source commit mismatch/
       );
+    } finally {
+      rmSync(workdir, { recursive: true, force: true });
+    }
+  });
+
+  it('validates optional --native-archive inputs for both linux/amd64 and linux/arm64 in generate-release-info', () => {
+    const workdir = mkdtempSync(path.join(tmpdir(), 'cpamp-v2-native-archives-'));
+    const producer = fileURLToPath(
+      new URL('../bin/release/generate-release-info.mjs', import.meta.url)
+    );
+    try {
+      mkdirSync(path.join(workdir, 'docs', 'release-notes'), { recursive: true });
+      writeFileSync(
+        path.join(workdir, 'docs', 'release-notes', `${v2Tag}-zh.md`),
+        v2Notes()
+      );
+      const pairingPath = path.join(workdir, 'pairing.json');
+      writeFileSync(pairingPath, JSON.stringify(v2Pairing(v2Tag)));
+      const amd64Path = path.join(workdir, v2NativeArchiveName(v2Tag, 'amd64'));
+      const arm64Path = path.join(workdir, v2NativeArchiveName(v2Tag, 'arm64'));
+      const gzipMagic = Buffer.from([0x1f, 0x8b, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00]);
+      writeFileSync(amd64Path, gzipMagic);
+      writeFileSync(arm64Path, gzipMagic);
+
+      const outPath = path.join(workdir, 'release-info.json');
+      execFileSync(
+        process.execPath,
+        [
+          producer,
+          v2Tag,
+          outPath,
+          v2SourceCommit,
+          '--allow-v2-beta',
+          '--pairing',
+          pairingPath,
+          '--native-archive',
+          arm64Path,
+          '--native-archive',
+          amd64Path,
+        ],
+        { cwd: workdir, stdio: 'pipe' }
+      );
+      const generated = JSON.parse(readFileSync(outPath, 'utf8'));
+      expect(generated.distribution.native.assets).toEqual([
+        v2NativeArchiveName(v2Tag, 'amd64'),
+        v2NativeArchiveName(v2Tag, 'arm64'),
+      ]);
+
+      // Missing arm64 fails closed
+      expect(() =>
+        execFileSync(
+          process.execPath,
+          [
+            producer,
+            v2Tag,
+            outPath,
+            v2SourceCommit,
+            '--allow-v2-beta',
+            '--pairing',
+            pairingPath,
+            '--native-archive',
+            amd64Path,
+          ],
+          { cwd: workdir, stdio: 'pipe' }
+        )
+      ).toThrow(/Missing required native archive/);
+
+      // Non-gzip file fails closed
+      const badGzPath = path.join(workdir, 'bad.tar.gz');
+      writeFileSync(badGzPath, 'not-gzip');
+      expect(() =>
+        generateReleaseInfo(v2Tag, v2SourceCommit, v2Notes(), {
+          allowV2Beta: true,
+          pairing: v2Pairing(v2Tag),
+          nativeArchives: [badGzPath, arm64Path],
+        })
+      ).toThrow(/non-empty gzip tarball/);
     } finally {
       rmSync(workdir, { recursive: true, force: true });
     }
@@ -962,14 +1191,18 @@ describe('v2 beta release contract', () => {
     expect(v2SlotRequiresAsset('v2.0.0-beta.3')).toBe(true);
 
     const beta1Assets = expectedV2AssetNames('v2.0.0-beta.1');
-    expect(beta1Assets).toHaveLength(6);
+    expect(beta1Assets).toHaveLength(7);
     expect(assertV2AssetSet(beta1Assets, 'v2.0.0-beta.1')).toEqual(beta1Assets);
-    const beta1WithSlot = [...beta1Assets, v2SlotArchiveName('v2.0.0-beta.1', 'amd64')].sort();
+    const beta1WithSlot = [
+      ...beta1Assets,
+      ...v2SlotArchiveNames('v2.0.0-beta.1', v2Platforms),
+    ].sort();
     expect(assertV2AssetSet(beta1WithSlot, 'v2.0.0-beta.1')).toEqual(beta1WithSlot);
 
     const beta2Assets = expectedV2AssetNames('v2.0.0-beta.2');
-    expect(beta2Assets).toHaveLength(7);
+    expect(beta2Assets).toHaveLength(9);
     expect(beta2Assets).toContain('cpamp-slot_v2.0.0-beta.2_linux_amd64.tar.gz');
+    expect(beta2Assets).toContain('cpamp-slot_v2.0.0-beta.2_linux_arm64.tar.gz');
     expect(assertV2AssetSet(beta2Assets, 'v2.0.0-beta.2')).toEqual(beta2Assets);
     expect(() =>
       assertV2AssetSet(
@@ -979,9 +1212,16 @@ describe('v2 beta release contract', () => {
     ).toThrow(/asset set mismatch/);
     expect(() =>
       assertV2AssetSet(
+        beta2Assets.filter((name) => name !== 'cpamp-slot_v2.0.0-beta.2_linux_arm64.tar.gz'),
+        'v2.0.0-beta.2'
+      )
+    ).toThrow(/asset set mismatch/);
+    expect(() =>
+      assertV2AssetSet(
         [
           ...beta2Assets.filter((name) => !name.startsWith('cpamp-slot_')),
           'cpamp-slot_v2.0.0-beta.1_linux_amd64.tar.gz',
+          'cpamp-slot_v2.0.0-beta.1_linux_arm64.tar.gz',
         ],
         'v2.0.0-beta.2'
       )
@@ -990,25 +1230,37 @@ describe('v2 beta release contract', () => {
       assertV2AssetSet(
         [
           ...beta2Assets.filter((name) => !name.startsWith('cpamp-slot_')),
+          'cpamp-slot_v2.0.0-beta.2_linux_amd64.tar.gz',
           'cpamp-slot_v2.0.0-beta.2_linux_arm64.tar.gz',
+          'cpamp-slot_v2.0.0-beta.2_linux_386.tar.gz',
         ],
         'v2.0.0-beta.2'
+      )
+    ).toThrow(/Unsupported v2 slot platform/);
+
+    // Legacy single-arch beta.2 remains verifiable when explicitly scoped.
+    const beta2LegacyAssets = expectedV2AssetNames('v2.0.0-beta.2', {
+      platforms: v2LegacyPlatforms,
+    });
+    expect(beta2LegacyAssets).toHaveLength(7);
+    expect(
+      assertV2AssetSet(beta2LegacyAssets, 'v2.0.0-beta.2', { platforms: v2LegacyPlatforms })
+    ).toEqual(beta2LegacyAssets);
+    expect(() =>
+      assertV2AssetSet(
+        [
+          ...beta2LegacyAssets.filter((name) => !name.startsWith('cpamp-slot_')),
+          'cpamp-slot_v2.0.0-beta.2_linux_arm64.tar.gz',
+        ],
+        'v2.0.0-beta.2',
+        { platforms: v2LegacyPlatforms }
       )
     ).toThrow(/Unsupported v2 slot platform/);
   });
 
   it('validates distribution.slot schema and asset bindings across beta.1 and beta.2+', () => {
     const beta2Tag = 'v2.0.0-beta.2';
-    const beta2Pairing = () => {
-      const base = v2Pairing();
-      base.version = beta2Tag;
-      for (const role of v2ImageRoles) {
-        base.images[role].tag = v2DockerRoleTag(beta2Tag, role);
-        base.images[role].image_ref =
-          `${base.images[role].repository}:${base.images[role].tag}@${base.images[role].manifest_digest}`;
-      }
-      return base;
-    };
+    const beta2Pairing = () => v2Pairing(beta2Tag);
     const validSlot = {
       assets: [
         {
@@ -1019,10 +1271,18 @@ describe('v2 beta release contract', () => {
           min_base_epoch: 1,
           schema_generation: 1,
         },
+        {
+          name: v2SlotArchiveName(beta2Tag, 'arm64'),
+          platform: 'linux/arm64',
+          sha256: sha256Of('slot-arm64'),
+          size: 4097,
+          min_base_epoch: 1,
+          schema_generation: 1,
+        },
       ],
     };
 
-    // beta.2+ fails closed without distribution.slot
+    // beta.2+ fails closed without distribution.slot or with only single-arch slot
     expect(() =>
       generateReleaseInfo(beta2Tag, v2SourceCommit, v2Notes(), {
         dryRun: true,
@@ -1030,6 +1290,14 @@ describe('v2 beta release contract', () => {
         pairing: beta2Pairing(),
       })
     ).toThrow(/slot distribution is required/);
+    expect(() =>
+      generateReleaseInfo(beta2Tag, v2SourceCommit, v2Notes(), {
+        dryRun: true,
+        allowV2Beta: true,
+        pairing: beta2Pairing(),
+        slot: { assets: [validSlot.assets[0]] },
+      })
+    ).toThrow(/platforms mismatch/);
 
     const infoBeta2 = generateReleaseInfo(beta2Tag, v2SourceCommit, v2Notes(), {
       dryRun: true,
@@ -1049,25 +1317,44 @@ describe('v2 beta release contract', () => {
             sha256: sha256Of('slot-amd64'),
             size: 4096,
           },
+          {
+            name: v2SlotArchiveName(beta2Tag, 'arm64'),
+            sha256: sha256Of('slot-arm64'),
+            size: 4097,
+          },
         ],
       })
     ).toBe(infoBeta2);
 
-    // beta.1 allows omitting distribution.slot, and validates it when supplied
+    // beta.1 allows omitting distribution.slot, and validates dual-arch or legacy single-arch amd64 slot
     expect(validateV2SlotDistribution(undefined, v2Tag)).toBeUndefined();
-    const beta1Slot = {
+    const beta1DualSlot = {
       assets: [
+        {
+          name: v2SlotArchiveName(v2Tag, 'amd64'),
+          platform: 'linux/amd64',
+          sha256: sha256Of('slot-amd64'),
+          size: 2048,
+          min_base_epoch: 1,
+          schema_generation: 1,
+        },
         {
           name: v2SlotArchiveName(v2Tag, 'arm64'),
           platform: 'linux/arm64',
           sha256: sha256Of('slot-arm64'),
-          size: 2048,
+          size: 2049,
           min_base_epoch: 1,
           schema_generation: 1,
         },
       ],
     };
-    expect(validateV2SlotDistribution(beta1Slot, v2Tag)).toEqual(beta1Slot);
+    expect(validateV2SlotDistribution(beta1DualSlot, v2Tag)).toEqual(beta1DualSlot);
+    expect(validateV2SlotDistribution({ assets: [beta1DualSlot.assets[0]] }, v2Tag)).toEqual({
+      assets: [beta1DualSlot.assets[0]],
+    });
+    expect(() =>
+      validateV2SlotDistribution({ assets: [beta1DualSlot.assets[1]] }, v2Tag)
+    ).toThrow(/Unsupported v2 slot distribution platforms/);
 
     // Invalid slot entries fail closed
     const invalidCases = [

@@ -24,6 +24,7 @@ const noChecks = {
   docker: false,
   docker_all_images: false,
   release_content: false,
+  arm64_linux: false,
 };
 
 describe('PR check classifier', () => {
@@ -153,6 +154,7 @@ describe('PR check classifier', () => {
       native_control: true,
       docker: true,
       release_content: true,
+      arm64_linux: true,
     });
   });
 
@@ -272,6 +274,7 @@ describe('PR check classifier', () => {
       windows_preflight: true,
       bundle_boundary: true,
       docker: true,
+      arm64_linux: true,
     });
   });
 
@@ -285,6 +288,7 @@ describe('PR check classifier', () => {
       ...noChecks,
       manager_server: true,
       docker: true,
+      arm64_linux: true,
     });
   });
 
@@ -299,6 +303,7 @@ describe('PR check classifier', () => {
       runtime_lifecycle: true,
       docker_all_images: true,
       docker: true,
+      arm64_linux: true,
     });
   });
 
@@ -306,6 +311,7 @@ describe('PR check classifier', () => {
     expect(classifyChangedFiles(['bin/native/cpampctl.ps1'])).toEqual({
       ...noChecks,
       native_control: true,
+      arm64_linux: true,
     });
   });
 
@@ -320,6 +326,7 @@ describe('PR check classifier', () => {
         runtime_lifecycle: true,
         docker_all_images: true,
         docker: true,
+        arm64_linux: true,
       });
     }
     // The module manifest also declares the Go toolchain baseline, whose
@@ -331,6 +338,7 @@ describe('PR check classifier', () => {
       runtime_lifecycle: true,
       docker_all_images: true,
       docker: true,
+      arm64_linux: true,
     });
   });
 
@@ -348,6 +356,7 @@ describe('PR check classifier', () => {
       runtime_lifecycle: true,
       docker_all_images: true,
       docker: true,
+      arm64_linux: true,
     });
   });
 
@@ -369,6 +378,7 @@ describe('PR check classifier', () => {
       runtime_lifecycle: true,
       docker_all_images: true,
       docker: true,
+      arm64_linux: true,
     });
   });
 
@@ -385,6 +395,7 @@ describe('PR check classifier', () => {
       runtime_lifecycle: true,
       docker_all_images: true,
       docker: true,
+      arm64_linux: true,
     });
   });
 
@@ -396,6 +407,7 @@ describe('PR check classifier', () => {
         runtime_lifecycle: true,
         docker_all_images: true,
         docker: true,
+        arm64_linux: true,
       });
     }
     // Dockerfile also carries the Go/Node image bases asserted by
@@ -408,6 +420,7 @@ describe('PR check classifier', () => {
       runtime_lifecycle: true,
       docker_all_images: true,
       docker: true,
+      arm64_linux: true,
     });
   });
 
@@ -431,6 +444,7 @@ describe('PR check classifier', () => {
       manager_server: true,
       windows_preflight: true,
       native_control: true,
+      arm64_linux: true,
     });
   });
 
@@ -579,6 +593,7 @@ describe('PR check classifier', () => {
         native_control: true,
         docker: true,
         release_content: true,
+        arm64_linux: true,
       });
     }
   });
@@ -602,6 +617,7 @@ describe('PR check classifier', () => {
         native_control: true,
         docker: true,
         release_content: true,
+        arm64_linux: true,
       });
     }
   });
@@ -635,6 +651,7 @@ describe('PR check classifier', () => {
       runtime_lifecycle: true,
       docker_all_images: true,
       docker: true,
+      arm64_linux: true,
     });
   });
 

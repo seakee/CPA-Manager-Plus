@@ -11,7 +11,8 @@ import {
   parseVersion,
   v2EmbeddedComposeFilename,
   v2PairingFilename,
-  v2SlotArchiveName,
+  v2Platforms,
+  v2SlotArchiveNames,
   v2SlotRequiresAsset,
 } from './update-contract.mjs';
 import { existsSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
@@ -33,7 +34,10 @@ const sha256DigestPattern = /^sha256:[0-9a-f]{64}$/i;
 
 export const expectedReleaseAssetNames = (tag, options = {}) => {
   parseReleaseTag(tag);
-  if (assertSupportedVersion(tag, options).core[0] === '2') return expectedV2AssetNames(tag);
+  if (assertSupportedVersion(tag, options).core[0] === '2')
+    return expectedV2AssetNames(tag, {
+      ...(options.platforms !== undefined ? { platforms: options.platforms } : {}),
+    });
   const prefix = `cpa-manager-plus_${tag}`;
   return [
     'checksums.txt',
@@ -66,12 +70,14 @@ const assetRecord = (filePath) => {
 const buildExpectedV2ReleaseAssets = (assetsDir, tag, { requireOptionalSlot = false } = {}) => {
   const expected = [...expectedV2AssetNames(tag)];
   if (!v2SlotRequiresAsset(tag)) {
-    const optionalSlotName = v2SlotArchiveName(tag, 'amd64');
-    const optionalSlotExists =
-      existsSync(path.join(assetsDir, optionalSlotName)) ||
-      existsSync(path.join(assetsDir, 'native', optionalSlotName));
+    const optionalSlotNames = v2SlotArchiveNames(tag, v2Platforms);
+    const optionalSlotExists = optionalSlotNames.some(
+      (slotName) =>
+        existsSync(path.join(assetsDir, slotName)) ||
+        existsSync(path.join(assetsDir, 'native', slotName))
+    );
     if (requireOptionalSlot || optionalSlotExists) {
-      expected.push(optionalSlotName);
+      expected.push(...optionalSlotNames);
       expected.sort();
     }
   }
@@ -121,7 +127,7 @@ export const buildExpectedReleaseAssets = (assetsDir, tag, options = {}) => {
   }
   if (assertSupportedVersion(tag, options).core[0] === '2') {
     const info = JSON.parse(readFileSync(path.join(assetsDir, 'release-info.json'), 'utf8'));
-    validateInfo(info, tag, options);
+    validateInfo(info, tag, { ...options, requireDualArch: true });
     const assets = buildExpectedV2ReleaseAssets(assetsDir, tag, {
       requireOptionalSlot: info.distribution?.slot !== undefined,
     });

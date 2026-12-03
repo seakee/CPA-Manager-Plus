@@ -1017,24 +1017,73 @@ describe('v2 slot archive verification in verify-published-release', () => {
     return root;
   };
 
-  const buildV2AssetsDir = (tag, slotArchivePath) => {
-    const assetsDir = mkDir('cpamp-relval-assets-');
-    const nativeDir = path.join(assetsDir, 'native');
-    mkdirSync(nativeDir, { recursive: true });
+  const stageSlotInputFor = (platform = 'linux/amd64') => {
+    const stageRoot = mkDir('cpamp-relval-stage-');
+    const writeMember = (rel, body, mode = 0o644) => {
+      const full = path.join(stageRoot, rel);
+      mkdirSync(path.dirname(full), { recursive: true });
+      writeFileSync(full, body);
+      chmodSync(full, mode);
+    };
+    writeMember('bin/cpamp-launcher', '#!/bin/sh\necho launcher\n', 0o755);
+    writeMember('bin/cpamp-runtime-supervisor', '#!/bin/sh\necho supervisor\n', 0o755);
+    writeMember('bin/cpamp', '#!/bin/sh\necho manager\n', 0o755);
+    writeMember('bin/cpamp-ingress', '#!/bin/sh\necho ingress\n', 0o755);
+    writeMember(
+      'share/cpamp/release/base-abi.json',
+      JSON.stringify({ schema_version: 1, base_epoch: 1, platform }) + '\n',
+      0o444
+    );
+    writeMember('share/cpamp/release/fullweb-manifest.json', '{"schemaVersion":1}\n', 0o444);
+    writeMember('share/cpamp/release/public-api-transport-contract.json', '{"schemaVersion":1}\n', 0o444);
+    writeMember('share/cpamp/runtime/cpa-artifact.json', '{"schemaVersion":1}\n', 0o444);
+    writeMember('share/cpamp/runtime/config.seed.yaml', 'port: 8317\n', 0o644);
+    writeMember('share/cpamp/runtime/seed-lineage.json', '{"schema_version":1}\n', 0o644);
+    writeMember('share/licenses/cpamp/LICENSE', 'MIT\n', 0o444);
+    return stageRoot;
+  };
 
+  const buildV2AssetsDir = (tag, slotArchivesInput, arm64FallbackKeyPair) => {
+    const assetsDir = mkDir('cpamp-relval-assets-');
+    const slotArchivePaths =
+      typeof slotArchivesInput === 'string'
+        ? {
+            amd64: slotArchivesInput,
+            arm64: packageSlotArchive({
+              root: stageSlotInputFor('linux/arm64'),
+              version: tag,
+              sourceCommit: commit,
+              platform: 'linux/arm64',
+              keyId: arm64FallbackKeyPair ? 'cpamp-dry-run-2026' : 'cpamp-dry-run-2026',
+              privateKey: arm64FallbackKeyPair.privateKeyPem,
+              publicKeyHex: arm64FallbackKeyPair.publicKeyHex,
+              out: mkDir('cpamp-relval-arm64-'),
+            }).archivePath,
+          }
+        : slotArchivesInput;
     const compose = [
       'name: cpamp',
       'services:',
       '  cpamp:',
-      `    image: seakee/cpamp:${tag.slice(1)}-full@${sha256Of('full-manifest')}`,
+      `    image: 'seakee/cpamp:${v2DockerRoleTag(tag, 'full')}@${sha256Of('full-manifest')}'`,
       '',
     ].join('\n');
     const pairing = {
-      schema_version: 1,
+      schema_version: 2,
       version: tag,
       source_commit: commit,
-      platform: 'linux/amd64',
-      cpa: { version: '8.0.55', artifact_id: sha256Of('cpa') },
+      platforms: ['linux/amd64', 'linux/arm64'],
+      cpa: {
+        version: '8.0.55',
+        artifacts: {
+          'linux/amd64': {
+            artifact_id: 'sha256:e48c85c75a19adae186cbee590f6e6143fd8085417d8066b545e8533877175f7',
+          },
+          'linux/arm64': {
+            artifact_id: 'sha256:4a5b43cc3700d36c72b7c1953e9b11eca0888c13b789ea2f99471117504a7d5d',
+          },
+        },
+      },
       fullweb: {
         manifest_sha256: sha256Of('fullweb-manifest'),
         index_html_sha256: sha256Of('management-html'),
@@ -1057,26 +1106,41 @@ describe('v2 slot archive verification in verify-published-release', () => {
             tag: v2DockerRoleTag(tag, role),
             image_ref: `seakee/cpamp:${v2DockerRoleTag(tag, role)}@${sha256Of(`${role}-manifest`)}`,
             manifest_digest: sha256Of(`${role}-manifest`),
-            image_config_digest: sha256Of(`${role}-config`),
-            binary_sha256: sha256Of(`${role}-binary`),
-            release_provenance_sha256: sha256Of(`${role}-provenance`),
+            platforms: {
+              'linux/amd64': {
+                manifest_digest: sha256Of(`${role}-amd64-manifest`),
+                image_config_digest: sha256Of(`${role}-amd64-config`),
+                binary_sha256: sha256Of(`${role}-amd64-binary`),
+                release_provenance_sha256: sha256Of(`${role}-amd64-provenance`),
+              },
+              'linux/arm64': {
+                manifest_digest: sha256Of(`${role}-arm64-manifest`),
+                image_config_digest: sha256Of(`${role}-arm64-config`),
+                binary_sha256: sha256Of(`${role}-arm64-binary`),
+                release_provenance_sha256: sha256Of(`${role}-arm64-provenance`),
+              },
+            },
           },
         ])
       ),
     };
-    const slotBytes = readFileSync(slotArchivePath);
-    const slotName = v2SlotArchiveName(tag, 'amd64');
+    const slotBytesByArch = {
+      amd64: readFileSync(slotArchivePaths.amd64),
+      arm64: readFileSync(slotArchivePaths.arm64),
+    };
+    const slotNameByArch = {
+      amd64: v2SlotArchiveName(tag, 'amd64'),
+      arm64: v2SlotArchiveName(tag, 'arm64'),
+    };
     const slotInfo = {
-      assets: [
-        {
-          name: slotName,
-          platform: 'linux/amd64',
-          sha256: `sha256:${createHash('sha256').update(slotBytes).digest('hex')}`,
-          size: slotBytes.length,
-          min_base_epoch: 1,
-          schema_generation: 1,
-        },
-      ],
+      assets: ['amd64', 'arm64'].map((arch) => ({
+        name: slotNameByArch[arch],
+        platform: `linux/${arch}`,
+        sha256: `sha256:${createHash('sha256').update(slotBytesByArch[arch]).digest('hex')}`,
+        size: slotBytesByArch[arch].length,
+        min_base_epoch: 1,
+        schema_generation: 1,
+      })),
     };
     const notes = `<!-- cpamp-update\n${JSON.stringify({
       summary: { zh: 'Beta 2', en: 'Beta 2', ja: 'Beta 2' },
@@ -1110,9 +1174,11 @@ describe('v2 slot archive verification in verify-published-release', () => {
         writeAsset(name, JSON.stringify(pairing, null, 2));
       } else if (name === 'docker-compose.v2-embedded.yml') {
         writeAsset(name, compose);
-      } else if (name === slotName) {
-        writeAsset(`native/${name}`, slotBytes);
-      } else if (name.includes('_linux_amd64')) {
+      } else if (name === slotNameByArch.amd64) {
+        writeAsset(`native/${name}`, slotBytesByArch.amd64);
+      } else if (name === slotNameByArch.arm64) {
+        writeAsset(`native/${name}`, slotBytesByArch.arm64);
+      } else if (name.includes('_linux_amd64') || name.includes('_linux_arm64')) {
         writeAsset(`native/${name}`, `${name}\n`);
       } else {
         writeAsset(name, `${name}\n`);
@@ -1124,11 +1190,10 @@ describe('v2 slot archive verification in verify-published-release', () => {
 
   it('rejects cpamp-root-2026-01 signed with an unrelated key and gates ephemeral dry-run keys in verify-published-release', () => {
     const tag = 'v2.0.0-beta.2';
-    const stageRoot = stageSlotInput();
     const dryPair = generateSlotKeypair('cpamp-dry-run-2026');
     const validOut = mkDir('cpamp-relval-valid-');
     const validPkg = packageSlotArchive({
-      root: stageRoot,
+      root: stageSlotInputFor('linux/amd64'),
       version: tag,
       sourceCommit: commit,
       platform: 'linux/amd64',
@@ -1137,8 +1202,20 @@ describe('v2 slot archive verification in verify-published-release', () => {
       publicKeyHex: dryPair.publicKeyHex,
       out: validOut,
     });
-    const dryAssetsDir = buildV2AssetsDir(tag, validPkg.archivePath);
-
+    const validArmPkg = packageSlotArchive({
+      root: stageSlotInputFor('linux/arm64'),
+      version: tag,
+      sourceCommit: commit,
+      platform: 'linux/arm64',
+      keyId: 'cpamp-dry-run-2026',
+      privateKey: dryPair.privateKeyPem,
+      publicKeyHex: dryPair.publicKeyHex,
+      out: validOut,
+    });
+    const dryAssetsDir = buildV2AssetsDir(tag, {
+      amd64: validPkg.archivePath,
+      arm64: validArmPkg.archivePath,
+    });
     const pubJsonDir = mkDir('cpamp-relval-pub-');
     const pubJsonPath = path.join(pubJsonDir, 'ephemeral-slot-signing-key.pub.json');
     writeFileSync(pubJsonPath, JSON.stringify(dryPair.publicRecord, null, 2) + '\n');
@@ -1165,7 +1242,7 @@ describe('v2 slot archive verification in verify-published-release', () => {
         allowEphemeralSlotKey: true,
         slotPublicKeyHex: dryPair.publicKeyHex,
       })
-    ).toMatchObject({ complete: true, expectedAssets: 7 });
+    ).toMatchObject({ complete: true, expectedAssets: 9 });
 
     const verifyScript = fileURLToPath(
       new URL('../bin/release/verify-published-release.mjs', import.meta.url)
@@ -1234,7 +1311,10 @@ describe('v2 slot archive verification in verify-published-release', () => {
     );
     execFileSync('tar', ['-czf', bitFlipArchivePath, '-C', bitFlipExtractDir, '.']);
     execFileSync('chmod', ['-R', 'u+rwX', bitFlipExtractDir]);
-    const bitFlipAssetsDir = buildV2AssetsDir(tag, bitFlipArchivePath);
+    const bitFlipAssetsDir = buildV2AssetsDir(
+      tag,
+      { amd64: bitFlipArchivePath, arm64: validArmPkg.archivePath }
+    );
 
     expect(() =>
       verifyLocalReleaseAssets({
@@ -1305,6 +1385,8 @@ describe('v2 slot archive verification in verify-published-release', () => {
         pubJsonPath,
         '--slot-archive',
         validPkg.archivePath,
+        '--slot-archive',
+        validArmPkg.archivePath,
       ],
       { cwd: genWorkDir, encoding: 'utf8' }
     );
@@ -1325,6 +1407,8 @@ describe('v2 slot archive verification in verify-published-release', () => {
         pubJsonPath,
         '--slot-archive',
         bitFlipArchivePath,
+        '--slot-archive',
+        validArmPkg.archivePath,
       ],
       { cwd: genWorkDir, encoding: 'utf8' }
     );
@@ -1352,7 +1436,10 @@ describe('v2 slot archive verification in verify-published-release', () => {
     chmodSync(sigPath, 0o444);
     const forgedArchivePath = path.join(mkDir('cpamp-relval-forged-out-'), v2SlotArchiveName(tag, 'amd64'));
     execFileSync('tar', ['-czf', forgedArchivePath, '-C', extractDir, '.']);
-    const forgedAssetsDir = buildV2AssetsDir(tag, forgedArchivePath);
+    const forgedAssetsDir = buildV2AssetsDir(
+      tag,
+      { amd64: forgedArchivePath, arm64: validArmPkg.archivePath }
+    );
 
     expect(() =>
       verifyLocalReleaseAssets({
@@ -1435,7 +1522,7 @@ describe('v2 slot archive verification in verify-published-release', () => {
     expect(genModified.status).not.toBe(0);
     expect(genModified.stderr).toContain('sha256 mismatch');
 
-    const modifiedAssetsDir = buildV2AssetsDir(tag, modifiedArchivePath);
+    const modifiedAssetsDir = buildV2AssetsDir(tag, modifiedArchivePath, dryPair);
     expect(() =>
       verifyLocalReleaseAssets({
         tag,
@@ -1532,7 +1619,7 @@ describe('v2 slot archive verification in verify-published-release', () => {
       })
     ).toThrow(/invalid tar header checksum/);
 
-    const assetsDir = buildV2AssetsDir(tag, tamperedArchivePath);
+    const assetsDir = buildV2AssetsDir(tag, tamperedArchivePath, dryPair);
     const info = JSON.parse(readFileSync(path.join(assetsDir, 'release-info.json'), 'utf8'));
     expect(info.distribution.slot.assets[0]).toMatchObject({
       name: v2SlotArchiveName(tag, 'amd64'),
