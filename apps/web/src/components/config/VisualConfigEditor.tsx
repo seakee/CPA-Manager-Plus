@@ -704,27 +704,39 @@ export function VisualConfigEditor({
                   <Input
                     label={t('config_management.visual.sections.remote.secret_key')}
                     type="password"
+                    autoComplete="new-password"
+                    data-1p-ignore="true"
+                    data-lpignore="true"
                     placeholder={t(
                       'config_management.visual.sections.remote.secret_key_placeholder'
                     )}
                     value={values.rmSecretKey}
                     onChange={(e) => {
-                      const rmSecretKey = e.target.value;
-                      onChange({
-                        rmSecretKey,
-                        rmSecretKeyAction: rmSecretKey.length > 0 ? 'replace' : 'unchanged',
-                      });
+                      if (values.rmSecretKeyAction !== 'replace') return;
+                      onChange({ rmSecretKey: e.target.value });
                     }}
                     hint={t(
                       values.rmSecretKeyAction === 'clear'
                         ? 'config_management.visual.sections.remote.secret_key_clear_pending'
-                        : values.rmSecretKeyConfigured
-                          ? 'config_management.visual.sections.remote.secret_key_configured_hint'
-                          : 'config_management.visual.sections.remote.secret_key_empty_hint'
+                        : values.rmSecretKeyAction === 'replace'
+                          ? 'config_management.visual.sections.remote.secret_key_replace_pending'
+                          : values.rmSecretKeyConfigured
+                            ? 'config_management.visual.sections.remote.secret_key_configured_hint'
+                            : 'config_management.visual.sections.remote.secret_key_empty_hint'
                     )}
-                    disabled={disabled}
+                    disabled={disabled || values.rmSecretKeyAction !== 'replace'}
                   />
                   <div className={styles.secretKeyActions}>
+                    <Button
+                      variant="secondary"
+                      size="xs"
+                      disabled={disabled || values.rmSecretKeyAction === 'replace'}
+                      onClick={() =>
+                        onChange({ rmSecretKey: '', rmSecretKeyAction: 'replace' })
+                      }
+                    >
+                      {t('config_management.visual.sections.remote.secret_key_replace')}
+                    </Button>
                     <Button
                       variant="secondary"
                       size="xs"

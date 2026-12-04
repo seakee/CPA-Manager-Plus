@@ -4203,6 +4203,8 @@
           "secret_key_configured_hint": "A management key is already configured. Leave this field untouched to keep it unchanged.",
           "secret_key_empty_hint": "No management key is configured. An empty key disables the Management API.",
           "secret_key_clear_pending": "The management key will be cleared when you save, disabling the Management API.",
+          "secret_key_replace_pending": "A new management key will be written only when you save this explicit replacement.",
+          "secret_key_replace": "Set / replace key",
           "secret_key_keep": "Keep current key",
           "secret_key_clear": "Clear key",
           "panel_repo": "Panel Repository"
