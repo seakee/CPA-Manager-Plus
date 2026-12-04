@@ -4198,6 +4198,8 @@
           "secret_key_configured_hint": "已設定管理金鑰；保持此輸入框不變即可保留現有金鑰。",
           "secret_key_empty_hint": "目前未設定管理金鑰；空金鑰會停用 Management API。",
           "secret_key_clear_pending": "儲存後將清空管理金鑰並停用 Management API。",
+          "secret_key_replace_pending": "僅在此次明確替換儲存後寫入新管理金鑰。",
+          "secret_key_replace": "設定 / 替換金鑰",
           "secret_key_keep": "保留現有金鑰",
           "secret_key_clear": "清空金鑰",
           "panel_repo": "面板儲存庫"

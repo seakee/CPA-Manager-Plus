@@ -4198,6 +4198,8 @@
           "secret_key_configured_hint": "已配置管理密钥；保持此输入框不变即可保留现有密钥。",
           "secret_key_empty_hint": "当前未配置管理密钥；空密钥会禁用 Management API。",
           "secret_key_clear_pending": "保存后将清空管理密钥并禁用 Management API。",
+          "secret_key_replace_pending": "仅在此次显式替换保存后写入新管理密钥。",
+          "secret_key_replace": "设置 / 替换密钥",
           "secret_key_keep": "保留现有密钥",
           "secret_key_clear": "清空密钥",
           "panel_repo": "面板仓库"

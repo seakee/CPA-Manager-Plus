@@ -4204,6 +4204,8 @@
           "secret_key_configured_hint": "Ключ управления уже настроен. Не изменяйте поле, чтобы сохранить текущий ключ.",
           "secret_key_empty_hint": "Ключ управления не настроен. Пустой ключ отключает Management API.",
           "secret_key_clear_pending": "После сохранения ключ будет очищен, а Management API отключён.",
+          "secret_key_replace_pending": "Новый ключ будет записан только после сохранения этой явной замены.",
+          "secret_key_replace": "Задать / заменить ключ",
           "secret_key_keep": "Сохранить текущий ключ",
           "secret_key_clear": "Очистить ключ",
           "panel_repo": "Репозиторий панели"
