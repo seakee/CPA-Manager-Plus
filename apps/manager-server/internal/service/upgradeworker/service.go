@@ -537,7 +537,12 @@ func (s *Service) Authenticate(ctx context.Context, headerOrKey string) error {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	authCtx, cancel := context.WithTimeout(ctx, upgrade.CredentialVerifyTimeout)
+	// A private credential snapshot copies and digests the whole target store,
+	// so its cost grows with the database. The fixed 2s base budget is far below
+	// what a multi-hundred-MB store needs on a CPU without SHA extensions; the
+	// exported cap that VerifyAdmin already uses for the same read is the bound
+	// this per-request verification must honour instead.
+	authCtx, cancel := context.WithTimeout(ctx, upgrade.CredentialVerifyMaxBudget)
 	defer cancel()
 	if err := upgrade.ValidateScratchDir("", s.options.SourceRoot, s.options.TargetRoot); err != nil {
 		return fmt.Errorf("%w: %v", errAdminStoreUnavailable, err)
