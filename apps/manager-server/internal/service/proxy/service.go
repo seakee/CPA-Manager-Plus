@@ -14,20 +14,24 @@ import (
 	"net/http"
 	"net/http/httputil"
 	"net/url"
+	"path"
 	"sort"
 	"strings"
 	"time"
 
 	"github.com/seakee/cpa-manager-plus/apps/manager-server/internal/model"
+	"github.com/seakee/cpa-manager-plus/apps/manager-server/internal/service/cpa"
 	"github.com/seakee/cpa-manager-plus/apps/manager-server/internal/service/cpaauthfiles"
 	"github.com/seakee/cpa-manager-plus/apps/manager-server/internal/service/managerconfig"
 	"github.com/seakee/cpa-manager-plus/apps/manager-server/internal/store"
+	"gopkg.in/yaml.v3"
 )
 
 type Service struct {
 	managerConfigService *managerconfig.Service
 	store                *store.Store
 	authFileMutations    *cpaauthfiles.MutationCoordinator
+	transport            http.RoundTripper
 }
 
 type authFileOwnershipMutation struct {
@@ -98,8 +102,11 @@ const authFileWriteContentSHA256Header = "X-CPAMP-Auth-File-Write-Content-SHA256
 const maxAuthFileMutationRequestBytes int64 = 10*1024*1024 + 64*1024
 const maxAuthFileMutationResponseBytes int64 = 1024 * 1024
 const authFileOwnershipPersistenceTimeout = 5 * time.Second
+const maxManagerConfigRequestBytes int64 = 10*1024*1024 + 64*1024
 
 var errAuthFileMutationBodyTooLarge = errors.New("auth file mutation body is too large")
+var errManagerConfigBodyTooLarge = errors.New("manager config body is too large")
+var errManagerConfigAllowRemoteRequired = errors.New("management.allow-remote (or remote-management.allow-remote) must remain true when Manager Server connects to a non-loopback CPA upstream")
 
 var cpaBuiltinManagementPathHeads = map[string]struct{}{
 	"account-action-candidates": {},
@@ -215,6 +222,16 @@ func (s *Service) proxyToSavedSetup(w http.ResponseWriter, r *http.Request, writ
 		writeError(w, http.StatusInternalServerError, err)
 		return
 	}
+	if cpa.RequiresAllowRemoteURL(target) {
+		if err := inspectManagerConfigSafety(r); err != nil {
+			status := http.StatusUnprocessableEntity
+			if errors.Is(err, errManagerConfigBodyTooLarge) {
+				status = http.StatusRequestEntityTooLarge
+			}
+			writeError(w, status, err)
+			return
+		}
+	}
 	if rewritePluginOrigin {
 		if err := rewritePluginManagementOriginBody(r, target); err != nil {
 			writeError(w, http.StatusBadRequest, err)
@@ -261,6 +278,9 @@ func (s *Service) proxyToSavedSetup(w http.ResponseWriter, r *http.Request, writ
 		ownershipMutation.fileNames = ownershipFileNames(revokedOwnership)
 	}
 	proxy := httputil.NewSingleHostReverseProxy(target)
+	if s.transport != nil {
+		proxy.Transport = s.transport
+	}
 	originalDirector := proxy.Director
 	proxy.Director = func(req *http.Request) {
 		originalDirector(req)
@@ -1295,6 +1315,95 @@ func readAndRestoreRequestBody(r *http.Request, limit int64) ([]byte, error) {
 	return raw, nil
 }
 
+func isManagerConfigYAMLPath(rawPath string) bool {
+	return path.Clean("/"+strings.TrimLeft(rawPath, "/")) == "/v0/management/config.yaml"
+}
+
+func inspectManagerConfigSafety(r *http.Request) error {
+	if r == nil || r.Method != http.MethodPut || !isManagerConfigYAMLPath(r.URL.Path) {
+		return nil
+	}
+	if r.Body == nil {
+		return errManagerConfigAllowRemoteRequired
+	}
+	raw, err := readAndRestoreRequestBody(r, maxManagerConfigRequestBytes)
+	if errors.Is(err, errAuthFileMutationBodyTooLarge) {
+		return errManagerConfigBodyTooLarge
+	}
+	if err != nil {
+		return err
+	}
+	return validateManagerConfigYAML(raw)
+}
+
+func validateManagerConfigYAML(raw []byte) error {
+	decoder := yaml.NewDecoder(bytes.NewReader(raw))
+	var document yaml.Node
+	if err := decoder.Decode(&document); err != nil || len(document.Content) != 1 {
+		return errManagerConfigAllowRemoteRequired
+	}
+	var trailing yaml.Node
+	if err := decoder.Decode(&trailing); err != io.EOF {
+		return errManagerConfigAllowRemoteRequired
+	}
+	root := document.Content[0]
+	if root.Kind != yaml.MappingNode || root.Tag != "!!map" || root.Style&yaml.FlowStyle != 0 {
+		return errManagerConfigAllowRemoteRequired
+	}
+	// Reject duplicate keys across the root document (including shadowed legacy
+	// subtrees) and keep parser diagnostics private so secrets never leak.
+	var shape map[string]any
+	if err := root.Decode(&shape); err != nil {
+		return errManagerConfigAllowRemoteRequired
+	}
+	var canonical, legacy *yaml.Node
+	for i := 0; i < len(root.Content); i += 2 {
+		key, value := root.Content[i], root.Content[i+1]
+		if key.Tag == "!!merge" || key.Kind != yaml.ScalarNode || key.Tag != "!!str" {
+			return errManagerConfigAllowRemoteRequired
+		}
+		switch key.Value {
+		case "management":
+			canonical = value
+		case "remote-management":
+			legacy = value
+		}
+	}
+	// Canonical management takes precedence by key presence (CPA v8 semantics).
+	effective := canonical
+	if effective == nil {
+		effective = legacy
+	}
+	if effective == nil || effective.Kind != yaml.MappingNode || effective.Tag != "!!map" {
+		return errManagerConfigAllowRemoteRequired
+	}
+	// Require explicit block structure inside the effective management subtree
+	// while keeping valid flow collections or aliases elsewhere untouched.
+	pending := []*yaml.Node{effective}
+	for len(pending) > 0 {
+		node := pending[len(pending)-1]
+		pending = pending[:len(pending)-1]
+		if node.Kind == yaml.AliasNode || node.Anchor != "" || node.Style&yaml.FlowStyle != 0 || node.Tag == "!!merge" {
+			return errManagerConfigAllowRemoteRequired
+		}
+		pending = append(pending, node.Content...)
+	}
+	var allowRemote *yaml.Node
+	for i := 0; i < len(effective.Content); i += 2 {
+		key, value := effective.Content[i], effective.Content[i+1]
+		if key.Kind != yaml.ScalarNode || key.Tag != "!!str" {
+			return errManagerConfigAllowRemoteRequired
+		}
+		if key.Value == "allow-remote" {
+			allowRemote = value
+		}
+	}
+	if allowRemote != nil && allowRemote.Kind == yaml.ScalarNode && allowRemote.Tag == "!!bool" && allowRemote.Style == 0 && allowRemote.Value == "true" {
+		return nil
+	}
+	return errManagerConfigAllowRemoteRequired
+}
+
 func normalizeFileNames(values []string) []string {
 	seen := make(map[string]struct{}, len(values))
 	result := make([]string, 0, len(values))
@@ -1406,6 +1515,9 @@ func (s *Service) ProxyModelList(w http.ResponseWriter, r *http.Request, writeEr
 		return
 	}
 	proxy := httputil.NewSingleHostReverseProxy(target)
+	if s.transport != nil {
+		proxy.Transport = s.transport
+	}
 	originalDirector := proxy.Director
 	proxy.Director = func(req *http.Request) {
 		originalDirector(req)

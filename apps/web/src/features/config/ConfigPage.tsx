@@ -355,6 +355,8 @@ export function ConfigPage() {
   const setUsageServiceConfig = useUsageServiceStore((state) => state.setUsageServiceConfig);
   const isMobile = useMediaQuery('(max-width: 768px)');
 
+  const [allowRemoteRequired, setAllowRemoteRequired] = useState(false);
+
   const {
     visualValues,
     visualDirty,
@@ -365,7 +367,11 @@ export function ConfigPage() {
     applyVisualChangesToYaml,
     setVisualValues,
     commitApiKeysText,
-  } = useVisualConfig({ serverVersion, serverCommit });
+  } = useVisualConfig({
+    serverVersion,
+    serverCommit,
+    enforceAllowRemote: allowRemoteRequired,
+  });
 
   const [activeTab, setActiveTab] = useState<ConfigEditorTab>(() => {
     const saved = localStorage.getItem(CONFIG_TAB_STORAGE_KEY);
@@ -518,11 +524,14 @@ export function ConfigPage() {
       try {
         const info = await usageServiceApi.getInfo(detectedPanelBase);
         if (!cancelled) {
-          setPanelHostedByUsageService(isUsageServiceId(info.service));
+          const hosted = isUsageServiceId(info.service);
+          setPanelHostedByUsageService(hosted);
+          setAllowRemoteRequired(hosted && Boolean(info.allowRemoteRequired));
         }
       } catch {
         if (!cancelled) {
           setPanelHostedByUsageService(false);
+          setAllowRemoteRequired(false);
         }
       }
     };
@@ -1717,6 +1726,7 @@ export function ConfigPage() {
               values={visualValues}
               validationErrors={visualValidationErrors}
               hasPayloadValidationErrors={visualHasPayloadValidationErrors}
+              lockAllowRemote={allowRemoteRequired}
               disabled={
                 disableControls ||
                 loading ||

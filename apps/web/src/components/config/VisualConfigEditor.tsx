@@ -71,6 +71,7 @@ interface VisualConfigEditorProps {
   values: VisualConfigValues;
   validationErrors?: VisualConfigValidationErrors;
   hasPayloadValidationErrors?: boolean;
+  lockAllowRemote?: boolean;
   disabled?: boolean;
   onChange: (values: Partial<VisualConfigValues>) => void;
   onPersistApiKeyMutation: (mutation: ApiKeyMutation) => Promise<string[]>;
@@ -182,6 +183,7 @@ export function VisualConfigEditor({
   values,
   validationErrors,
   hasPayloadValidationErrors = false,
+  lockAllowRemote = false,
   disabled = false,
   onChange,
   onPersistApiKeyMutation,
@@ -678,10 +680,17 @@ export function VisualConfigEditor({
             <SectionStack>
               <ToggleRow
                 title={t('config_management.visual.sections.remote.allow_remote')}
-                description={t('config_management.visual.sections.remote.allow_remote_desc')}
-                checked={values.rmAllowRemote}
-                disabled={disabled}
-                onChange={(rmAllowRemote) => onChange({ rmAllowRemote })}
+                description={t(
+                  lockAllowRemote
+                    ? 'config_management.visual.sections.remote.allow_remote_locked_desc'
+                    : 'config_management.visual.sections.remote.allow_remote_desc'
+                )}
+                checked={lockAllowRemote ? true : values.rmAllowRemote}
+                disabled={disabled || lockAllowRemote}
+                onChange={(rmAllowRemote) => {
+                  if (lockAllowRemote) return;
+                  onChange({ rmAllowRemote });
+                }}
               />
               <ToggleRow
                 title={t('config_management.visual.sections.remote.disable_panel')}

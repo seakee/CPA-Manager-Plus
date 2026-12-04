@@ -4189,6 +4189,7 @@
           "description": "遠端存取和控制面板設定",
           "allow_remote": "允許遠端存取",
           "allow_remote_desc": "允許從其他主機存取管理介面",
+          "allow_remote_locked_desc": "Manager Server 連線非本機回環 CPA 實例時必須保持開啟，關閉會導致管理代理失聯。",
           "disable_panel": "停用控制面板",
           "disable_panel_desc": "停用內建的 Web 控制面板",
           "disable_auto_update_panel": "停用面板自動更新",

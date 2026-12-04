@@ -4189,6 +4189,7 @@
           "description": "远程访问和控制面板设置",
           "allow_remote": "允许远程访问",
           "allow_remote_desc": "允许从其他主机访问管理接口",
+          "allow_remote_locked_desc": "Manager Server 连接非本机回环 CPA 实例时必须保持开启，关闭会导致管理代理失联。",
           "disable_panel": "禁用控制面板",
           "disable_panel_desc": "禁用内置的 Web 控制面板",
           "disable_auto_update_panel": "禁用面板自动更新",

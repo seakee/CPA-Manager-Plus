@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
+	"net/url"
 	"sort"
 	"strconv"
 	"strings"
@@ -143,6 +145,40 @@ func NormalizeBaseURL(raw string) string {
 	value = strings.TrimSuffix(value, "/v0/management")
 	value = strings.TrimSuffix(value, "/v0")
 	return value
+}
+
+// RequiresAllowRemote reports whether Manager Server connects to a non-loopback
+// CPA upstream, where disabling allow-remote would cut off management proxying.
+func RequiresAllowRemote(rawURL string) bool {
+	normalized := NormalizeBaseURL(rawURL)
+	if normalized == "" {
+		return false
+	}
+	target, err := url.Parse(normalized)
+	if err != nil {
+		return false
+	}
+	return RequiresAllowRemoteURL(target)
+}
+
+// RequiresAllowRemoteURL reports whether target points to a non-loopback host
+// where disabling allow-remote would block Manager Server management requests.
+func RequiresAllowRemoteURL(target *url.URL) bool {
+	if target == nil {
+		return false
+	}
+	host := strings.TrimSpace(target.Hostname())
+	if host == "" {
+		return false
+	}
+	if strings.EqualFold(strings.TrimRight(host, "."), "localhost") {
+		return false
+	}
+	ipStr, _, _ := strings.Cut(host, "%")
+	if ip := net.ParseIP(ipStr); ip != nil {
+		return !ip.IsLoopback()
+	}
+	return true
 }
 
 func readBoolField(raw map[string]any, keys ...string) bool {

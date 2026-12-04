@@ -1949,4 +1949,80 @@ describe('useVisualConfig', () => {
       harness.unmount();
     });
   });
+
+  describe('allow-remote enforcement', () => {
+    it('allows disabling allow-remote when enforceAllowRemote is false or omitted', () => {
+      const harness = mountUseVisualConfig();
+      const yaml = ['remote-management:', '  allow-remote: true', ''].join('\n');
+
+      act(() => {
+        expect(harness.getCurrent().loadVisualValuesFromYaml(yaml).ok).toBe(true);
+        harness.getCurrent().setVisualValues({ rmAllowRemote: false });
+      });
+
+      const parsed = parseYaml(harness.getCurrent().applyVisualChangesToYaml(yaml)) as {
+        'remote-management'?: Record<string, unknown>;
+      };
+      expect(parsed['remote-management']?.['allow-remote']).toBe(false);
+
+      harness.unmount();
+    });
+
+    it('keeps allow-remote true across legacy and v8 layouts when enforceAllowRemote is true', () => {
+      for (const yaml of [
+        ['remote-management:', '  allow-remote: false', ''].join('\n'),
+        ['management:', '  allow-remote: false', ''].join('\n'),
+        ['debug: false', ''].join('\n'),
+      ]) {
+        const harness = mountUseVisualConfig({ enforceAllowRemote: true });
+        act(() => {
+          expect(harness.getCurrent().loadVisualValuesFromYaml(yaml).ok).toBe(true);
+          harness.getCurrent().setVisualValues({ rmAllowRemote: false, debug: true });
+        });
+
+        const parsed = parseYaml(harness.getCurrent().applyVisualChangesToYaml(yaml)) as {
+          'remote-management'?: Record<string, unknown>;
+          management?: Record<string, unknown>;
+        };
+        const effectiveAllowRemote =
+          parsed.management?.['allow-remote'] ?? parsed['remote-management']?.['allow-remote'];
+        expect(effectiveAllowRemote).toBe(true);
+
+        harness.unmount();
+      }
+    });
+
+    it('does not churn management sections on unrelated edits when allow-remote is already true', () => {
+      const harness = mountUseVisualConfig({ enforceAllowRemote: true });
+      const yaml = [
+        'observability:',
+        '  logs:',
+        '    debug: false',
+        'management:',
+        '  allow-remote: true',
+        '  custom-key: keep-me',
+        '',
+      ].join('\n');
+
+      act(() => {
+        expect(harness.getCurrent().loadVisualValuesFromYaml(yaml).ok).toBe(true);
+        harness.getCurrent().setVisualValues({ debug: true });
+      });
+
+      const updated = harness.getCurrent().applyVisualChangesToYaml(yaml);
+      expect(updated).toBe(
+        [
+          'observability:',
+          '  logs:',
+          '    debug: true',
+          'management:',
+          '  allow-remote: true',
+          '  custom-key: keep-me',
+          '',
+        ].join('\n')
+      );
+
+      harness.unmount();
+    });
+  });
 });

@@ -120,3 +120,36 @@ func TestFetchModelsAnonymous(t *testing.T) {
 		t.Errorf("expected models %v, got %v", expected, models)
 	}
 }
+
+func TestRequiresAllowRemote(t *testing.T) {
+	tests := []struct {
+		name string
+		url  string
+		want bool
+	}{
+		{name: "empty", url: "", want: false},
+		{name: "invalid url", url: "http://[::1", want: false},
+		{name: "ipv4 loopback", url: "http://127.0.0.1:8317", want: false},
+		{name: "ipv4 loopback alternate", url: "http://127.0.0.2:8317", want: false},
+		{name: "localhost", url: "http://localhost:8317", want: false},
+		{name: "localhost mixed case with trailing dot", url: "http://LOCALHOST.:8317", want: false},
+		{name: "ipv6 loopback", url: "http://[::1]:8317", want: false},
+		{name: "ipv4 mapped ipv6 loopback", url: "http://[::ffff:127.0.0.1]:8317", want: false},
+		{name: "docker service name", url: "http://cpa:8317", want: true},
+		{name: "docker internal host", url: "http://host.docker.internal:8317", want: true},
+		{name: "bridge ipv4", url: "http://172.18.0.2:8317", want: true},
+		{name: "private class a ipv4", url: "http://10.0.0.5:8317", want: true},
+		{name: "private lan ipv4", url: "http://192.168.1.10:8317", want: true},
+		{name: "wildcard ipv4", url: "http://0.0.0.0:8317", want: true},
+		{name: "wildcard ipv6", url: "http://[::]:8317", want: true},
+		{name: "remote hostname", url: "https://cpa.example.com", want: true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := RequiresAllowRemote(tt.url); got != tt.want {
+				t.Fatalf("RequiresAllowRemote(%q) = %v, want %v", tt.url, got, tt.want)
+			}
+		})
+	}
+}
