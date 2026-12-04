@@ -274,11 +274,26 @@ func acquire(databasePath string, exclusive bool) (*Lock, error) {
 		return nil, err
 	}
 	lockPath := absolutePath + ".manager.lock"
-	flags := os.O_CREATE | os.O_RDWR
+	// Open an existing marker without O_CREAT. A sticky, group-writable data
+	// root plus Linux's fs.protected_regular=2 refuses an O_CREAT write open of
+	// a marker owned by another user — even for root — while a plain O_RDWR
+	// open is allowed. The marker is created once, by the first holder, and
+	// every later holder (the root worker and the unprivileged Manager) must be
+	// able to open it after the data root has been handed to the Manager user.
+	flags := os.O_RDWR
 	if exclusive {
-		flags |= os.O_EXCL
+		flags = os.O_CREATE | os.O_EXCL | os.O_RDWR
 	}
 	file, err := openLockFile(lockPath, flags)
+	if err != nil && !exclusive && errors.Is(err, os.ErrNotExist) {
+		file, err = openLockFile(lockPath, os.O_CREATE|os.O_RDWR)
+	}
+	if err != nil && !exclusive && errors.Is(err, os.ErrPermission) {
+		// A concurrent first holder may have created the marker between the
+		// two opens, leaving it owned by another user. The plain open is not
+		// covered by the protected_regular check, so retry it once.
+		file, err = openLockFile(lockPath, os.O_RDWR)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("open manager database process lock %s: %w", lockPath, err)
 	}
