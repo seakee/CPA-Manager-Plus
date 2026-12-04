@@ -34,16 +34,17 @@ type Result struct {
 }
 
 type InfoResult struct {
-	Service            string `json:"service"`
-	Mode               string `json:"mode"`
-	StartedAt          int64  `json:"startedAt"`
-	Configured         bool   `json:"configured"`
-	AdminReady         bool   `json:"adminReady"`
-	ProjectInitialized bool   `json:"projectInitialized"`
-	SetupRequired      bool   `json:"setupRequired"`
-	MigrationStatus    string `json:"migrationStatus,omitempty"`
-	DataKeyReady       bool   `json:"dataKeyReady"`
-	HasHistoricalData  bool   `json:"hasHistoricalData"`
+	Service             string `json:"service"`
+	Mode                string `json:"mode"`
+	StartedAt           int64  `json:"startedAt"`
+	Configured          bool   `json:"configured"`
+	AdminReady          bool   `json:"adminReady"`
+	ProjectInitialized  bool   `json:"projectInitialized"`
+	SetupRequired       bool   `json:"setupRequired"`
+	AllowRemoteRequired bool   `json:"allowRemoteRequired"`
+	MigrationStatus     string `json:"migrationStatus,omitempty"`
+	DataKeyReady        bool   `json:"dataKeyReady"`
+	HasHistoricalData   bool   `json:"hasHistoricalData"`
 }
 
 type Service struct {
@@ -84,16 +85,17 @@ func (s *Service) Info(ctx context.Context) (InfoResult, error) {
 		projectInitialized = bootstrapState.ProjectInitialized
 	}
 	return InfoResult{
-		Service:            s.serviceID,
-		Mode:               "embedded",
-		StartedAt:          s.startedAt,
-		Configured:         projectInitialized,
-		AdminReady:         adminReady,
-		ProjectInitialized: projectInitialized,
-		SetupRequired:      adminReady && !projectInitialized,
-		MigrationStatus:    bootstrapState.Status,
-		DataKeyReady:       bootstrapState.DataKeyReady,
-		HasHistoricalData:  bootstrapState.HasHistoricalData,
+		Service:             s.serviceID,
+		Mode:                "embedded",
+		StartedAt:           s.startedAt,
+		Configured:          projectInitialized,
+		AdminReady:          adminReady,
+		ProjectInitialized:  projectInitialized,
+		SetupRequired:       adminReady && !projectInitialized,
+		AllowRemoteRequired: ok && cpa.RequiresAllowRemote(setup.CPAUpstreamURL),
+		MigrationStatus:     bootstrapState.Status,
+		DataKeyReady:        bootstrapState.DataKeyReady,
+		HasHistoricalData:   bootstrapState.HasHistoricalData,
 	}, nil
 }
 

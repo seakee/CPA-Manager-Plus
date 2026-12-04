@@ -33,6 +33,7 @@ const mocks = vi.hoisted(() => ({
   reloadPage: vi.fn(),
   capturedApiKeyOperationStart: null as (() => void) | null,
   capturedApiKeyOperationEnd: null as (() => void) | null,
+  capturedLockAllowRemote: undefined as boolean | undefined,
   translate: (key: string) => key,
   useRealVisualConfig: false,
   visualState: {
@@ -58,12 +59,14 @@ vi.mock('@/hooks/useMediaQuery', () => ({
 vi.mock('@/components/config/VisualConfigEditor', () => ({
   VisualConfigEditor: ({
     values,
+    lockAllowRemote,
     onChange,
     onPersistApiKeyMutation,
     onApiKeyOperationStart,
     onApiKeyOperationEnd,
   }: {
     values: VisualConfigValues;
+    lockAllowRemote?: boolean;
     onChange: (values: Partial<VisualConfigValues>) => void;
     onPersistApiKeyMutation: (mutation: ApiKeyMutation) => Promise<string[]>;
     onApiKeyOperationStart: () => void;
@@ -71,6 +74,7 @@ vi.mock('@/components/config/VisualConfigEditor', () => ({
   }) => {
     mocks.capturedApiKeyOperationStart = onApiKeyOperationStart;
     mocks.capturedApiKeyOperationEnd = onApiKeyOperationEnd;
+    mocks.capturedLockAllowRemote = lockAllowRemote;
     const runMutation = async (mutation: ApiKeyMutation) => {
       try {
         onApiKeyOperationStart();
@@ -444,6 +448,7 @@ beforeEach(() => {
   mocks.saveManagerConfig.mockResolvedValue(MANAGER_CONFIG_RESPONSE);
   mocks.capturedApiKeyOperationStart = null;
   mocks.capturedApiKeyOperationEnd = null;
+  mocks.capturedLockAllowRemote = undefined;
   mocks.loadVisualValuesFromYaml.mockReturnValue({ ok: true });
   mocks.applyVisualChangesToYaml.mockImplementation((yaml: string) => yaml);
   mocks.commitApiKeysText.mockImplementation((apiKeysText: string) => {
@@ -1198,5 +1203,24 @@ describe('ConfigPage Manager/API-key operation lock', () => {
 
     expect(mocks.apiKeysList).toHaveBeenCalled();
     expect(mocks.apiKeysReplace).toHaveBeenCalledWith(['sk-new']);
+  });
+
+  it('locks allow-remote only when Manager Server requires it for a non-loopback upstream', async () => {
+    await mountPage();
+    expect(mocks.capturedLockAllowRemote).toBe(false);
+
+    act(() => renderer?.unmount());
+    renderer = null;
+
+    mocks.getInfo.mockResolvedValue({ service: 'test-manager', allowRemoteRequired: false });
+    await mountPage();
+    expect(mocks.capturedLockAllowRemote).toBe(false);
+
+    act(() => renderer?.unmount());
+    renderer = null;
+
+    mocks.getInfo.mockResolvedValue({ service: 'test-manager', allowRemoteRequired: true });
+    await mountPage();
+    expect(mocks.capturedLockAllowRemote).toBe(true);
   });
 });

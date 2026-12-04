@@ -223,3 +223,36 @@ func writePartialConnectionRows(t *testing.T, dbPath string, managerCfg *store.M
 func boolPtr(value bool) *bool {
 	return &value
 }
+
+func TestInfoReportsAllowRemoteRequiredForNonLoopbackUpstream(t *testing.T) {
+	tests := []struct {
+		name string
+		url  string
+		want bool
+	}{
+		{name: "unconfigured", url: "", want: false},
+		{name: "loopback ipv4", url: "http://127.0.0.1:8317", want: false},
+		{name: "localhost", url: "http://localhost:8317", want: false},
+		{name: "docker service hostname", url: "http://cpa:8317", want: true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var setup *store.Setup
+			if tt.url != "" {
+				setup = &store.Setup{
+					CPAUpstreamURL: tt.url,
+					ManagementKey:  "mgmt-key",
+				}
+			}
+			service, _, _ := newSetupService(t, nil, setup)
+			info, err := service.Info(context.Background())
+			if err != nil {
+				t.Fatalf("Info() error = %v", err)
+			}
+			if info.AllowRemoteRequired != tt.want {
+				t.Fatalf("Info().AllowRemoteRequired = %v, want %v", info.AllowRemoteRequired, tt.want)
+			}
+		})
+	}
+}

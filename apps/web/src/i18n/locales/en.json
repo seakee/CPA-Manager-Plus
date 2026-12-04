@@ -4194,6 +4194,7 @@
           "description": "Remote access and control panel settings",
           "allow_remote": "Allow Remote Access",
           "allow_remote_desc": "Allow management access from other hosts",
+          "allow_remote_locked_desc": "Required to stay enabled while Manager Server connects to a remote (non-loopback) CPA instance. Turning it off would lock out the management proxy.",
           "disable_panel": "Disable Control Panel",
           "disable_panel_desc": "Disable the built-in web control panel",
           "disable_auto_update_panel": "Disable Panel Auto Updates",

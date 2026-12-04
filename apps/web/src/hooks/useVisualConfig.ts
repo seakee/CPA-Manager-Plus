@@ -164,6 +164,7 @@ type CodexIdentityConfuseCompatibility = 'supported' | 'unsupported' | 'unverifi
 type VisualConfigRuntime = {
   serverVersion?: string | null;
   serverCommit?: string | null;
+  enforceAllowRemote?: boolean;
 };
 
 const CODEX_IDENTITY_CONFUSE_REMOVAL_COMMIT = '48686ccc';
@@ -1102,6 +1103,7 @@ export function useVisualConfig(runtime: VisualConfigRuntime = {}) {
   // Unknown/custom builds are conservative: do not expose a removed upstream
   // control unless the connected CPA version is known to support it.
   const codexIdentityConfuseSupported = codexIdentityConfuseCompatibility === 'supported';
+  const enforceAllowRemote = Boolean(runtime.enforceAllowRemote);
   const visualValues = useMemo<VisualConfigValues>(
     () => ({
       ...storedVisualValues,
@@ -1573,16 +1575,28 @@ export function useVisualConfig(runtime: VisualConfigRuntime = {}) {
           isDirty('rmSecretKey') &&
           (values.rmSecretKeyAction === 'clear' ||
             (values.rmSecretKeyAction === 'replace' && values.rmSecretKey.length > 0));
+        const hasCanonicalManagementSection = Object.prototype.hasOwnProperty.call(
+          parsedCurrent,
+          'management'
+        );
+        const currentAllowRemote = hasCanonicalManagementSection
+          ? readObjectPath(parsedCurrent, ['management', 'allow-remote']).value
+          : readObjectPath(parsedCurrent, ['remote-management', 'allow-remote']).value;
+        const shouldEnforceAllowRemote = enforceAllowRemote && currentAllowRemote !== true;
         const remoteManagementDirty =
           isDirty('rmAllowRemote') ||
+          shouldEnforceAllowRemote ||
           isDirty('rmSecretKey') ||
           isDirty('rmDisableControlPanel') ||
           isDirty('rmDisableAutoUpdatePanel') ||
           isDirty('rmPanelRepo');
         if (remoteManagementDirty) {
           ensureCompatMap(['remote-management']);
-          if (isDirty('rmAllowRemote')) {
-            setCompatBoolean(['remote-management', 'allow-remote'], values.rmAllowRemote);
+          if (isDirty('rmAllowRemote') || shouldEnforceAllowRemote) {
+            setCompatBoolean(
+              ['remote-management', 'allow-remote'],
+              enforceAllowRemote ? true : values.rmAllowRemote
+            );
           }
           if (
             hasRemoteManagementSecretKeyUpdate &&
@@ -1999,7 +2013,7 @@ export function useVisualConfig(runtime: VisualConfigRuntime = {}) {
         return currentYaml;
       }
     },
-    [codexIdentityConfuseSupported, dirtyFields, visualValues]
+    [codexIdentityConfuseSupported, dirtyFields, enforceAllowRemote, visualValues]
   );
 
   const setVisualValues = useCallback((newValues: Partial<VisualConfigValues>) => {

@@ -101,6 +101,7 @@ export interface UsageServiceInfo {
   adminReady?: boolean;
   projectInitialized?: boolean;
   setupRequired?: boolean;
+  allowRemoteRequired?: boolean;
   migrationStatus?: string;
   dataKeyReady?: boolean;
   hasHistoricalData?: boolean;
