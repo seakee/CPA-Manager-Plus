@@ -230,7 +230,11 @@ func (h *startupHTTPHandler) enableReadOnlyDiscovery(paths sqliterepo.Inspection
 		// Distinguish confirmed prepared upgrade stores, confirmed non-upgrade
 		// targets, and transient snapshot probe errors on an existing database.
 		verifier := upgradeworker.NewPreparedCredentialVerifier(paths.Database)
-		preloadCtx, cancelPreload := context.WithTimeout(context.Background(), 2*time.Second)
+		// The probe takes a private snapshot of the prepared target, whose cost
+		// scales with the store size. Bound it by the same capped credential
+		// budget VerifyAdmin uses instead of the 2s base, or a large store would
+		// be probed as "indeterminate" forever.
+		preloadCtx, cancelPreload := context.WithTimeout(context.Background(), upgradeservice.CredentialVerifyMaxBudget)
 		probeOutcome := probeWorkerUpgradeStore(preloadCtx, paths.Database, verifier, admitted)
 		cancelPreload()
 		if probeOutcome == workerUpgradeStateNotUpgrade {
@@ -380,7 +384,7 @@ func (g *workerLazyAdmission) resolve(ctx context.Context) workerUpgradeAdmissio
 	if cur := workerUpgradeAdmissionState(g.state.Load()); cur != workerUpgradeStateIndeterminate {
 		return cur
 	}
-	probeCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	probeCtx, cancel := context.WithTimeout(ctx, upgradeservice.CredentialVerifyMaxBudget)
 	next := probeWorkerUpgradeStore(probeCtx, g.databasePath, g.verifier, nil)
 	cancel()
 	if next != workerUpgradeStateIndeterminate {
@@ -463,7 +467,7 @@ func probeWorkerUpgradeStore(
 		if errors.Is(ctx.Err(), context.Canceled) {
 			return workerUpgradeStateIndeterminate
 		}
-		baseCtx, baseCancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
+		baseCtx, baseCancel := context.WithTimeout(context.WithoutCancel(ctx), upgradeservice.CredentialVerifyMaxBudget)
 		defer baseCancel()
 		if verifier.HasPreparedIdentity(baseCtx) {
 			return workerUpgradeStateAdmitted
