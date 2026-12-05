@@ -385,7 +385,32 @@ export interface ClaudeUsageLimit {
   isActive?: unknown;
 }
 
+export interface ClaudeResetGrant {
+  id: string;
+  label: string;
+  resetsTotal: number;
+  resetsLeft: number;
+  startsAt: string | null;
+  endsAt: string | null;
+  clears: string[];
+  paused: boolean;
+  usableNow: boolean;
+  useRequiresLimit: boolean;
+  givesBackWeekly: boolean;
+  percentUsed: Record<string, number>;
+  resetType: 'weekly' | 'session' | 'full' | null;
+}
+
+export interface ClaudeResetStatus {
+  eligible: boolean;
+  atLimit: boolean;
+  grants: ClaudeResetGrant[];
+  nextGrantId: string | null;
+  cooldownUntil: string | null;
+}
+
 export interface ClaudeUsagePayload {
+  cedar_ember?: unknown;
   five_hour?: ClaudeUsageWindow | null;
   seven_day?: ClaudeUsageWindow | null;
   seven_day_oauth_apps?: ClaudeUsageWindow | null;
@@ -443,6 +468,7 @@ export interface CredentialScopedQuotaState {
 export interface ClaudeQuotaState extends CredentialScopedQuotaState {
   status: 'idle' | 'loading' | 'success' | 'error';
   windows: ClaudeQuotaWindow[];
+  resetStatus?: ClaudeResetStatus | null;
   quotaInventoryObserved?: boolean;
   extraUsage?: ClaudeExtraUsage | null;
   planType?: string | null;

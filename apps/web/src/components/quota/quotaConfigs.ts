@@ -679,6 +679,7 @@ export const CLAUDE_CONFIG: QuotaConfig<ClaudeQuotaState, ClaudeQuotaData> = {
     status: 'success',
     windows: data.windows,
     quotaInventoryObserved: data.quotaInventoryObserved,
+    resetStatus: data.resetStatus,
     extraUsage: data.extraUsage,
     planType: data.planType,
     ...buildQuotaCredentialIdentity(file),

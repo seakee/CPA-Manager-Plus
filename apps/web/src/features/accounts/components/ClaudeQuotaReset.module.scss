@@ -1,0 +1,65 @@
+.control,
+.summary,
+.actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.control {
+  justify-content: space-between;
+}
+
+.summary {
+  display: inline-flex;
+  font-size: 12px;
+  color: var(--text-secondary);
+  line-height: 1.5;
+  min-width: 0;
+
+  strong {
+    color: var(--text-primary);
+  }
+}
+
+.actions {
+  justify-content: flex-end;
+}
+
+.grants {
+  border: 1px solid var(--border-color);
+  border-radius: var(--app-radius-sm);
+  margin: 12px 0;
+  padding: 12px;
+  min-width: 0;
+}
+
+.grant {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  padding: 8px 0;
+  overflow-wrap: anywhere;
+
+  input {
+    flex-shrink: 0;
+    margin-top: 4px;
+  }
+}
+
+.grantDetails {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  color: var(--text-secondary);
+
+  strong {
+    color: var(--text-primary);
+  }
+}
+
+.message {
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
