@@ -1,6 +1,8 @@
 import { useId, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import type { JSX } from 'react';
+import type { JSX, ReactNode } from 'react';
+import type { ClaudeResetStatus } from '@/types';
+import { getClaudeResetsRemaining } from '@/utils/quota/claudeReset';
 import { Button } from '@/components/ui/Button';
 import {
   DrawerEmptyBox,
@@ -110,6 +112,8 @@ interface AccountQuotaTabProps {
   onResetQuota: (preferredCreditId?: string) => void;
   resetQuotaDisabled: boolean;
   hasPendingResetIntent?: boolean;
+  claudeResetControl?: ReactNode;
+  claudeResetStatus?: ClaudeResetStatus | null;
 }
 
 export function AccountQuotaTab({
@@ -121,6 +125,8 @@ export function AccountQuotaTab({
   onResetQuota,
   resetQuotaDisabled,
   hasPendingResetIntent,
+  claudeResetControl,
+  claudeResetStatus,
 }: AccountQuotaTabProps) {
   const { t, i18n } = useTranslation();
   const history = detailView.history;
@@ -147,14 +153,26 @@ export function AccountQuotaTab({
         }).format(value)
       : '-';
 
-  const shouldShowResetRecords =
-    detailView.quota.resetCreditsAvailableCount !== null ||
-    detailView.quota.resetCreditExpiries.length > 0 ||
-    Boolean(hasPendingResetIntent);
   const isTruncatedResetCreditList =
     detailView.quota.resetCreditsAvailableCount !== null &&
     detailView.quota.resetCreditsAvailableCount > detailView.quota.resetCreditExpiries.length;
+  const isClaude = detailView.identity.provider === 'claude';
   const [nowMs, setNowMs] = useState(() => Date.now());
+  const resetCount = isClaude
+    ? getClaudeResetsRemaining(claudeResetStatus, nowMs)
+    : detailView.quota.resetCreditsAvailableCount;
+  const resetCreditExpiries: Array<{ id: string; expiresAtMs: number; label?: string }> = isClaude
+    ? (claudeResetStatus?.grants ?? [])
+        .filter((grant) => grant.resetsLeft > 0 && (!grant.startsAt || Date.parse(grant.startsAt) <= nowMs))
+        .map((grant) => ({ id: grant.id, label: grant.label || grant.id,
+          expiresAtMs: Date.parse(grant.endsAt ?? '') }))
+        .filter((grant) => Number.isFinite(grant.expiresAtMs) && grant.expiresAtMs > nowMs)
+        .sort((left, right) => left.expiresAtMs - right.expiresAtMs)
+    : detailView.quota.resetCreditExpiries;
+  const hasResetRecords = resetCount !== null || resetCreditExpiries.length > 0;
+  const shouldShowResetRecords = isClaude
+    ? Boolean(claudeResetControl) || hasResetRecords
+    : hasResetRecords || Boolean(hasPendingResetIntent);
   useInterval(() => setNowMs(Date.now()), shouldShowResetRecords ? 60_000 : null);
 
   return (
@@ -310,19 +328,19 @@ export function AccountQuotaTab({
           icon={<IconRefreshCw size={15} />}
           title={t('accounts.detail_quota_reset_records', { defaultValue: '重置记录' })}
           headingLevel="h3"
-          hint={t('codex_quota.reset_credits_card_subtitle')}
+          hint={t(isClaude ? 'claude_reset.card_subtitle' : 'codex_quota.reset_credits_card_subtitle')}
           metaActions={
             <div className={styles.quotaResetHeaderActions}>
-              {detailView.quota.resetCreditsAvailableCount !== null ? (
+              {resetCount !== null ? (
                 <div className={styles.quotaResetCount} data-quota-reset-count="true">
                   <span>{t('codex_quota.reset_credits_available_label')}</span>
-                  <strong>{detailView.quota.resetCreditsAvailableCount}</strong>
+                  <strong>{resetCount}</strong>
                   <span className={styles.quotaResetCountUnit}>
                     {t('codex_quota.reset_credits_unit')}
                   </span>
                 </div>
               ) : null}
-              <Button
+              {isClaude ? claudeResetControl : <Button
                 variant="secondary"
                 size="xs"
                 className={styles.quotaResetAction}
@@ -332,28 +350,39 @@ export function AccountQuotaTab({
               >
                 <IconRefreshCw size={13} />
                 {t('codex_quota.reset_action_button')}
-              </Button>
+              </Button>}
             </div>
           }
           dataAttributes={{
             'data-account-quota-evidence': 'true',
             'data-account-quota-reset-records': 'true',
             'data-account-detail-anchor': 'reset-records',
+            ...(isClaude ? { 'data-account-claude-reset': 'true' } : {}),
           }}
         >
           <div className={styles.quotaResetCard} data-quota-evidence-panel="reset">
-            {detailView.quota.resetCreditsAvailableCount === 0 ? (
+            {resetCount === 0 ? (
               <div className={styles.quotaResetAvailabilityNote} role="status">
-                {t('codex_quota.reset_credits_unavailable_label')}
+                {t(isClaude ? 'claude_reset.empty' : 'codex_quota.reset_credits_unavailable_label')}
               </div>
             ) : null}
-            {detailView.quota.resetCreditExpiries.length > 0 ? (
+            {resetCreditExpiries.length > 0 ? (
               <div className={styles.quotaResetExpirySection}>
                 <span className={styles.quotaResetExpiryLabel}>
                   {t('codex_quota.reset_credits_expected_expiry_label')}
                 </span>
                 <div className={styles.quotaResetExpiryList}>
-                  {detailView.quota.resetCreditExpiries.map((item, index) => {
+                  {isClaude ? resetCreditExpiries.map((item, index) => (
+                    <div key={`${item.id}:${item.expiresAtMs}`} className={styles.quotaResetExpiryItem}>
+                      <span>{item.label ?? t('codex_quota.reset_credit_expiry_item', { index: index + 1 })}</span>
+                      <strong data-quota-reset-credit-expiry={item.id}>
+                        {t('codex_quota.reset_credit_expiry_remaining_days', {
+                          days: getQuotaResetRemainingDays(item.expiresAtMs, nowMs) ?? 0,
+                        })}{' '}
+                        · {formatQuotaResetTimestamp(item.expiresAtMs, i18n.language)}
+                      </strong>
+                    </div>
+                  )) : detailView.quota.resetCreditExpiries.map((item, index) => {
                     const itemLabel =
                       item.title?.trim() ||
                       t('codex_quota.reset_credit_expiry_item', { index: index + 1 });
